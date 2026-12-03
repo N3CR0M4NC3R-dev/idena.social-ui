@@ -65,8 +65,8 @@ function MenuComponent(props: MenuComponentProps) {
     return (
         <nav className="-mx-2 flex flex-col xl:-mx-3" aria-label="Primary">
             {menuItems.map(({ to, label, Icon, active, badgeCount = 0 }) => (
-                <Link key={label} to={to} aria-label={getAriaLabel(label, badgeCount)} title={label} aria-current={active ? 'page' : undefined} onClick={scrollToTop} className="flex justify-center px-2 py-1 hover:bg-ink/10 xl:justify-start xl:px-3">
-                    <span className="inline-flex items-center gap-5 p-3">
+                <Link key={label} to={to} aria-label={getAriaLabel(label, badgeCount)} title={label} aria-current={active ? 'page' : undefined} onClick={scrollToTop} className="flex justify-center px-2 py-1 hover:bg-ink/10 short:py-0 xl:justify-start xl:px-3">
+                    <span className="inline-flex items-center gap-5 p-3 short:p-2">
                         <span className="relative flex-none">
                             <Icon className="size-[26px]" filled={active} />
                             {renderBadge(badgeCount)}

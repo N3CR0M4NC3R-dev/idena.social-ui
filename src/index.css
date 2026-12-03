@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Short viewports, e.g. phones in landscape: compact the sidebar menu so every item fits. */
+@custom-variant short (@media (max-height: 520px));
+
 @theme {
     --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 

@@ -2579,10 +2579,10 @@ function App() {
     return (
         <div className={`flex ${isConversationPage ? 'min-h-dvh' : 'min-h-screen'} w-full justify-center`}>
             <header className="hidden flex-none sm:block">
-                <div className="sticky top-0 flex h-screen w-[88px] flex-col overflow-y-auto no-scrollbar px-2 xl:w-[275px] xl:px-3">
+                <div className="sticky top-0 flex h-dvh w-[88px] flex-col overflow-y-auto overscroll-contain no-scrollbar px-2 xl:w-[275px] xl:px-3">
                     <Link to="/" aria-label="Idena Social" title="Idena Social" onClick={scrollToTop} className="mt-0.5 flex justify-center xl:justify-start">
-                        <span className="flex h-16 items-center gap-3 px-2.5 xl:pr-5">
-                            <span className="size-11 flex-none overflow-hidden rounded-full"><img className="size-full" src={IdenaLogo} alt="" /></span>
+                        <span className="flex h-16 items-center gap-3 px-2.5 short:h-12 xl:pr-5">
+                            <span className="size-11 short:size-9 flex-none overflow-hidden rounded-full"><img className="size-full" src={IdenaLogo} alt="" /></span>
                             <span className="hidden text-[26px]/8 font-extrabold xl:inline">Idena Social</span>
                         </span>
                     </Link>
