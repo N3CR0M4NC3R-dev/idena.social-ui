@@ -8,7 +8,7 @@ import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
-import { defaultProfileActivity, discussPrefix, messagePrefix, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type MouseEventLocal, type PostFinderTransaction, type PostActivityItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
+import { defaultProfileActivity, discussPrefix, messagePrefix, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type MouseEventLocal, type PostFinderTransaction, type PostActivityItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
 import { AppContext, type AppContextValue } from './AppContext';
 import ModalLikesTipsComponent from './components/ModalLikesTipsComponent';
 import ModalSendTipComponent from './components/ModalSendTipComponent';
@@ -22,7 +22,7 @@ import ModalSubmitPubkeyComponent from './components/ModalSubmitPubkeyComponent'
 import ModalEditProfileComponent from './components/ModalEditProfileComponent';
 import { sendProfileCall, type PreparedProfileCall } from './logic/profileEdit';
 import ScrollToTopButtonComponent from './components/ScrollToTopButtonComponent';
-import { CloseIcon } from './components/icons';
+import { CloseIcon, DocumentIcon } from './components/icons';
 import { getMediaKind, getMediaNoun, MAX_POST_MEDIA_ITEMS } from './logic/media';
 import { estimatePostCost } from './logic/postCost';
 import { loadPostsCache } from './logic/postsStore';
@@ -58,8 +58,6 @@ const sendMessageMethod = 'sendMessage';
 const allMethods = [makePostMethod, sendTipMethod, sendMessageMethod];
 const thisChannelId = '';
 const callbackUrl = `${window.location.origin}/confirm-tx.html`;
-const termsOfServiceUrl = `${window.location.origin}/terms-of-service.html`;
-const attributionsUrl = `${window.location.origin}/attributions.html`;
 const defaultAd = {
     title: 'IDENA: Proof-of-Person blockchain',
     desc: 'Coordination of individuals',
@@ -2456,12 +2454,6 @@ function App() {
         forceUpdate();
     };
 
-    const footerLinks = (<>
-        <a className="hover:underline" href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">Terms of Service</a>
-        <span aria-hidden="true">·</span>
-        <a className="hover:underline" href={attributionsUrl} target="_blank" rel="noopener noreferrer">Attributions</a>
-    </>);
-
     const scrollToTop = () => {
         window.scrollTo({ top: 0, behavior: 'instant' });
     };
@@ -2606,8 +2598,11 @@ function App() {
                             variant="card"
                         />
                     </section>
-                    <footer className="mt-auto hidden flex-wrap gap-x-3 gap-y-1 px-4 py-3 text-[13px]/4 text-ink-muted xl:flex">
-                        {footerLinks}
+                    <footer className="mt-auto flex justify-center py-3 text-center text-[13px]/4 border-t border-line text-ink-muted xl:justify-start xl:px-4 xl:text-left">
+                        <a className="flex flex-col items-center gap-1 hover:underline xl:flex-row xl:gap-1.5" href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">
+                            <DocumentIcon className="size-4 flex-none" />
+                            Terms of Service
+                        </a>
                     </footer>
                 </div>
             </header>
@@ -2632,11 +2627,12 @@ function App() {
                         <span className="size-8 flex-none overflow-hidden rounded-full"><img className="size-full" src={IdenaLogo} alt="" /></span>
                         <span className="text-[19px] font-extrabold">Idena Social</span>
                     </Link>
+                    <a className="ml-auto flex items-center gap-1.5 text-[13px]/4 text-ink-muted hover:underline" href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">
+                        <DocumentIcon className="size-4 flex-none" />
+                        Terms of Service
+                    </a>
                 </div>
                 <div className="xl:hidden">
-                    <footer className="flex flex-wrap gap-x-3 gap-y-1 border-b border-line px-4 py-3 text-[13px]/4 text-ink-muted">
-                        {footerLinks}
-                    </footer>
                     <ScanBlocksComponent
                         currentBlockCaptured={currentBlockCaptured}
                         scanningPastBlocks={scanningPastBlocks}

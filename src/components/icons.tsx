@@ -272,3 +272,12 @@ export function FlagIcon({ className }: IconProps) {
         </svg>
     );
 }
+
+export function DocumentIcon({ className }: IconProps) {
+    return (
+        <svg {...svgProps} className={className}>
+            <path d="M13.75 3.25H6.75c-.55 0-1 .45-1 1v15.5c0 .55.45 1 1 1h10.5c.55 0 1-.45 1-1V7.75z" />
+            <path d="M13.75 3.25v4.5h4.5M9 12.25h6M9 15.75h6" />
+        </svg>
+    );
+}
