@@ -242,16 +242,39 @@ export function getBase64FromDataUrl(dataUrl: string) {
     return { base64Media, base64MediaType };
 }
 
-export async function getTextAndMediaForPost(postTextareaElement: HTMLTextAreaElement, postMediaAttachment?: PostMediaAttachment) {
+// Media picked from an IPFS url go as that url, others inline as base64.
+export async function getTextAndMediaForPost(postTextareaElement: HTMLTextAreaElement, postMediaAttachments: PostMediaAttachment[] = []) {
     const inputText = postTextareaElement.value ?? '';
 
-    const { base64Media, base64MediaType } = postMediaAttachment ? getBase64FromDataUrl(await fileToDataUrl(postMediaAttachment.file)) : {};
+    const media: string[] = [];
+    const mediaType: string[] = [];
 
-    const media = base64Media ? [base64Media] : [];
-    const mediaType = base64MediaType ? [base64MediaType] : [];
+    for (const attachment of postMediaAttachments) {
+        media.push(attachment.ipfsUrl ?? getBase64FromDataUrl(await fileToDataUrl(attachment.file)).base64Media);
+        mediaType.push(attachment.file.type);
+    }
 
     return { inputText, media, mediaType };
 }
+
+// The composers' attachments without the one at index of attachmentId's, or without any of them.
+export const withoutMediaAttachment = (attachments: Record<string, PostMediaAttachment[] | undefined>, attachmentId: string, index?: number) => {
+    const remaining = index === undefined ? [] : (attachments[attachmentId] ?? []).filter((_, attachmentIndex) => attachmentIndex !== index);
+
+    return { ...attachments, [attachmentId]: remaining.length ? remaining : undefined };
+};
+
+// The composers' attachments with attachmentId's one at from moved to to, the others shifting.
+export const withMovedMediaAttachment = (attachments: Record<string, PostMediaAttachment[] | undefined>, attachmentId: string, from: number, to: number) => {
+    const moved = [...(attachments[attachmentId] ?? [])];
+    moved.splice(to, 0, ...moved.splice(from, 1));
+
+    return { ...attachments, [attachmentId]: moved };
+};
+
+// The bytes of the media that would go inline (in the transaction) rather than as an IPFS url.
+export const getInlineMediaBytes = (postMediaAttachments: PostMediaAttachment[] = []) =>
+    postMediaAttachments.reduce((total, attachment) => total + (attachment.ipfsUrl ? 0 : attachment.file.size), 0);
 
 export function getMakePostTransactionPayload(makePostMethod: string, inputPost: string, replyToPostId: string | null, channelId: string | null, media: string[], mediaType: string[]) {
     const txAmount = new Decimal(0.00001);

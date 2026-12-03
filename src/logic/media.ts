@@ -80,6 +80,24 @@ export const getMediaKind = (type: string): MediaKind => {
 
 export const getMediaNoun = (type: string) => ({ image: 'image', video: 'video', audio: 'sound' })[getMediaKind(type)];
 
+// The most media a post holds. Further ones a post was made with (not from this app) aren't shown.
+export const MAX_POST_MEDIA_ITEMS = 5;
+
+// The contract emits a post's media and their types each joined with commas (AssemblyScript's Array.toString).
+// An "ipfs://<cid>", inline base64 or a MIME type has no comma, so splitting gets the lists back.
+export const splitPostMedia = (media: string, mediaType = '') => {
+    const mediaTypes = mediaType.split(',');
+
+    return media.split(',')
+        .map((item, index) => ({ media: item, mediaType: mediaTypes[index] ?? '' }))
+        .filter((item) => item.media)
+        .slice(0, MAX_POST_MEDIA_ITEMS);
+};
+
+// How many of a post's media splitPostMedia leaves out.
+export const countPostMediaNotShown = (media: string) =>
+    Math.max(media.split(',').filter(Boolean).length - MAX_POST_MEDIA_ITEMS, 0);
+
 // What a file's details (the place a photo or video was taken, the camera, the date) are removed from before it is
 // posted: an MP4 or M4A file's detail boxes, a picture's EXIF, XMP, IPTC and comments. Nothing else changes: the
 // picture or the sound is not encoded again. A photo's EXIF Orientation is kept, so that it is not shown on its side.

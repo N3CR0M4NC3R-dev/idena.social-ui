@@ -1,4 +1,6 @@
 
+import type { ReactNode } from 'react';
+
 type RpcPostMessageUIComponentProps = {
     storeTextIpfs: boolean,
     setStoreTextIpfs: React.Dispatch<React.SetStateAction<boolean>>,
@@ -6,6 +8,9 @@ type RpcPostMessageUIComponentProps = {
     setStoreMediaIpfs: React.Dispatch<React.SetStateAction<boolean>>,
     localSubmitHandler: () => void,
     submitText: string,
+    submitDisabled?: boolean,
+    // shown above the submit button, e.g. what sending costs
+    children?: ReactNode,
 };
 
 function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
@@ -17,6 +22,8 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
         setStoreMediaIpfs,
         localSubmitHandler,
         submitText,
+        submitDisabled,
+        children,
     } = props;
 
     const onChangeTextIpfsHandler = () => {
@@ -65,8 +72,9 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
                     </svg>
                 </div>
             </div>
+            {children}
             <div className="mt-3 flex justify-end">
-                <button type="button" className="btn-primary h-9 px-4 text-[15px]" onClick={() => localSubmitHandler()}>{submitText}</button>
+                <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={submitDisabled} onClick={() => localSubmitHandler()}>{submitText}</button>
             </div>
         </div>
     </>);

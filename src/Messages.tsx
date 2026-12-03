@@ -45,7 +45,8 @@ function Messages() {
 
     const { visibleItems: visibleConversationKeys, hasMore, sentinelRef } = useInfiniteScroll(latestConversationActivity, locationKey);
 
-    const mainPostMediaAttachment = postMediaAttachmentsRef.current['message-main'];
+    // a message holds one media
+    const mainPostMediaAttachment = postMediaAttachmentsRef.current['message-main']?.[0];
 
     useEffect(() => {
         validateCredentials();
@@ -178,7 +179,8 @@ function Messages() {
                 </button>}
             </div>}
             <ComposerToolbarComponent
-                hasAttachment={!!mainPostMediaAttachment}
+                attachmentCount={mainPostMediaAttachment ? 1 : 0}
+                maxAttachments={1}
                 onAddImage={(e) => handleOpenAddMediaModal(e, 'main', 'message')}
                 onRemoveImage={(e) => removeMediaHandler(e, 'main')}
                 copyTxId="message-copytx-main"

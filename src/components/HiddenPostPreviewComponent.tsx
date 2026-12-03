@@ -1,8 +1,8 @@
 import { Link } from 'react-router';
 import { useAppContext } from '../AppContext';
-import { getMediaFile } from '../logic/asyncUtils';
+import { getPostMediaItems } from '../logic/asyncUtils';
 import { getDisplayAddressShort, getDisplayTimeAgo, getMessageLines } from '../logic/utils';
-import MediaComponent from './MediaComponent';
+import MediaGalleryComponent from './MediaGalleryComponent';
 
 type HiddenPostPreviewComponentProps = {
     postId: string,
@@ -33,7 +33,7 @@ function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
 
     const revealed = revealedPostIdsRef.current.has(postId);
     const loading = revealed && post.message?.startsWith('ipfs://') && !post.messageResolved;
-    const mediaFile = revealed ? getMediaFile(post) : undefined;
+    const mediaFiles = revealed ? getPostMediaItems(post).map((item) => item.file) : [];
     const level = post.postLevel === 'Post' ? 'Post' : post.postLevel === 'Reply' ? 'Reply' : 'Comment';
 
     return (
@@ -46,7 +46,9 @@ function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
             </p>
             {revealed && <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
                 {loading ? <p className="text-[13px] text-ink-muted">Loading…</p> : <p className="text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(post.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
-                {mediaFile && <MediaComponent className="mt-2 max-h-80 max-w-full size-auto rounded-2xl border border-line" file={mediaFile} />}
+                {mediaFiles.length > 0 && <div className="mt-2">
+                    <MediaGalleryComponent files={mediaFiles} singleClassName="max-h-80 max-w-full size-auto rounded-2xl border border-line" gridClassName="w-full sm:max-w-100" />
+                </div>}
             </div>}
         </div>
     );

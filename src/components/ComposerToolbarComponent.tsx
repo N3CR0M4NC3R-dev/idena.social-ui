@@ -2,7 +2,9 @@ import type { MouseEventLocal } from '../App.exports';
 import { CloseIcon, CopyIcon, ImageIcon } from './icons';
 
 type ComposerToolbarComponentProps = {
-    hasAttachment: boolean,
+    attachmentCount: number,
+    // 1 for a message
+    maxAttachments: number,
     onAddImage: (e: MouseEventLocal) => void,
     onRemoveImage: (e: MouseEventLocal) => void,
     copyTxId: string,
@@ -17,7 +19,8 @@ type ComposerToolbarComponentProps = {
 function ComposerToolbarComponent(props: ComposerToolbarComponentProps) {
 
     const {
-        hasAttachment,
+        attachmentCount,
+        maxAttachments,
         onAddImage,
         onRemoveImage,
         copyTxId,
@@ -32,10 +35,10 @@ function ComposerToolbarComponent(props: ComposerToolbarComponentProps) {
     return (
         <div className="flex flex-row items-center gap-2">
             <div className="flex-1 flex flex-row items-center gap-0.5 -ml-2 text-ink">
-                {hasAttachment ?
+                {attachmentCount >= maxAttachments ?
                     <button type="button" className="h-8 px-2 inline-flex items-center gap-1 whitespace-nowrap rounded-full text-[13px] font-bold cursor-pointer hover:bg-ink/10" onClick={onRemoveImage}>
                         <CloseIcon className="size-4" />
-                        <span>Remove media</span>
+                        <span>{attachmentCount > 1 ? 'Remove all media' : 'Remove media'}</span>
                     </button>
                     :
                     <button type="button" aria-label="Add media" title="Add media" className={`${compact ? 'size-8' : 'size-[34px]'} inline-flex items-center justify-center rounded-full cursor-pointer hover:bg-ink/10`} onClick={onAddImage}>

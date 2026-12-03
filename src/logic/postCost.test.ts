@@ -1,0 +1,178 @@
+import { StoreToIpfsAttachment } from 'idena-sdk-js-lite';
+import { estimateContractCall, makeCallTransaction, type RpcClient } from './asyncUtils';
+import { getMakePostTransactionPayload } from './utils';
+import { cidToBytes, estimatePostCost } from './postCost';
+
+// CIDs of real idena.social media (mainnet)
+const rawCid = 'bafkreid2dh2cxo7bujvcz3xpctxtz27fm6v6zeq3aohwwvxgmaqv2juvou';
+const dagPbCid = 'bafybeigbp5eln4rhqjwlyjl24elyn5hyhfpqwm6yj2kbxaaj27uw3khmei';
+
+describe('cidToBytes', () => {
+    it('decodes a version 1 CID: version, codec, sha2-256 and its 32 bytes', () => {
+        expect(Array.from(cidToBytes(rawCid).slice(0, 4))).toEqual([0x01, 0x55, 0x12, 0x20]);
+        expect(cidToBytes(rawCid)).toHaveLength(36);
+        expect(Array.from(cidToBytes(dagPbCid).slice(0, 4))).toEqual([0x01, 0x70, 0x12, 0x20]);
+        expect(cidToBytes(dagPbCid)).toHaveLength(36);
+    });
+
+    it('refuses what is not a base32 version 1 CID', () => {
+        expect(() => cidToBytes('QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG')).toThrow();
+        expect(() => cidToBytes('bafy!')).toThrow();
+    });
+});
+
+describe('the storeToIpfs payload', () => {
+    it('is ProtoStoreToIpfsAttachment as idena-desktop writes it: field 1 the CID bytes, field 2 the size', () => {
+        const cid = cidToBytes(rawCid);
+        const payload = new StoreToIpfsAttachment({ cid, size: 300_000 }).toBytes();
+
+        // 300000 as a varint: e0 a7 12
+        expect(Array.from(payload)).toEqual([0x0a, 36, ...cid, 0x10, 0xe0, 0xa7, 0x12]);
+    });
+});
+
+describe('estimatePostCost', () => {
+    const from = '0x1111111111111111111111111111111111111111';
+    const contract = '0x2222222222222222222222222222222222222222';
+
+    const fakeNode = (overrides: Record<string, unknown> = {}) => {
+        const calls: { method: string, params: Record<string, any>[] }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+        const cids = ['bafkreitextcid', 'bafkreimediaone', 'bafkreimediatwo'];
+
+        const answers: Record<string, () => unknown> = {
+            ipfs_cid: () => ({ result: cids.shift() }),
+            bcn_estimateTx: () => ({ result: { txHash: '0x', txFee: '0.001' } }),
+            contract_estimateCall: () => ({ result: { success: true, txFee: '0.0002', gasCost: '0.0003' } }),
+            dna_getBalance: () => ({ result: { balance: '1.5', mempoolNonce: 3 } }),
+        };
+
+        const rpcClient = (async (method: string, params: Record<string, unknown>[]) => {
+            calls.push({ method, params });
+            if (method in overrides) return overrides[method];
+            return answers[method]?.() ?? { error: { message: `unexpected ${method}` } };
+        }) as unknown as RpcClient;
+
+        return { rpcClient, calls };
+    };
+
+    const file = (bytes: number) => new File([new Uint8Array(bytes)], 'picture.webp', { type: 'image/webp' });
+
+    it('estimates each file stored on IPFS and the post as it will be sent, sending nothing', async () => {
+        const { rpcClient, calls } = fakeNode();
+        const cost = await estimatePostCost(rpcClient, {
+            from, contract, method: 'makePost', text: 'hello', storeText: true,
+            attachments: [{ file: file(1000) }, { file: file(10), ipfsUrl: 'ipfs://bafkreialreadythere' }, { file: file(2000) }],
+            storeMedia: true, replyToPostId: '12', channelId: null,
+        });
+
+        expect(calls.map((call) => call.method)).toEqual(['ipfs_cid', 'bcn_estimateTx', 'ipfs_cid', 'bcn_estimateTx', 'ipfs_cid', 'bcn_estimateTx', 'contract_estimateCall', 'dna_getBalance']);
+
+        // a storeToIpfs transaction for each file, with its size
+        const stores = calls.filter((call) => call.method === 'bcn_estimateTx').map((call) => new StoreToIpfsAttachment().fromBytes(Uint8Array.from(Buffer.from(call.params[0].payload.slice(2), 'hex'))).size);
+        expect(stores).toEqual([5, 1000, 2000]);
+
+        // the post's argument holds the CIDs the files will have, in order
+        const argument = JSON.parse(calls.find((call) => call.method === 'contract_estimateCall')!.params[0].args[0].value);
+        expect(argument).toEqual({
+            message: 'ipfs://bafkreitextcid',
+            replyToPostId: '12',
+            media: ['ipfs://bafkreimediaone', 'ipfs://bafkreialreadythere', 'ipfs://bafkreimediatwo'],
+            mediaType: ['image/webp', 'image/webp', 'image/webp'],
+        });
+
+        expect(cost.storeFees.map(String)).toEqual(['0.001', '0.001', '0.001']);
+        expect(cost.postFee.toString()).toBe('0.0005');
+        expect(cost.amount.toString()).toBe('0.00001');
+        expect(cost.total.toString()).toBe('0.00351');
+        expect(cost.balance.toString()).toBe('1.5');
+        // twice each store fee, the post's max fee as sent (twice its fee: no promise in this dry run), and its amount
+        expect(cost.most.toString()).toBe('0.00701');
+    });
+
+    it('estimates no store for text kept in the post and media already on IPFS', async () => {
+        const { rpcClient, calls } = fakeNode();
+        const cost = await estimatePostCost(rpcClient, {
+            from, contract, method: 'makePost', text: 'hello', storeText: false,
+            attachments: [{ file: file(10), ipfsUrl: 'ipfs://bafkreialreadythere' }],
+            storeMedia: true, replyToPostId: null, channelId: null,
+        });
+
+        expect(calls.some((call) => call.method === 'ipfs_cid')).toBe(false);
+        expect(cost.storeFees).toEqual([]);
+        expect(cost.total.toString()).toBe('0.00051');
+    });
+
+    it('fails with the contract\'s or the node\'s reason', async () => {
+        const refused = fakeNode({ contract_estimateCall: { result: { success: false, error: 'some refusal' } } });
+        await expect(estimatePostCost(refused.rpcClient, { from, contract, method: 'makePost', text: 'hi', storeText: false, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
+            .rejects.toThrow('some refusal');
+
+        const broke = fakeNode({ bcn_estimateTx: { error: { message: 'insufficient funds' } } });
+        await expect(estimatePostCost(broke.rpcClient, { from, contract, method: 'makePost', text: 'hi', storeText: true, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
+            .rejects.toThrow('insufficient funds');
+    });
+});
+
+describe('estimateContractCall', () => {
+    const params = { from: '0x1111111111111111111111111111111111111111', contract: '0x2222222222222222222222222222222222222222', method: 'makePost', amount: 0.00001, args: [] };
+    const node = (receipt: unknown) => (async () => ({ result: receipt })) as unknown as RpcClient;
+
+    it('is twice the fee when the call makes no promise', async () => {
+        const { fee, maxFee } = await estimateContractCall(node({ success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 }), params);
+
+        expect(fee.toString()).toBe('0.0005');
+        expect(maxFee.toString()).toBe('0.001');
+    });
+
+    it('also covers the gas a promise reserves, at the price of the gas used', async () => {
+        // 600000 WASM gas is 6000 gas: twice the 3000 used, so 2 × 0.0003 iDNA more
+        const { maxFee } = await estimateContractCall(node({
+            success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000,
+            actionResult: { success: true, subActionResults: [{ success: true, inputAction: { gasLimit: 600000 } }] },
+        }), params);
+
+        expect(maxFee.toString()).toBe('0.0022');
+    });
+
+    it('rounds the max fee up to 6 decimals', async () => {
+        const { maxFee } = await estimateContractCall(node({ success: true, txFee: '0.0000001', gasCost: '0', gasUsed: 0 }), params);
+
+        expect(maxFee.toString()).toBe('0.000001');
+    });
+
+    it('refuses with the call\'s error, or a refused callback\'s', async () => {
+        await expect(estimateContractCall(node({ success: false, error: 'out of gas', txFee: '0', gasCost: '0' }), params)).rejects.toThrow('out of gas');
+        await expect(estimateContractCall(node({
+            success: true, txFee: '0.0002', gasCost: '0.0003',
+            actionResult: { success: true, subActionResults: [{ success: true, subActionResults: [{ success: false, error: 'callback refused' }] }] },
+        }), params)).rejects.toThrow('callback refused');
+        await expect(estimateContractCall((async () => ({ error: { message: 'method not found' } })) as unknown as RpcClient, params)).rejects.toThrow('method not found');
+    });
+});
+
+describe('makeCallTransaction with RPC', () => {
+    const { txAmount, args, payload } = getMakePostTransactionPayload('makePost', 'hello', null, null, [], []);
+    const send = (estimate: unknown) => {
+        const calls: { method: string, params: Record<string, unknown>[] }[] = [];
+        const rpcClient = (async (method: string, params: Record<string, unknown>[]) => {
+            calls.push({ method, params });
+            return method === 'contract_estimateCall' ? estimate : { result: '0xhash' };
+        }) as unknown as RpcClient;
+        return { calls, result: makeCallTransaction('0x1111111111111111111111111111111111111111', '0x2222222222222222222222222222222222222222', 'makePost', 'rpc', rpcClient, '', '', txAmount, args, payload, 5) };
+    };
+
+    it('sends the call with the dry run\'s max fee', async () => {
+        const { calls, result } = send({ result: { success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 } });
+
+        expect(await result).toEqual({});
+        expect(calls.map((call) => call.method)).toEqual(['contract_estimateCall', 'contract_call']);
+        expect(calls[1].params[0]).toMatchObject({ method: 'makePost', amount: 0.00001, args, maxFee: '0.001' });
+    });
+
+    it('sends nothing when the dry run refuses, and says why', async () => {
+        const { calls, result } = send({ result: { success: false, error: 'some refusal', txFee: '0', gasCost: '0' } });
+
+        expect(await result).toEqual({ error: 'some refusal' });
+        expect(calls.map((call) => call.method)).toEqual(['contract_estimateCall']);
+    });
+});

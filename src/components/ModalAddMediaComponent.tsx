@@ -5,7 +5,9 @@ import { ERROR_LOADING_MEDIA_FILE_NAME } from '../logic/media';
 
 type ModalAddMediaComponentProps = {
     modalAddMediaRef: React.RefObject<string>,
-    addMediaHandler: (attachmentId: string, file: File, ipfsUrl?: string | undefined) => Promise<void>,
+    // how many more media the composer takes
+    freeSlots: number,
+    addMediaHandler: (attachmentId: string, files: File[], ipfsUrl?: string | undefined) => Promise<void>,
     rpcClient: RpcClient,
     postersAddress: string,
     makePostsWith: string,
@@ -16,6 +18,7 @@ function ModalAddMediaComponent(props: ModalAddMediaComponentProps) {
 
     const {
         modalAddMediaRef,
+        freeSlots,
         addMediaHandler,
         rpcClient,
         postersAddress,
@@ -40,7 +43,7 @@ function ModalAddMediaComponent(props: ModalAddMediaComponentProps) {
             return;
         }
 
-        await addMediaHandler(attachmentId, mediaFile, ipfsUrl);
+        await addMediaHandler(attachmentId, [mediaFile], ipfsUrl);
         closeModal();
     };
 
@@ -66,10 +69,10 @@ function ModalAddMediaComponent(props: ModalAddMediaComponentProps) {
     const localAddMediaHandler = async (e: React.ChangeEvent<HTMLInputElement>, attachmentId: string) => {
         e?.stopPropagation();
 
-        const file = e.currentTarget.files?.[0];
+        const files = Array.from(e.currentTarget.files ?? []);
 
-        if (file) {
-            await addMediaHandler(attachmentId, file);
+        if (files.length) {
+            await addMediaHandler(attachmentId, files);
             closeModal();
         }
     };
@@ -81,13 +84,14 @@ function ModalAddMediaComponent(props: ModalAddMediaComponentProps) {
             </div>
             <div className="px-4 pb-4 text-[15px]/5">
                 <div className="flex items-center justify-between gap-3">
-                    <p className="min-w-0">Select an image, video or sound from your device</p>
+                    <p className="min-w-0">{freeSlots > 1 ? `Select up to ${freeSlots} images, videos or sounds from your device` : 'Select an image, video or sound from your device'}</p>
                     <div className="flex-none">
                         <label htmlFor={`post-input-media-${modalAddMediaRef.current}`} className="btn-outline h-9 px-4 text-[15px]" onClick={(e) => e.stopPropagation()}>Select</label>
                         <input
                             id={`post-input-media-${modalAddMediaRef.current}`}
                             type="file"
                             accept={mediaInputAccept}
+                            multiple={freeSlots > 1}
                             className="hidden"
                             onClick={(e) => e.stopPropagation()}
                             onChange={(e) => localAddMediaHandler(e, modalAddMediaRef.current)}

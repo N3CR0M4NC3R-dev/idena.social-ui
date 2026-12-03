@@ -3,8 +3,8 @@ import { Link, useLocation } from 'react-router';
 import { useAppContext } from './AppContext';
 import AddressLinkComponent from './components/AddressLinkComponent';
 import HiddenPostPreviewComponent from './components/HiddenPostPreviewComponent';
-import MediaComponent from './components/MediaComponent';
-import { getMediaFile, getPosterPromise } from './logic/asyncUtils';
+import MediaGalleryComponent from './components/MediaGalleryComponent';
+import { getPostMediaItems, getPosterPromise } from './logic/asyncUtils';
 import { getAddressBan, getTransactionBan, getVouchers, isStaker } from './logic/moderation';
 import { dismissReportGroup, getReportedTransaction, getReportGroupViews, lookUpReportedTransaction, markReportsSeen, reopenReportGroup, type ReportGroupView } from './logic/moderationReports';
 import { getPendingReportCount } from './logic/moderationSync';
@@ -160,11 +160,13 @@ function ModerationReports() {
 
         const rootPostId = getSpotlightPostDetails(post, postsRef).parentPost?.postId ?? post.postId;
         const loading = post.message?.startsWith('ipfs://') && !post.messageResolved;
-        const mediaFile = getMediaFile(post);
+        const mediaFiles = getPostMediaItems(post).map((item) => item.file);
         return (
             <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
                 {loading ? <p className="text-[13px] text-ink-muted">Loading…</p> : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(post.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
-                {mediaFile && <MediaComponent className="mt-2 max-h-60 max-w-full size-auto rounded-2xl border border-line" file={mediaFile} />}
+                {mediaFiles.length > 0 && <div className="mt-2">
+                    <MediaGalleryComponent files={mediaFiles} singleClassName="max-h-60 max-w-full size-auto rounded-2xl border border-line" gridClassName="w-full sm:max-w-100" />
+                </div>}
                 <Link to={`/post/${rootPostId}`} className="mt-1 block text-[13px] text-link hover:underline">View the post</Link>
             </div>
         );

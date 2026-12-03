@@ -158,6 +158,14 @@ export function ArrowLeftIcon({ className }: IconProps) {
     );
 }
 
+export function ArrowRightIcon({ className }: IconProps) {
+    return (
+        <svg {...svgProps} className={className}>
+            <path d="M4.5 12h15M13.25 5.75 19.5 12l-6.25 6.25" />
+        </svg>
+    );
+}
+
 export function ArrowUpIcon({ className }: IconProps) {
     return (
         <svg {...svgProps} className={className}>
@@ -179,6 +187,19 @@ export function CloseIcon({ className }: IconProps) {
     return (
         <svg {...svgProps} className={className}>
             <path d="M6 6l12 12M18 6 6 18" />
+        </svg>
+    );
+}
+
+export function GripIcon({ className }: IconProps) {
+    return (
+        <svg {...svgProps} className={className} fill="currentColor" stroke="none">
+            <circle cx="9" cy="6" r="1.6" />
+            <circle cx="15" cy="6" r="1.6" />
+            <circle cx="9" cy="12" r="1.6" />
+            <circle cx="15" cy="12" r="1.6" />
+            <circle cx="9" cy="18" r="1.6" />
+            <circle cx="15" cy="18" r="1.6" />
         </svg>
     );
 }

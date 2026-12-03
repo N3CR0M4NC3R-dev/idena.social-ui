@@ -4,13 +4,12 @@ import PostComponent from './components/PostComponent';
 import { type MouseEventLocal } from './App.exports';
 import { useReducer } from 'react';
 import SortPostsByComponent from './components/SortPostsByComponent';
-import MediaComponent from './components/MediaComponent';
+import MediaGalleryComponent from './components/MediaGalleryComponent';
 import ObjectUrlImageComponent from './components/ObjectUrlImageComponent';
 import PageHeaderComponent from './components/PageHeaderComponent';
 import ComposerToolbarComponent from './components/ComposerToolbarComponent';
-import { CloseIcon } from './components/icons';
-import { getMediaKind } from './logic/media';
-import { getProfilePic } from './logic/utils';
+import { MAX_POST_MEDIA_ITEMS } from './logic/media';
+import { getProfilePic, withMovedMediaAttachment, withoutMediaAttachment } from './logic/utils';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { getDisplayTopic, getTopicChannelId, getTopicFromChannelId, isValidTopicName } from './logic/topics';
 import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
@@ -70,12 +69,18 @@ function LatestPosts() {
     const composerLocation = topic ? `topic-${topic}` : 'main';
     const composerChannelId = topic ? getTopicChannelId(topic) : undefined;
 
-    const mainPostMediaAttachment = postMediaAttachmentsRef.current[`post-${composerLocation}`];
+    const mainPostMediaAttachments = postMediaAttachmentsRef.current[`post-${composerLocation}`] ?? [];
 
-    const removeMediaHandler = (e: MouseEventLocal, location: string) => {
+    // without index, removes all the media
+    const removeMediaHandler = (e: MouseEventLocal, location: string, index?: number) => {
         e?.stopPropagation();
 
-        postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [`post-${location}`]: undefined };
+        postMediaAttachmentsRef.current = withoutMediaAttachment(postMediaAttachmentsRef.current, `post-${location}`, index);
+        forceUpdate();
+    };
+
+    const reorderMediaHandler = (location: string, from: number, to: number) => {
+        postMediaAttachmentsRef.current = withMovedMediaAttachment(postMediaAttachmentsRef.current, `post-${location}`, from, to);
         forceUpdate();
     };
 
@@ -115,15 +120,19 @@ function LatestPosts() {
                     placeholder={topic ? `Post in ${getDisplayTopic(topic)}` : "What's up?"}
                     disabled={inputPostDisabled || submitting}
                 />
-                {mainPostMediaAttachment ? <div className="relative my-2 w-fit max-w-full">
-                    <MediaComponent className="max-h-120 max-w-full size-auto rounded-2xl border border-line" file={mainPostMediaAttachment.file} />
-                    {getMediaKind(mainPostMediaAttachment.file.type) !== 'audio' && <button type="button" aria-label="Remove media" title="Remove media" className="absolute top-1 left-1 inline-flex size-8 items-center justify-center rounded-full bg-black/75 text-white backdrop-blur-sm cursor-pointer hover:bg-black/60" onClick={(e) => removeMediaHandler(e, composerLocation)}>
-                        <CloseIcon className="size-[18px]" />
-                    </button>}
+                {mainPostMediaAttachments.length ? <div className="my-2">
+                    <MediaGalleryComponent
+                        files={mainPostMediaAttachments.map((attachment) => attachment.file)}
+                        singleClassName="max-h-120 max-w-full size-auto rounded-2xl border border-line"
+                        gridClassName="w-full"
+                        onRemove={(e, index) => removeMediaHandler(e, composerLocation, index)}
+                        onReorder={(from, to) => reorderMediaHandler(composerLocation, from, to)}
+                    />
                 </div> : null}
                 <div className="border-t border-line pt-2 mt-1">
                     <ComposerToolbarComponent
-                        hasAttachment={!!mainPostMediaAttachment}
+                        attachmentCount={mainPostMediaAttachments.length}
+                        maxAttachments={MAX_POST_MEDIA_ITEMS}
                         onAddImage={(e) => handleOpenAddMediaModal(e, composerLocation, 'post')}
                         onRemoveImage={(e) => removeMediaHandler(e, composerLocation)}
                         copyTxId={`post-copytx-${composerLocation}`}

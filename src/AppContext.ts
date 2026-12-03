@@ -1,5 +1,5 @@
 import { createContext, useContext, type Dispatch, type RefObject, type SetStateAction } from 'react';
-import type { Message, Post, Poster, PostTips, RpcClient, Tip } from './logic/asyncUtils';
+import type { MediaItem, Message, Post, Poster, PostTips, RpcClient, Tip } from './logic/asyncUtils';
 import type { BrowserStateHistorySettings, Conversation, ModerationRequest, MouseEventLocal, PostActivityItem, PostMediaAttachment, ProfileActivity } from './App.exports';
 import type { ModeratorRole } from './logic/moderation';
 
@@ -56,7 +56,7 @@ export type AppContextValue = {
     deOrphanedReplyPostsTreeRef: RefObject<Record<string, string>>,
     tipsRef: RefObject<Record<string, Tip>>,
     postTipsRef: RefObject<Record<string, PostTips>>,
-    postMediaAttachmentsRef: RefObject<Record<string, PostMediaAttachment | undefined>>,
+    postMediaAttachmentsRef: RefObject<Record<string, PostMediaAttachment[] | undefined>>,
     profileActivityRef: RefObject<Record<string, ProfileActivity>>,
     postActivityRef: RefObject<Map<string, PostActivityItem>>,
     unreadPostActivityThisVisitRef: RefObject<Set<string>>,
@@ -93,7 +93,7 @@ export type AppContextValue = {
     handleOpenAddMediaModal: (e: MouseEventLocal, location: string, source: string) => void,
     handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => void,
     handleOpenRpcSendMessageModal: (location: string, recipients: string[], replyToMessageId?: string) => void,
-    handleExpandImageModal: (e: MouseEventLocal, image: File, cid?: string) => void,
+    handleExpandImageModal: (e: MouseEventLocal, items: MediaItem[], index: number) => void,
     handleSubmitPubkeyModal: (e: MouseEventLocal, address: string) => void,
     handleOpenEditProfileModal: (e: MouseEventLocal) => void,
 

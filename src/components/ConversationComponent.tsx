@@ -191,7 +191,8 @@ function ConversationComponent(props: ConversationComponentProps) {
 
     const showReplies = !postDomSettingsItem.repliesHidden;
 
-    const postMediaAttachment = postMediaAttachmentsRef.current[`message-${conversationKey}`];
+    // a message holds one media
+    const postMediaAttachment = postMediaAttachmentsRef.current[`message-${conversationKey}`]?.[0];
 
     return <>
         <div className={`flex flex-col gap-1 border-b border-line px-4 py-3 ${showNewMessages ? 'bg-btn/50' : ''} ${!isConversationOutlet ? 'cursor-pointer' : ''}`} onClick={() => handleConversationClick(conversationKey)}>
@@ -236,7 +237,7 @@ function ConversationComponent(props: ConversationComponentProps) {
                     }
 
                     const messageMediaFile = getMediaFile(message);
-                    const messageMedia = messageMediaFile && <MediaComponent className="max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line" file={messageMediaFile} onExpandImage={(e) => handleExpandImageModal(e, messageMediaFile, message.cid)} />;
+                    const messageMedia = messageMediaFile && <MediaComponent className="max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line" file={messageMediaFile} onExpandImage={(e) => handleExpandImageModal(e, [{ file: messageMediaFile, cid: message.cid ?? '' }], 0)} />;
 
                     return (
                         <li key={message.messageId} className={`flex items-end gap-2 ${isOwnMessage ? 'flex-row-reverse' : ''}`}>
@@ -299,7 +300,8 @@ function ConversationComponent(props: ConversationComponentProps) {
                 </div>}
                 <ComposerToolbarComponent
                     compact
-                    hasAttachment={!!postMediaAttachment}
+                    attachmentCount={postMediaAttachment ? 1 : 0}
+                    maxAttachments={1}
                     onAddImage={(e) => handleOpenAddMediaModal(e, conversationKey, 'message')}
                     onRemoveImage={(e) => removeMediaHandler(e, conversationKey)}
                     copyTxId={`message-copytx-${conversationKey}`}
