@@ -21,6 +21,14 @@ export type ModerationMeta = {
     pendingReports?: PendingReport[],
     epoch?: number,
     nextValidation?: number, // ms
+    // Replayed from a node (moderationSync, syncModerationFromNode) rather than the indexer. nodeMode 'state': the
+    // contract's state, then the h: blocks after it; 'history': every h: and r: block. historyNextBlock and
+    // reportsNextBlock are where to resume in h: and r:, historyThrough the head block h: was last read to the end at.
+    source?: 'node',
+    nodeMode?: 'state' | 'history',
+    historyNextBlock?: number,
+    reportsNextBlock?: number,
+    historyThrough?: number,
 };
 
 export const newModerationMeta = (contractAddress: string): ModerationMeta =>

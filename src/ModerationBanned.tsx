@@ -55,7 +55,7 @@ function ModerationBanned() {
                     <li key={hash} className={rowClassName}>
                         <div className="min-w-0 flex-1 text-[15px]/5">
                             {postId ? <HiddenPostPreviewComponent postId={postId} /> : <a className="text-[13px] text-link hover:underline" href={`https://scan.idena.io/transaction/${hash}`} target="_blank" rel="noopener noreferrer">{`Transaction ${hash.slice(0, 10)}… (not loaded yet)`}</a>}
-                            <p className="mt-1 text-[13px] text-ink-muted [word-break:break-word]">{ban.reason ? `${ban.reason} · ` : ''}by <AddressLinkComponent address={ban.moderator} className="font-normal text-ink-muted" /> · {getDisplayTimeAgo(ban.bannedAt)}</p>
+                            <p className="mt-1 text-[13px] text-ink-muted [word-break:break-word]">{ban.reason ? `${ban.reason} · ` : ''}by <AddressLinkComponent address={ban.moderator} className="font-normal text-ink-muted" />{ban.bannedAt ? ` · ${getDisplayTimeAgo(ban.bannedAt)}` : ''}</p>
                         </div>
                         {post && <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" onClick={(e) => handleOpenModerationSheet(e, { kind: 'restore', hash, author: post.poster })}>Restore…</button>}
                     </li>

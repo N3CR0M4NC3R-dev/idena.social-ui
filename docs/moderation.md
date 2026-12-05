@@ -304,7 +304,7 @@ Already hidden individually (3): they stay hidden
 
 - **Everything starts selected.** Untick the posts that should come back.
 - **Only posts this app has loaded are listed.** Scanning further back finds older ones.
-- **One reason for the whole batch,** optional and best left short: the reason is stored with every post, and it's most of a batch's cost ([fees](#fees)). The account's ban already explains why.
+- **One reason for the whole batch,** optional and best left short: the reason goes in every post's event, so a long one adds to every post's cost ([fees](#fees)). The account's ban already explains why.
 - **Up to 100 posts per transaction.** The sheet says how many transactions a selection needs, for example "147 posts · 2 transactions (100 + 47)". With the Idena app, each transaction needs its own click, because browsers only allow the app's tab to open right after a click: "Transaction 1 of 2 done.", then **Sign transaction 2 of 2**.
 - **Resending is safe.** The contract skips posts that are already hidden, so if you're not sure a batch went through, send the same selection again.
 
@@ -323,9 +323,9 @@ Stakers make other accounts moderators by vouching for them.
 
 Only the gas a transaction uses is charged. The **max fee** shown on each sheet is a cap that your balance must cover when you sign. Most of it is gas reserved for the contract's stake check, and that reserved gas isn't spent. A staker's max fee always includes it, even once the contract has confirmed their stake for the epoch and skips the check. A staker's 1,000,000 iDNA is locked in stake, so the max fee has to come from the account's liquid balance.
 
-Fees scale with the network's fee per gas, so they're given here at 0.000112 iDNA. Measured rows were measured on mainnet at 0.000123 iDNA and scaled to match; their reasons were 7 to 24 bytes, and a longer reason costs more.
+Fees scale with the network's fee per gas, so they're given here at 0.000112 iDNA. The table was measured on the previous contract (`0x8A44bA30…`), before the history index; how the current one differs is below the table. Measured rows were measured on mainnet at 0.000123 iDNA and scaled to match; their reasons were 7 to 24 bytes, and a longer reason costs more.
 
-Rows marked *est.* haven't been measured on the current contract yet. They're conservative estimates: the previous contract's measured cost, less 5,000 gas for the call and for each callback, rounded up. The current contract saves more than that on every action measured so far. A staker's estimate is for their first action in an epoch; later ones skip the stake check and cost less.
+Rows marked *est.* weren't measured on that contract. They're conservative estimates: the measured cost on the contract before it, less 5,000 gas for the call and for each callback, rounded up. That contract saved more than that on every action measured. A staker's estimate is for their first action in an epoch; later ones skip the stake check and cost less.
 
 | Action | Charged | Max fee |
 |---|---|---|
@@ -344,7 +344,9 @@ Rows marked *est.* haven't been measured on the current contract yet. They're co
 | Withdraw a vouch | 0.8 iDNA *est.* | 2.5 |
 | Revoke (one voucher), as a staker | 1.3 iDNA *est.* | 5.4 |
 
-A batch costs about 0.5 iDNA for each extra post with no reason, and up to about 1.5 iDNA per post with a 280-byte reason, because the reason is stored with every post. A full batch of 100 is roughly 50 iDNA or more. A vouched moderator's actions run directly in the contract, with no stake check, which is why they cost less. So do a staker's after their first action in an epoch, except that a ban always checks that its target isn't a staker.
+The current contract, with its history index, costs a little more than the table, measured in the contract runner: about 340 more gas per action (0.04 iDNA), 940 more for a ban (0.11 iDNA), and 2,700 more for a ban that replaces one still in effect (0.30 iDNA), since it reads the ban it replaces. Hiding posts costs less, because their reason is no longer stored: a hide with a short reason costs about what the table says, one with a 280-byte reason about 38% less, and in a batch each post costs from about 0.5 iDNA with no reason to about 0.8 iDNA with a 280-byte reason. Its costs haven't been measured on mainnet yet.
+
+On the current contract, a batch costs about 0.5 iDNA for each extra post with no reason, and up to about 0.8 iDNA per post with a 280-byte reason, because the reason goes in every post's event. A full batch of 100 is roughly 50 to 80 iDNA. A vouched moderator's actions run directly in the contract, with no stake check, which is why they cost less. So do a staker's after their first action in an epoch, except that a ban always checks that its target isn't a staker.
 
 ---
 
@@ -358,6 +360,8 @@ Moderation is configured in code only (`src/logic/moderation.ts`); none of it ap
 // The idena.social-mod contract the app follows. null turns the contract integration off.
 export const moderationConfig: ModerationConfig | null = {
     contractAddress: '0x…',
+    // The contract stores each ban's start time and indexes the blocks of its events (idena.social-mod ea17741 and later).
+    historyIndex: true,
     // The rest mirror the contract's rules: update them with the contract.
     stakeThreshold: 1_000_000,
     maxVouches: 5,
@@ -365,7 +369,7 @@ export const moderationConfig: ModerationConfig | null = {
     maxBanEpochs: 65_535,
     maxTransactionBatch: 100,
     defaultCallbackGas: 4_000_000,
-    gasPerBatchedBan: 2_000_000,
+    gasPerBatchedBan: 1_100_000, // 2_000_000 for a contract without a history index
     gasPerExistingVoucher: 60_000, // approximate, for vouch and revokeVouches
 };
 
@@ -382,17 +386,22 @@ export const uiBannedTransactions: string[] = [
 
 - **`null` turns off everything that comes from the contract:** no event replay, no contract bans, no "⋯" menu, no reporting, no Moderation page and no badges. With `null` and empty UI lists, the app shows everything.
 - **Changing `contractAddress`:** the cache records which contract it was built from, and when that differs, it's cleared and the new contract is replayed from its first transaction.
+- **`historyIndex`:** set it for a contract that stores when each ban started and records the blocks its events are in (its README, "Reading history"). With it, an app that finds posts with RPC reads moderation from the node and makes no moderation requests to the indexer ([how the app reads the contract](#how-the-app-reads-the-contract)). Without it, moderation's history comes from the indexer. Such a contract also reserves less gas per post in a batch: set `gasPerBatchedBan` to `1_100_000` with it.
 - **UI ban lists:** entries are normalised when the module loads, so they can be pasted in any case. A unit test checks that each entry is a 20-byte address or a 32-byte hash, so a typo can't quietly match nothing.
 
 ### How the app reads the contract
 
-- **History comes from the indexer.** The app lists the contract's transactions from the indexer (`api/Address/<contract>/Txs`) and fetches each relevant one's events (`api/Transaction/<hash>/Events`), whichever source the app finds posts with. A node can't list a contract's transactions, and the default node blocks `bcn_transactions`. With RPC, only the history does (see below).
+- **History comes from the indexer,** unless the contract has a history index and posts are found with RPC (see below). The app lists the contract's transactions from the indexer (`api/Address/<contract>/Txs`) and fetches each relevant one's events (`api/Transaction/<hash>/Events`). A node can't list a contract's transactions: `bcn_transactions` only covers the node's own accounts, and the default node blocks it.
 - **Replay:** events are applied in chain order to derive the active address bans (with the start of each uninterrupted ban), transaction bans, vouches and reports. Failed transactions are skipped. A callback that refuses an action leaves a successful transaction without the action's event, so the events, not the receipts' success flags, are the truth.
 - **Polling:** every 10 seconds, the app asks for the contract's newest transactions until it reaches the last one it applied. Transactions still in the mempool are left for later. A sync is applied and saved only once every page and event list has arrived, so an interrupted sync simply runs again. At startup, scanning waits for one sync, for at most 5 seconds, so it doesn't fetch content that's about to be hidden.
-- **With RPC, new transactions come from the node.** When posts are found with RPC, the block scanner already reads every new block's transaction receipts, so it applies moderation transactions from those, in block order, before the block's posts. The indexer is still asked at startup (and after switching to RPC), until a sync succeeds 2 minutes later: by then it has listed everything mined before the scanner started. After that it's no longer polled, so a busy network doesn't send every visitor's moderation poll to the shared indexer. Transactions applied from receipts are kept in memory only, and the next startup sync replays them from the indexer. Report events come with the receipt, so reports applied this way need no second pass.
+- **With RPC, new transactions come from the node.** When posts are found with RPC, the block scanner already reads every new block's transaction receipts, so it applies moderation transactions from those, in block order, before the block's posts. The history is still synced at startup (and after switching to RPC), until a sync succeeds 2 minutes later and, from a node, has been read to the end: by then everything mined before the scanner started has been replayed. After that it's no longer polled, so a busy network doesn't send every visitor's moderation poll to a shared server. Transactions applied from receipts are kept in memory only, and the next startup sync replays them. Report events come with the receipt, so reports applied this way need no second pass.
+- **With RPC and a history index, moderation comes from the node.** An ordinary visitor reads the contract's current state with `contract_iterateMap`: bans (`b:`, including when each uninterrupted ban started), hidden posts (`t:`) and vouched moderators (`m:`). Then it follows only the blocks after that in the contract's `h:` index, reading their moderation events from the blocks' receipts (`bcn_blockAt`, `bcn_txReceipt`). That's a few requests however long the history is, and a later visit only reads the blocks since the last one. Ordinary visitors make no moderation requests to the indexer at all.
+- **Visitors don't read reports.** The contract indexes report blocks apart (`r:`), and visitors never read them, so report spam doesn't slow them down. The reports you send from this browser are kept in its cache, so the report sheet still shows "You reported this". Another browser won't know about them.
+- **Moderators replay the whole history** (every block in `h:` and `r:`, up to 10 pages of 20 blocks per sync) for the moderation log, the reports queue and vouches. Until the replay reaches the block the contract's state was read at, that state decides what's hidden. Moderators still use the indexer for the witness check that verifies them, and for looking up reported transactions that aren't loaded posts.
+- **Hidden posts' reasons are only in the contract's events.** So a visitor sees "Post hidden by moderators" without the reason for a post hidden before their first visit; posts hidden after it show the reason. On the Banned page, a hidden post's time and reason appear once the replay reaches it.
 - **Reports are replayed separately.** Anyone can send reports cheaply, and each transaction needs its own events request. So the main sync only notes report transactions (hash, sender and place in chain order). A second pass fetches their events, 20 per poll: every report for moderators, only your own for everyone else (for "You reported this"). Report spam therefore can't delay bans, and visitors don't make a request for every report ever sent.
 - **Ban expiry** compares a ban's `endEpoch` with the current epoch from `dna_epoch`. The epoch is refreshed every 10 minutes, and every minute once the next validation is due.
-- **Storage:** the replayed events and the replay's position are kept in IndexedDB (`moderation_events`, `moderation_meta`). The cache is replayed from scratch when the contract address or the replay version changes, when it's inconsistent, and after Settings › clear cached content.
+- **Storage:** the replayed events and the replay's position are kept in IndexedDB (`moderation_events`, `moderation_meta`). The cache is replayed from scratch when the contract address or the replay version changes, when it's inconsistent, when the replay switches between the indexer and a node, and after Settings › clear cached content.
 - **Hidden content isn't fetched.** The text and media of hidden posts aren't downloaded or cached when posts are scanned. Otherwise every viewer's browser would download and keep content the moderators removed, which could include illegal images. Once a ban ends they're fetched like any post's content stored on IPFS, when the post is about to show on screen. A moderator who reveals a hidden post fetches its content then, without caching it.
 - **Map keys** (for `contract_readMap`) are lowercase `0x` addresses or hashes, as UTF-8 and then hex. Address lists (`m:`, `v:`) come back as hex, 40 characters per address. A stake epoch (`s:`) comes back as hex too: a 2-byte little-endian u16, so `0xf000` is epoch 240.
 

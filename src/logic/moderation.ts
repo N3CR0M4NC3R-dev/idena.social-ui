@@ -10,6 +10,9 @@ import { discussPrefix, zeroAddress } from '../App.exports';
 
 export type ModerationConfig = {
     contractAddress: string,
+    // The contract stores each ban's start time and indexes the blocks of its events in h: (idena.social-mod ea17741
+    // and later). Then the app reads moderation from the node, with no indexer, when it finds posts with RPC.
+    historyIndex: boolean,
     // The rest mirror the contract's rules: update them with the contract.
     stakeThreshold: number,
     maxVouches: number,
@@ -24,14 +27,15 @@ export type ModerationConfig = {
 // The idena.social-mod contract the UI follows. null turns the contract integration off: no event replay, no
 // contract bans; the UI ban lists below still apply. Typed explicitly so the code that reads it still handles null.
 export const moderationConfig: ModerationConfig | null = {
-    contractAddress: '0x8A44bA305c09375F6a1f553920e49daE4875A5E5', // deploy tx 0x47a94c52…, 2026-11-22
+    contractAddress: '0x5e0B5e205114786777887ac9925f290a28927238',
+    historyIndex: true,
     stakeThreshold: 1_000_000,
     maxVouches: 5,
     maxReasonBytes: 280,
     maxBanEpochs: 65_535,
     maxTransactionBatch: 100,
     defaultCallbackGas: 4_000_000,
-    gasPerBatchedBan: 2_000_000,
+    gasPerBatchedBan: 1_100_000,
     gasPerExistingVoucher: 60_000, // approximate, for vouch and revokeVouches
 };
 
@@ -101,7 +105,8 @@ const readText = (hex: string | undefined) => {
 export type ModerationEventOrder = { key: string, txHash: string, timestamp: number, seq: number, eventIndex: number };
 
 export type ModerationEvent = ModerationEventOrder & (
-    | { name: 'ban', address: string, moderator: string, epoch: number, permanent: boolean, endEpoch: number, reason: string }
+    // since: when the uninterrupted ban started, for a ban read from the contract's state rather than replayed.
+    | { name: 'ban', address: string, moderator: string, epoch: number, permanent: boolean, endEpoch: number, reason: string, since?: number }
     | { name: 'unban', address: string, moderator: string, reason: string }
     | { name: 'banTransaction', hash: string, moderator: string, epoch: number, reason: string }
     | { name: 'unbanTransaction', hash: string, moderator: string, reason: string }
@@ -204,8 +209,14 @@ export type ModerationState = {
 
 export const emptyModerationState = (): ModerationState => ({ addressBans: new Map(), transactionBans: new Map(), vouchers: new Map(), reports: [] });
 
-export const deriveModerationState = (events: ModerationEvent[]): ModerationState => {
-    const { addressBans, transactionBans, vouchers, reports } = emptyModerationState();
+// base: a state to apply the events on top of, e.g. the contract's state read from a node. It isn't changed.
+export const deriveModerationState = (events: ModerationEvent[], base?: ModerationState): ModerationState => {
+    const { addressBans, transactionBans, vouchers, reports } = base ? {
+        addressBans: new Map(base.addressBans),
+        transactionBans: new Map(base.transactionBans),
+        vouchers: new Map([...base.vouchers].map(([address, addressVouchers]) => [address, new Set(addressVouchers)])),
+        reports: [...base.reports],
+    } : emptyModerationState();
 
     for (const event of [...events].sort(compareModerationEvents)) {
         switch (event.name) {
@@ -218,7 +229,7 @@ export const deriveModerationState = (events: ModerationEvent[]): ModerationStat
                 permanent: event.permanent,
                 endEpoch: event.endEpoch,
                 reason: event.reason,
-                since: continuesPrevious ? previous.since : event.timestamp,
+                since: event.since ?? (continuesPrevious ? previous.since : event.timestamp),
                 bannedAt: event.timestamp,
             });
             break;

@@ -38,7 +38,7 @@ import { sendModerationCall, type PreparedModerationCall } from './logic/moderat
 import ModalModerationComponent from './components/ModalModerationComponent';
 import ModalVerifyModeratorComponent from './components/ModalVerifyModeratorComponent';
 import { checkWitnesses, forgetOtherVerification, readWitnessVerification } from './logic/moderatorVerification';
-import { applyScannedTransaction, isModerationContractCall, loadModeration, pruneConfirmedTransactions, refreshModerationEpoch, syncModeration, syncModerationReports } from './logic/moderationSync';
+import { applyScannedTransaction, isModerationContractCall, loadModeration, pruneConfirmedTransactions, refreshModerationEpoch, setOwnReporter, syncModeration, syncModerationFromNode, syncModerationReports } from './logic/moderationSync';
 import { countNewReportGroups, notePostTxHash } from './logic/moderationReports';
 import { mergeLatestActivity } from './logic/latestActivity';
 
@@ -75,8 +75,8 @@ const SCAN_PAST_POSTS_TTL = 1 * 60;
 const INDEXER_API_ITEMS_LIMIT = 20;
 const SUBMITTING_POST_INTERVAL = 2000;
 const MODERATION_STARTUP_WAIT_MS = 5000;
-// After switching to RPC (or starting with it), the indexer is still polled for moderation until a sync succeeds this
-// long after: by then it has listed the transactions mined before the block scanner started reading their receipts.
+// After switching to RPC (or starting with it), moderation is still polled until a sync succeeds this long after: by
+// then the indexer has listed the transactions mined before the block scanner started reading their receipts.
 const MODERATION_RPC_HANDOVER_MS = 2 * 60 * 1000;
 const MAX_POST_MEDIA_BYTES = 900_000;
 const MAX_POST_MEDIA_BYTES_WEBAPP = 1024 * 5;
@@ -364,6 +364,12 @@ function App() {
         })();
     };
 
+    // Moderation's history comes from the node when posts are found with RPC and the contract has a history index (the
+    // whole history for a moderator, otherwise the contract's state and what follows), otherwise from the indexer.
+    const syncModerationHistory = () => findPostsWithRef.current === 'rpc' && moderationConfig?.historyIndex
+        ? syncModerationFromNode(rpcClientRef.current!, !!moderatorRoleRef.current)
+        : syncModeration(indexerApiUrlRef.current);
+
     useEffect(() => {
         setRpcClient(nodeUrl, nodeKey, setNodeAvailable);
 
@@ -384,7 +390,7 @@ function App() {
                 // Don't hold the feed back for long: polling picks up whatever this misses.
                 if (moderationConfig) {
                     const startupSync = Promise.all([
-                        syncModeration(indexerApiUrlRef.current),
+                        syncModerationHistory(),
                         refreshModerationEpoch(rpcClientRef.current!),
                     ]).then(([{ changed }, epochChanged]) => {
                         if (changed || epochChanged) {
@@ -571,6 +577,7 @@ function App() {
 
     useEffect(() => {
         postersAddressRef.current = postersAddress;
+        setOwnReporter(postersAddress);
     }, [postersAddress]);
 
     useEffect(() => {
@@ -713,8 +720,8 @@ function App() {
     }, [postersAddress, cacheLoaded]);
 
     // Moderation: poll the contract's new events and the current epoch, and re-render when the hidden content changes.
-    // With RPC, the block scanner applies new moderation transactions from their receipts, so the indexer's list stops
-    // being polled once it has caught up (MODERATION_RPC_HANDOVER_MS).
+    // With RPC, the block scanner applies new moderation transactions from their receipts, so the history stops being
+    // polled once it has caught up (MODERATION_RPC_HANDOVER_MS) and, from a node, been read to the end.
     useEffect(() => {
         if (!moderationConfig || !cacheLoaded) return;
 
@@ -722,6 +729,9 @@ function App() {
         let pollTimeoutId: NodeJS.Timeout | undefined;
         let rpcSince = 0;
         let rpcCaughtUp = false;
+        // Whether the sync that caught up replayed a moderator's whole history: one who becomes a moderator after that
+        // needs it, so polling starts again.
+        let rpcCaughtUpAsModerator = false;
 
         (async function poll() {
             try {
@@ -731,15 +741,20 @@ function App() {
                 } else if (!rpcSince) {
                     rpcSince = Date.now();
                 }
+                if (rpcCaughtUp && !rpcCaughtUpAsModerator && moderatorRoleRef.current) {
+                    rpcCaughtUp = false;
+                }
 
-                const syncFromIndexer = !rpcSince || !rpcCaughtUp;
+                const syncHistory = !rpcSince || !rpcCaughtUp;
                 const syncStartedAt = Date.now();
-                const [{ changed, error }, epochChanged] = await Promise.all([
-                    syncFromIndexer ? syncModeration(indexerApiUrlRef.current) : Promise.resolve({ changed: false, error: undefined }),
+                const asModerator = !!moderatorRoleRef.current;
+                const [{ changed, error, complete }, epochChanged] = await Promise.all([
+                    syncHistory ? syncModerationHistory() : Promise.resolve({ changed: false, error: undefined, complete: true }),
                     refreshModerationEpoch(rpcClientRef.current!),
                 ]);
-                if (rpcSince && syncFromIndexer && !error && syncStartedAt - rpcSince >= MODERATION_RPC_HANDOVER_MS) {
+                if (rpcSince && syncHistory && !error && complete !== false && syncStartedAt - rpcSince >= MODERATION_RPC_HANDOVER_MS) {
                     rpcCaughtUp = true;
+                    rpcCaughtUpAsModerator = asModerator;
                 }
                 const pruned = pruneConfirmedTransactions();
                 if (!cancelled && (changed || epochChanged || pruned)) {
