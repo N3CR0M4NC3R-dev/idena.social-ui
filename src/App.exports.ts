@@ -26,7 +26,7 @@ export type PostFinderTransaction = { txHash: string, timestamp: number, blockHe
 export const discussPrefix = 'discuss:';
 export const messagePrefix = 'message:';
 export const zeroAddress = '0x0000000000000000000000000000000000000000';
-export const termsOfServiceUrl = `${window.location.origin}/terms-of-service.html`;
+export const termsOfServiceUrl = '/terms-of-service.html';
 export const SET_NEW_POSTS_ADDED_DELAY = 20;
 
 export const initDomSettings = { textOverflowHidden: true, repliesHidden: true, replyInputHidden: true, showMaxReplies: 5 };

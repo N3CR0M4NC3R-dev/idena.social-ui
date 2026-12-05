@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useReducer, type FocusEventHandler, type ReactNode } from 'react';
-import { getChildPostIds, breakingChanges, getPostMediaItems, hasRetryablePostMediaError, type Post } from '../logic/asyncUtils';
+import { getChildPostIds, breakingChanges, getPostMediaItems, hasRetryablePostMediaError, isPostMediaPending, isPostTextPending, type Post } from '../logic/asyncUtils';
 import MediaGalleryComponent from './MediaGalleryComponent';
 import MediaRetryButtonComponent from './MediaRetryButtonComponent';
 import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMessageLines, getProfilePic, getShortDisplayTipAmount, likeEmoji, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
@@ -16,6 +16,7 @@ import { getPlaceholderText, getPostHiddenStatus, getTransactionBan } from '../l
 import { createPostDisplayResolverFromRefs } from '../logic/postDisplay';
 import OwnBanNoticeComponent from './OwnBanNoticeComponent';
 import PostMenuComponent from './PostMenuComponent';
+import PendingPostContentComponent from './PendingPostContentComponent';
 
 const avatarClassName = 'flex-none cursor-pointer rounded-full bg-surface object-cover hover:opacity-85';
 const actionButtonClassName = 'inline-flex size-[34px] flex-none cursor-pointer items-center justify-center rounded-full';
@@ -171,7 +172,7 @@ function PostComponent(props: PostComponentProps) {
             </div>
         );
     };
-    // Text stored on IPFS reads "ipfs://…" until it's fetched, e.g. just after a ban ends: show nothing until then.
+    // Text stored on IPFS reads "ipfs://…" until it's fetched: show nothing until then (a post's own text shows Loading…).
     const shownMessage = (messagePost: Post) => !messagePost.messageResolved && messagePost.message?.startsWith('ipfs://') ? '' : messagePost.message;
     const postTips = postTipsRef.current[postId] ?? { totalAmount: 0, tips: [] };
     const posterStake = post.posterDetails_atTimeOfPost.stake;
@@ -396,6 +397,10 @@ function PostComponent(props: PostComponentProps) {
     };
 
     const renderMedia = (mediaPost: Post, wrapperClassName: string, mediaClassName: string, gridClassName: string) => {
+        if (isPostMediaPending(mediaPost)) {
+            return <div className={wrapperClassName}><PendingPostContentComponent post={mediaPost} kind="media" className={gridClassName} /></div>;
+        }
+
         const mediaItems = getPostMediaItems(mediaPost);
         // Not for a revealed hidden post: a retry caches the post, and hidden content is never cached.
         const retryable = hasRetryablePostMediaError(mediaPost) && !getPostHiddenStatus(mediaPost);
@@ -447,7 +452,7 @@ function PostComponent(props: PostComponentProps) {
                         </>}
                     </div>
                     {isPostOutlet && <PostMenuComponent post={post} />}
-                    <p className={`min-w-0 basis-full text-ink [word-break:break-word] ${isPostOutlet ? 'mt-3 text-[17px]/6' : 'text-[15px]/5'}`}>{messageLinesDisplay.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(post, e)}>Show more</a></span>}</p>
+                    {isPostTextPending(post) ? <PendingPostContentComponent post={post} kind="text" className={`basis-full ${isPostOutlet ? 'mt-3' : ''}`} /> : <p className={`min-w-0 basis-full text-ink [word-break:break-word] ${isPostOutlet ? 'mt-3 text-[17px]/6' : 'text-[15px]/5'}`}>{messageLinesDisplay.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(post, e)}>Show more</a></span>}</p>}
                     {renderMedia(post, 'mt-3 min-w-0 basis-full', 'max-h-120 max-w-full sm:max-w-100 size-auto rounded-2xl border border-line', 'w-full sm:max-w-100')}
                     {isPostOutlet && <div className="basis-full py-4 text-[15px] text-ink-muted">
                         <a className="hover:underline" href={`https://scan.idena.io/transaction/${post.txHash}`} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{`${displayTime} · ${getDisplayFullDate(post.timestamp)}`}</a>
@@ -570,7 +575,7 @@ function PostComponent(props: PostComponentProps) {
                                                 <a className="whitespace-nowrap text-ink-muted hover:underline" href={`https://scan.idena.io/transaction/${replyPost.txHash}`} target="_blank" rel="noopener noreferrer" title={`${displayDate}, ${displayTime}`}>{getDisplayTimeAgo(replyPost.timestamp)}</a>
                                                 <PostMenuComponent post={replyPost} />
                                             </div>
-                                            <p className="text-[15px]/5 text-ink [word-break:break-word]">{messageLinesDisplay.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(replyPost, e)}>Show more</a></span>}</p>
+                                            {isPostTextPending(replyPost) ? <PendingPostContentComponent post={replyPost} kind="text" /> : <p className="text-[15px]/5 text-ink [word-break:break-word]">{messageLinesDisplay.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(replyPost, e)}>Show more</a></span>}</p>}
                                             {renderMedia(replyPost, 'mt-3', 'max-h-100 max-w-full sm:max-w-92 size-auto rounded-2xl border border-line', 'w-full sm:max-w-92')}
                                             {replyIsRevealed ? renderRevealedBar(replyPost, commentsToggle) :                                             <div className="mt-1 -ml-2 flex max-w-[425px] text-[13px] text-ink-muted">
                                                 <div className={`flex flex-1 items-center ${discussionPostComments.length || showDiscussion ? 'text-comment' : ''}`}>
@@ -643,7 +648,7 @@ function PostComponent(props: PostComponentProps) {
                                                                         <PostMenuComponent post={discussionPost} small />
                                                                     </div>
                                                                     <div className="max-h-[9999px] text-[14px]/5 text-ink">
-                                                                        <p className="[word-break:break-word]">{messageLines.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}</p>
+                                                                        {isPostTextPending(discussionPost) ? <PendingPostContentComponent post={discussionPost} kind="text" /> : <p className="[word-break:break-word]">{messageLines.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}</p>}
                                                                     </div>
                                                                     {renderMedia(discussionPost, 'mt-2', 'max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line', 'w-full sm:max-w-74')}
                                                                     {commentIsRevealed ? renderRevealedBar(discussionPost) :                                                                     <div className="-ml-1.5 flex gap-4 text-[13px] text-ink-muted">

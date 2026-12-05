@@ -84,6 +84,7 @@ export type AppContextValue = {
     submitMessageHandler: (location: string, recipients: string[], replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     submitMessageLikeHandler: (emoji: string, location: string, recipients: string[], replyToMessageId: string) => Promise<void>,
     retryPostMediaHandler: (postId: string) => Promise<boolean>,
+    requestPostContent: (postId: string) => void,
     retryMessageMediaHandler: (messageId: string) => Promise<boolean>,
 
     // modals

@@ -4,13 +4,14 @@ import { useAppContext } from './AppContext';
 import AddressLinkComponent from './components/AddressLinkComponent';
 import HiddenPostPreviewComponent from './components/HiddenPostPreviewComponent';
 import MediaGalleryComponent from './components/MediaGalleryComponent';
-import { getPostMediaItems, getPosterPromise } from './logic/asyncUtils';
+import { getPostMediaItems, getPosterPromise, isPostMediaPending, isPostTextPending } from './logic/asyncUtils';
 import { getAddressBan, getTransactionBan, getVouchers, isStaker } from './logic/moderation';
 import { dismissReportGroup, getReportedTransaction, getReportGroupViews, lookUpReportedTransaction, markReportsSeen, reopenReportGroup, type ReportGroupView } from './logic/moderationReports';
 import { getPendingReportCount } from './logic/moderationSync';
 import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { getDisplayAddressShort, getDisplayTimeAgo, getIdentityStatus, getMessageLines } from './logic/utils';
+import PendingPostContentComponent from './components/PendingPostContentComponent';
 
 // Identities that passed a validation: the "validated reporters only" filter keeps their reports.
 const VALIDATED_STATES = new Set(['Newbie', 'Verified', 'Human']);
@@ -158,11 +159,11 @@ function ModerationReports() {
 
         if (resolveDisplay(post.postId) !== 'visible') return <HiddenPostPreviewComponent postId={post.postId} showAuthor={false} />;
 
-        const loading = post.message?.startsWith('ipfs://') && !post.messageResolved;
         const mediaFiles = getPostMediaItems(post).map((item) => item.file);
         return (
             <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
-                {loading ? <p className="text-[13px] text-ink-muted">Loading…</p> : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(post.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
+                {isPostTextPending(post) ? <PendingPostContentComponent post={post} kind="text" /> : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(post.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
+                {isPostMediaPending(post) && <div className="mt-2"><PendingPostContentComponent post={post} kind="media" className="w-full sm:max-w-100" /></div>}
                 {mediaFiles.length > 0 && <div className="mt-2">
                     <MediaGalleryComponent files={mediaFiles} singleClassName="max-h-60 max-w-full size-auto rounded-2xl border border-line" gridClassName="w-full sm:max-w-100" />
                 </div>}

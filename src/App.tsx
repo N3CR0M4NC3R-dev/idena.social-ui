@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
 import { sha3_256 } from 'js-sha3';
-import { type Post, type Poster, type Tip, breakingChanges, getNewPost, saveReplyPostId, deOrphanReplyPosts, submitPost, processTip, submitSendTip, prepareMediaAttachment, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, copyPostTx, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, processMessage, resolveNewTextForPosts, resolveNewMediaForPosts, copyMessageTx, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, encryptRecipientsMessage, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise } from './logic/asyncUtils';
+import { type Post, type Poster, type Tip, breakingChanges, getNewPost, saveReplyPostId, deOrphanReplyPosts, submitPost, processTip, submitSendTip, prepareMediaAttachment, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, copyPostTx, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, processMessage, resolveNewTextForPosts, resolveNewMediaForPosts, copyMessageTx, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, encryptRecipientsMessage, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs } from './logic/asyncUtils';
 import { decryptAESGCM, encryptAESGCM, extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getDisplayAddress, getNextContract, getPostActivities, getPostActivityKey, getInlineMediaBytes, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, str2bytes } from './logic/utils';
 import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
@@ -38,8 +38,9 @@ import { sendModerationCall, type PreparedModerationCall } from './logic/moderat
 import ModalModerationComponent from './components/ModalModerationComponent';
 import ModalVerifyModeratorComponent from './components/ModalVerifyModeratorComponent';
 import { checkWitnesses, forgetOtherVerification, readWitnessVerification } from './logic/moderatorVerification';
-import { loadModeration, pruneConfirmedTransactions, refreshModerationEpoch, syncModeration, syncModerationReports } from './logic/moderationSync';
-import { countNewReportGroups } from './logic/moderationReports';
+import { applyScannedTransaction, isModerationContractCall, loadModeration, pruneConfirmedTransactions, refreshModerationEpoch, syncModeration, syncModerationReports } from './logic/moderationSync';
+import { countNewReportGroups, notePostTxHash } from './logic/moderationReports';
+import { mergeLatestActivity } from './logic/latestActivity';
 
 const defaultNodeUrl = 'https://restricted.idena.io';
 const defaultNodeApiKey = 'idena-restricted-node-key';
@@ -74,6 +75,9 @@ const SCAN_PAST_POSTS_TTL = 1 * 60;
 const INDEXER_API_ITEMS_LIMIT = 20;
 const SUBMITTING_POST_INTERVAL = 2000;
 const MODERATION_STARTUP_WAIT_MS = 5000;
+// After switching to RPC (or starting with it), the indexer is still polled for moderation until a sync succeeds this
+// long after: by then it has listed the transactions mined before the block scanner started reading their receipts.
+const MODERATION_RPC_HANDOVER_MS = 2 * 60 * 1000;
 const MAX_POST_MEDIA_BYTES = 900_000;
 const MAX_POST_MEDIA_BYTES_WEBAPP = 1024 * 5;
 const MAX_PICKED_MEDIA_BYTES = 10_000_000;
@@ -194,6 +198,9 @@ function App() {
     // posts, posters, tips, messages
     const [latestPosts, setLatestPosts] = useState<string[]>([]);
     const [latestActivity, setLatestActivity] = useState<string[]>([]);
+    // Kept in step with the states above by the scanners, which build on them without waiting for a render.
+    const latestPostsRef = useRef<string[]>([]);
+    const latestActivityRef = useRef<string[]>([]);
     const postsRef = useRef({} as Record<string, Post>);
     const postersRef = useRef({} as Record<string, Poster>);
     const replyPostsTreeRef = useRef({} as Record<string, string>);
@@ -382,7 +389,6 @@ function App() {
                     ]).then(([{ changed }, epochChanged]) => {
                         if (changed || epochChanged) {
                             forceUpdate();
-                            resolveUnhiddenPosts();
                         }
                     }).catch((error) => {
                         // Never keep the feed from loading: polling retries.
@@ -635,35 +641,65 @@ function App() {
         }
     }, [scanningPastBlocks, initialBlock, initialBlockTimestamp, nodeAvailable, cacheLoaded]);
 
-    // Posts hidden when they were scanned never had their text or media fetched. Once unbanned or expired, fetch them,
-    // a batch at a time. Runs on its own, so polling carries on meanwhile; a run already going picks up later changes.
-    const resolvingUnhiddenPostsRef = useRef(false);
-    const resolveUnhiddenPostsAgainRef = useRef(false);
+    // A post's text and media are fetched when it's about to show, not when it's scanned: PendingPostContentComponent,
+    // standing in for them, asks for them here. That includes posts hidden when scanned, once unbanned or expired:
+    // hidden posts are skipped, and asked for again once they show. The requests of one render are fetched together,
+    // a batch at a time, in the background.
+    const postContentRequestedRef = useRef<Set<string>>(new Set());
+    const postContentQueueRef = useRef<string[]>([]);
+    const resolvingPostContentRef = useRef(false);
 
-    const resolveUnhiddenPosts = async () => {
-        if (resolvingUnhiddenPostsRef.current) {
-            resolveUnhiddenPostsAgainRef.current = true;
+    const resolvePostContent = async () => {
+        try {
+            while (postContentQueueRef.current.length) {
+                const batch: Post[] = [];
+
+                for (const postId of postContentQueueRef.current.splice(0, INDEXER_API_ITEMS_LIMIT)) {
+                    const post = postsRef.current[postId];
+                    if (postNeedsContent(post) && !getPostHiddenStatus(post)) {
+                        batch.push(post);
+                    } else {
+                        postContentRequestedRef.current.delete(postId);
+                    }
+                }
+
+                const [settledTexts, settledMedia] = await Promise.all([
+                    Promise.allSettled(batch.filter((post) => post.message && !post.messageResolved).map((post) => getMessage(post.postId, post.message, rpcClientRef.current!))),
+                    Promise.allSettled(batch.filter((post) => post.media && !post.mediaResolved).map((post) => getPostMedia(post.postId, post.media, post.mediaType, rpcClientRef.current!))),
+                ]);
+                await resolveNewTextForPosts(settledTexts.flatMap((result) => result.status === 'fulfilled' ? [Promise.resolve(result.value)] : []), postsRef);
+                await resolveNewMediaForPosts(settledMedia.flatMap((result) => result.status === 'fulfilled' ? [Promise.resolve(result.value)] : []), postsRef);
+
+                for (const post of batch) {
+                    if (postNeedsContent(postsRef.current[post.postId])) {
+                        // The fetch failed: it can be asked for again after a while, not straight away on the next render.
+                        setTimeout(() => postContentRequestedRef.current.delete(post.postId), POLLING_INTERVAL);
+                    } else {
+                        postContentRequestedRef.current.delete(post.postId);
+                    }
+                }
+
+                if (batch.length) forceUpdate();
+            }
+        } finally {
+            resolvingPostContentRef.current = false;
+        }
+    };
+
+    const requestPostContent = (postId: string) => {
+        const post = postsRef.current[postId];
+
+        if (!rpcClientRef.current || postContentRequestedRef.current.has(postId) || !postNeedsContent(post) || getPostHiddenStatus(post)) {
             return;
         }
-        resolvingUnhiddenPostsRef.current = true;
 
-        try {
-            do {
-                resolveUnhiddenPostsAgainRef.current = false;
-                const unresolvedPosts = Object.values(postsRef.current).filter((post) =>
-                    post?.postId && !getPostHiddenStatus(post) && ((post.message && !post.messageResolved) || (post.media && !post.mediaResolved)));
+        postContentRequestedRef.current.add(postId);
+        postContentQueueRef.current.push(postId);
 
-                for (let start = 0; start < unresolvedPosts.length; start += INDEXER_API_ITEMS_LIMIT) {
-                    const batch = unresolvedPosts.slice(start, start + INDEXER_API_ITEMS_LIMIT);
-                    const settledTexts = await Promise.allSettled(batch.filter((post) => post.message && !post.messageResolved).map((post) => getMessage(post.postId, post.message, rpcClientRef.current!)));
-                    const settledMedia = await Promise.allSettled(batch.filter((post) => post.media && !post.mediaResolved).map((post) => getPostMedia(post.postId, post.media, post.mediaType, rpcClientRef.current!)));
-                    await resolveNewTextForPosts(settledTexts.flatMap((result) => result.status === 'fulfilled' ? [Promise.resolve(result.value)] : []), postsRef);
-                    await resolveNewMediaForPosts(settledMedia.flatMap((result) => result.status === 'fulfilled' ? [Promise.resolve(result.value)] : []), postsRef);
-                    forceUpdate();
-                }
-            } while (resolveUnhiddenPostsAgainRef.current);
-        } finally {
-            resolvingUnhiddenPostsRef.current = false;
+        // Started after the render's other requests are in, to fetch them together.
+        if (!resolvingPostContentRef.current) {
+            resolvingPostContentRef.current = true;
+            queueMicrotask(resolvePostContent);
         }
     };
 
@@ -677,22 +713,37 @@ function App() {
     }, [postersAddress, cacheLoaded]);
 
     // Moderation: poll the contract's new events and the current epoch, and re-render when the hidden content changes.
+    // With RPC, the block scanner applies new moderation transactions from their receipts, so the indexer's list stops
+    // being polled once it has caught up (MODERATION_RPC_HANDOVER_MS).
     useEffect(() => {
         if (!moderationConfig || !cacheLoaded) return;
 
         let cancelled = false;
         let pollTimeoutId: NodeJS.Timeout | undefined;
+        let rpcSince = 0;
+        let rpcCaughtUp = false;
 
         (async function poll() {
             try {
-                const [{ changed }, epochChanged] = await Promise.all([
-                    syncModeration(indexerApiUrlRef.current),
+                if (findPostsWithRef.current !== 'rpc') {
+                    rpcSince = 0;
+                    rpcCaughtUp = false;
+                } else if (!rpcSince) {
+                    rpcSince = Date.now();
+                }
+
+                const syncFromIndexer = !rpcSince || !rpcCaughtUp;
+                const syncStartedAt = Date.now();
+                const [{ changed, error }, epochChanged] = await Promise.all([
+                    syncFromIndexer ? syncModeration(indexerApiUrlRef.current) : Promise.resolve({ changed: false, error: undefined }),
                     refreshModerationEpoch(rpcClientRef.current!),
                 ]);
+                if (rpcSince && syncFromIndexer && !error && syncStartedAt - rpcSince >= MODERATION_RPC_HANDOVER_MS) {
+                    rpcCaughtUp = true;
+                }
                 const pruned = pruneConfirmedTransactions();
                 if (!cancelled && (changed || epochChanged || pruned)) {
                     forceUpdate();
-                    resolveUnhiddenPosts();
                 }
 
                 // Reports after the rest, a batch per poll: every report for moderators, your own for everyone else.
@@ -1027,6 +1078,8 @@ function App() {
                 }
 
                 const transactionsWithDetailsPromises = [];
+                // RPC, scanning forward: the block's moderation transactions, by their place in the block.
+                const moderationReceipts: { txHash: string, timestamp: number, events: { contract?: string, event: string, args?: string[] }[] }[] = [];
 
                 for (let index = 0; index < transactions.length; index++) {
                     const transaction = transactions[index];
@@ -1065,6 +1118,10 @@ function App() {
                         transactionsWithDetailsPromises.push(item);
                     } else if (isContentSourceRpc) {
                         const promisedItem = rpcClientRef.current!('bcn_txReceipt', [transaction.txHash]).then(receipt => {
+                            if (!receipt.error && isRecurseForward && receipt.result?.success === true && isModerationContractCall(receipt.result.contract, receipt.result.method)) {
+                                moderationReceipts[index] = { txHash: transaction.txHash, timestamp: transaction.timestamp, events: receipt.result.events ?? [] };
+                                return;
+                            }
                             const conditional = (receipt.error && (() => { throw 'rpc unavailable'; })()) ||
                                 receipt.result &&
                                 receipt.result.success === true &&
@@ -1104,13 +1161,24 @@ function App() {
 
                 const transactionsWithDetails: (EventTransaction | TransactionCached)[] = (await Promise.all(transactionsWithDetailsPromises)).filter(item => !!item);
 
-                const newLatestPosts: string[] = [];
+                // Applied before the block's posts, so a post by an account banned in the same block isn't fetched.
+                let moderationChanged = false;
+                for (const moderationReceipt of moderationReceipts) {
+                    if (moderationReceipt && applyScannedTransaction(moderationReceipt.txHash, moderationReceipt.timestamp, moderationReceipt.events)) {
+                        moderationChanged = true;
+                    }
+                }
+                if (moderationChanged) forceUpdate();
 
-                const posterPromises = [];
+                const newLatestPosts: string[] = [];
+                // Posts whose latest activity this step changed, to move in the Latest activity feed.
+                const changedActivityPostIds = new Set<string>();
+
+                const posterPromises: Promise<Poster | undefined>[] = [];
                 const messagePromises = [];
                 const mediaPromises: PostMediaPromise[] = [];
 
-                let transactionsAccepted: (EventTransaction | TransactionCached)[] = [];
+                const transactionsAccepted: (EventTransaction | TransactionCached)[] = [];
 
                 for (let index = 0; index < transactionsWithDetails.length; index++) {
                     const transaction = transactionsWithDetails[index];
@@ -1124,14 +1192,14 @@ function App() {
 
                         if (continued) {
                             if (continued === 'already-captured') {
-                                transactionsAccepted = [ ...transactionsAccepted, transaction ];
+                                transactionsAccepted.push(transaction);
                             } else {
                                 await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
                             }
                             continue;
                         }
 
-                        transactionsAccepted = [ ...transactionsAccepted, transaction ];
+                        transactionsAccepted.push(transaction);
 
                         const posterPromise = getPosterPromise(
                             newTip!.tipper,
@@ -1149,10 +1217,10 @@ function App() {
                             tips: isRecurseForward ? [ newTip!.txHash, ...(existingPostTips?.tips ?? []) ] : [ ...(existingPostTips?.tips ?? []), newTip!.txHash ],
                         };
 
-                        tipsRef.current = { ...tipsRef.current, [newTip!.txHash]: newTip! };
-                        postTipsRef.current = { ...postTipsRef.current, [newTip!.postId]: updatedPostTips! };
+                        tipsRef.current[newTip!.txHash] = newTip!;
+                        postTipsRef.current[newTip!.postId] = updatedPostTips;
 
-                        posterPromise && posterPromises.push(posterPromise);
+                        if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
 
                         // transient Post representation of a Tip
                         const newPost = {
@@ -1168,7 +1236,8 @@ function App() {
                             postLatestActivityRef,
                         );
 
-                        postLatestActivityRef.current = { ...postLatestActivityRef.current, ...newPostLatestActivity };
+                        Object.assign(postLatestActivityRef.current, newPostLatestActivity);
+                        Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
 
                         const profileActivity = { ...(profileActivityRef.current[newTip!.tipper] ?? defaultProfileActivity) };
                         profileActivity.tips = isRecurseForward ? [`${newTip!.postId}|${newTip!.txHash}`, ...profileActivity.tips] : [...profileActivity.tips, `${newTip!.postId}|${newTip!.txHash}`];
@@ -1186,15 +1255,15 @@ function App() {
                     if ([sendMessageMethod].includes(transaction.method)) {
                         if (transaction.timestamp > breakingChanges.v12.timestamp) {
                             if (isRecurseForward) {
-                                latestMessagesForwardQueueRef.current = [ ...latestMessagesForwardQueueRef.current, transaction ];
+                                latestMessagesForwardQueueRef.current.push(transaction);
                             } else {
-                                latestMessagesBackwardQueueRef.current = [ ...latestMessagesBackwardQueueRef.current, transaction ];
+                                latestMessagesBackwardQueueRef.current.push(transaction);
                             }
                         } else {
                             await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: MESSAGE_BEFORE_V12 });
                         }
 
-                        transactionsAccepted = [ ...transactionsAccepted, transaction ];
+                        transactionsAccepted.push(transaction);
 
                         continue;
                     }
@@ -1213,19 +1282,21 @@ function App() {
 
                     if (continued) {
                         if (continued === 'already-captured') {
-                            transactionsAccepted = [ ...transactionsAccepted, transaction ];
+                            transactionsAccepted.push(transaction);
                         } else {
                             await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
                         }
                         continue;
                     }
 
-                    transactionsAccepted = [ ...transactionsAccepted, transaction ];
+                    transactionsAccepted.push(transaction);
 
-                    // Hidden posts' text and media aren't fetched, so viewers' browsers don't download or keep them.
+                    // Hidden posts' text and media aren't fetched, so viewers' browsers don't download or keep them. Text and
+                    // media stored on IPFS are fetched when the post is about to show (requestPostContent): only inline ones
+                    // here, which need no download.
                     const postHidden = !!getPostHiddenStatus(newPost!);
-                    const messagePromise = !postHidden && newPost!.message && !newPost!.messageResolved && getMessage(newPost!.postId, newPost!.message, rpcClientRef.current!);
-                    const mediaPromise = !postHidden && newPost!.media && !newPost!.mediaResolved && getPostMedia(newPost!.postId, newPost!.media, newPost!.mediaType, rpcClientRef.current!);
+                    const messagePromise = !postHidden && newPost!.message && !newPost!.messageResolved && !isPostTextOnIpfs(newPost!) && getMessage(newPost!.postId, newPost!.message, rpcClientRef.current!);
+                    const mediaPromise = !postHidden && newPost!.media && !newPost!.mediaResolved && !isPostMediaOnIpfs(newPost!) && getPostMedia(newPost!.postId, newPost!.media, newPost!.mediaType, rpcClientRef.current!);
 
                     const posterPromise = getPosterPromise(
                         newPost!.poster,
@@ -1235,7 +1306,7 @@ function App() {
                         indexerApiUrlRef,
                     );
 
-                    posterPromise && posterPromises.push(posterPromise);
+                    if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
                     messagePromise && messagePromises.push(messagePromise);
                     mediaPromise && mediaPromises.push(mediaPromise);
 
@@ -1251,7 +1322,8 @@ function App() {
                             postLatestActivityRef,
                         );
 
-                        postLatestActivityRef.current = { ...postLatestActivityRef.current, ...newPostLatestActivity };
+                        Object.assign(postLatestActivityRef.current, newPostLatestActivity);
+                        Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
                     }
 
                     const newPosts = { [newPost!.postId]: newPost as Post };
@@ -1269,7 +1341,7 @@ function App() {
                         const orphaned = !discussionPost || discussionPost.orphaned;
 
                         const channelId = discussPrefix + discussionPostId;
-                        postsRef.current = { ...postsRef.current, [channelId]: { orphaned } as Post };
+                        postsRef.current[channelId] = { orphaned } as Post;
 
                         const replyToPost = postsRef.current[channelId];
 
@@ -1335,11 +1407,12 @@ function App() {
                         );
                     }
 
-                    postsRef.current = { ...postsRef.current, ...updatedDeorphanedPosts, ...newPosts };
-                    replyPostsTreeRef.current = { ...replyPostsTreeRef.current, ...newReplyPosts };
-                    deOrphanedReplyPostsTreeRef.current = { ...deOrphanedReplyPostsTreeRef.current, ...newDeOrphanedReplyPosts };
-                    forwardOrphanedReplyPostsTreeRef.current = { ...forwardOrphanedReplyPostsTreeRef.current, ...newForwardOrphanedReplyPosts };
-                    backwardOrphanedReplyPostsTreeRef.current = { ...backwardOrphanedReplyPostsTreeRef.current, ...newBackwardOrphanedReplyPosts };
+                    Object.assign(postsRef.current, updatedDeorphanedPosts, newPosts);
+                    notePostTxHash(newPost!);
+                    Object.assign(replyPostsTreeRef.current, newReplyPosts);
+                    Object.assign(deOrphanedReplyPostsTreeRef.current, newDeOrphanedReplyPosts);
+                    Object.assign(forwardOrphanedReplyPostsTreeRef.current, newForwardOrphanedReplyPosts);
+                    Object.assign(backwardOrphanedReplyPostsTreeRef.current, newBackwardOrphanedReplyPosts);
 
                     const profileActivity = { ...(profileActivityRef.current[newPost!.poster] ?? defaultProfileActivity) };
                     if (newPost!.isLike) {
@@ -1396,24 +1469,27 @@ function App() {
                     }
                 }
 
-                await Promise.all(posterPromises);
+                // Posts show before their posters' details (name, picture, identity), which are looked up in the background
+                // and drawn when they arrive: a new poster's profile picture comes from IPFS, which can be slow. A lookup
+                // that fails is tried again on the poster's next post.
+                if (posterPromises.length) {
+                    Promise.allSettled(posterPromises).then(() => forceUpdate());
+                }
+
                 await resolveNewTextForPosts(messagePromises, postsRef);
                 await resolveNewMediaForPosts(mediaPromises, postsRef);
 
-                setLatestPosts((currentLatestPosts) => {
-                    const latestPostsUpdated = isRecurseForward ? [...newLatestPosts!, ...currentLatestPosts] : [...currentLatestPosts, ...newLatestPosts!];
+                if (newLatestPosts.length) {
+                    latestPostsRef.current = isRecurseForward ? [...newLatestPosts, ...latestPostsRef.current] : [...latestPostsRef.current, ...newLatestPosts];
+                    setLatestPosts(latestPostsRef.current);
+                }
 
-                    setLatestActivity(() => {
-                        const latestActivityUpdated = latestPostsUpdated
-                            .map((postId) => ({ postId, timestamp: postLatestActivityRef.current[postId] }))
-                            .sort((a, b) => b.timestamp - a.timestamp)
-                            .map((post) => post.postId);
+                const latestActivityUpdated = mergeLatestActivity(latestActivityRef.current, newLatestPosts, changedActivityPostIds, postLatestActivityRef.current, isRecurseForward);
 
-                        return latestActivityUpdated;
-                    });
-
-                    return latestPostsUpdated;
-                });
+                if (latestActivityUpdated !== latestActivityRef.current) {
+                    latestActivityRef.current = latestActivityUpdated;
+                    setLatestActivity(latestActivityUpdated);
+                }
 
                 const lastValidTransaction = transactionsAccepted[transactionsAccepted.length - 1];
                 let lastBlockHeight;
@@ -1685,11 +1761,11 @@ function App() {
                     messagePromise && messagePromises.push(messagePromise);
                     mediaPromise && mediaPromises.push(mediaPromise);
 
-                    replyPostsTreeRef.current = { ...replyPostsTreeRef.current, ...newReplyPosts };
-                    deOrphanedReplyPostsTreeRef.current = { ...deOrphanedReplyPostsTreeRef.current, ...newDeOrphanedReplyPosts };
-                    messagesRef.current = { ...messagesRef.current, ...updatedMessages, [newMessage!.messageId]: newMessage! };
-                    forwardOrphanedReplyPostsTreeRef.current = { ...forwardOrphanedReplyPostsTreeRef.current, ...newForwardOrphanedReplyPosts };
-                    backwardOrphanedReplyPostsTreeRef.current = { ...backwardOrphanedReplyPostsTreeRef.current, ...newBackwardOrphanedReplyPosts };
+                    Object.assign(replyPostsTreeRef.current, newReplyPosts);
+                    Object.assign(deOrphanedReplyPostsTreeRef.current, newDeOrphanedReplyPosts);
+                    Object.assign(messagesRef.current, updatedMessages, { [newMessage!.messageId]: newMessage! });
+                    Object.assign(forwardOrphanedReplyPostsTreeRef.current, newForwardOrphanedReplyPosts);
+                    Object.assign(backwardOrphanedReplyPostsTreeRef.current, newBackwardOrphanedReplyPosts);
 
                     newMessages.push(newMessage!);
                 }
@@ -2335,7 +2411,6 @@ function App() {
 
     const moderationChangedHandler = () => {
         forceUpdate();
-        resolveUnhiddenPosts();
     };
 
     const handleOpenVerifyModal = () => {
@@ -2361,13 +2436,10 @@ function App() {
             ]);
             if (!text && !media) return;
 
-            postsRef.current = {
-                ...postsRef.current,
-                [postId]: {
-                    ...postsRef.current[postId],
-                    ...(text && { message: text.message, messageResolved: true }),
-                    ...(media && { mediaItems: media.mediaItems, mediaResolved: true }),
-                },
+            postsRef.current[postId] = {
+                ...postsRef.current[postId],
+                ...(text && { message: text.message, messageResolved: true }),
+                ...(media && { mediaItems: media.mediaItems, mediaResolved: true }),
             };
             forceUpdate();
         } catch (error) {
@@ -2551,6 +2623,7 @@ function App() {
         submitMessageHandler,
         submitMessageLikeHandler,
         retryPostMediaHandler,
+        requestPostContent,
         retryMessageMediaHandler,
 
         // modals

@@ -1,0 +1,45 @@
+// The "Latest activity" feed: the posts sorted by their latest activity, newest first. A scan step adds a few posts
+// and moves the few whose activity it changed, so they're merged into the sorted list instead of sorting it all again.
+//
+// Ties keep the order a stable sort of the posts list would give them: scanning forward, new posts go before posts
+// with the same time (they're prepended to the posts list); scanning backward, after them (they're appended).
+
+export const mergeLatestActivity = (
+    sorted: string[],
+    newPostIds: string[],
+    changedPostIds: Set<string>,
+    latestActivity: Record<string, number>,
+    isRecurseForward: boolean,
+) => {
+    const timeOf = (postId: string) => latestActivity[postId] ?? 0;
+
+    // Posts already listed whose activity changed come out, to go back in at their new place. Changed ids that aren't
+    // listed (replies, comments, posts not loaded) are left out.
+    const kept: string[] = [];
+    const moved: string[] = [];
+
+    for (let index = 0; index < sorted.length; index++) {
+        const postId = sorted[index];
+        (changedPostIds.has(postId) ? moved : kept).push(postId);
+    }
+
+    if (!newPostIds.length && !moved.length) {
+        return sorted;
+    }
+
+    const inserted = [...newPostIds, ...moved].sort((a, b) => timeOf(b) - timeOf(a));
+    const merged: string[] = new Array(kept.length + inserted.length);
+
+    let keptIndex = 0;
+    let insertedIndex = 0;
+
+    for (let index = 0; index < merged.length; index++) {
+        const takeInserted = insertedIndex < inserted.length && (keptIndex >= kept.length || (isRecurseForward
+            ? timeOf(inserted[insertedIndex]) >= timeOf(kept[keptIndex])
+            : timeOf(inserted[insertedIndex]) > timeOf(kept[keptIndex])));
+
+        merged[index] = takeInserted ? inserted[insertedIndex++] : kept[keptIndex++];
+    }
+
+    return merged;
+};

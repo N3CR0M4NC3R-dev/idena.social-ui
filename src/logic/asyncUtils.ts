@@ -763,6 +763,17 @@ export const getMediaFile = (item?: Partial<MediaFiles>) => item?.image ?? item?
 export const hasRetryableMediaError = (item?: Pick<Message, 'media' | 'image'>) =>
     !!item?.media?.startsWith('ipfs://') && item.image?.name === ERROR_LOADING_MEDIA_FILE_NAME;
 
+// A post whose text or media hasn't been fetched (or decoded, when inline) yet.
+export const postNeedsContent = (post?: Post) => !!post?.postId && ((!!post.message && !post.messageResolved) || (!!post.media && !post.mediaResolved));
+
+// Text or media stored on IPFS, fetched when the post is about to show. A post's media can be several, comma-joined.
+export const isPostTextOnIpfs = (post: Post) => !!post.message?.startsWith('ipfs://');
+export const isPostMediaOnIpfs = (post: Post) => !!post.media?.split(',').some((item) => item.startsWith('ipfs://'));
+
+// Shown as loading until fetched: text only when it's on IPFS (inline text reads the same either way), any media.
+export const isPostTextPending = (post: Post) => isPostTextOnIpfs(post) && !post.messageResolved;
+export const isPostMediaPending = (post: Post) => !!post.media && !post.mediaResolved;
+
 export const getPostMediaItems = (post?: Post): MediaItem[] => {
     if (post?.mediaItems) {
         return post.mediaItems;
@@ -874,7 +885,7 @@ export const getPosterPromise = (
         const posterPromise = ((useIndexer ? getPosterWithIndexerApi(indexerApiUrlRef!.current, address, rpcClient!) : getPosterWithRpc(rpcClient!, address)) as Promise<Poster | undefined>)
             .then((newPoster) => {
                 if (!newPoster) return postersRef.current[address];
-                postersRef.current = { ...postersRef.current, [address]: newPoster };
+                postersRef.current[address] = newPoster;
                 cachePoster(newPoster);
                 return newPoster;
             })
@@ -1658,7 +1669,7 @@ export const resolveNewTextForPosts = async (
         const { id, ...messagesPropsWithoutId } = texts[index];
         const updatedPost = { ...postsRef!.current[id], ...messagesPropsWithoutId, messageResolved: true };
         await cachePost(updatedPost as Post);
-        postsRef!.current = { ...postsRef!.current, [id]: updatedPost };
+        postsRef!.current[id] = updatedPost;
     }
 };
 
@@ -1674,7 +1685,7 @@ export const resolveNewTextForMessages = async (
         const { id, ...messagesPropsWithoutId } = texts[index];
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, messageResolved: true };
         await cacheMessage(updatedMessage, postersAddress, encryptedPrivateKey, password);
-        messagesRef!.current = { ...messagesRef!.current, [id]: updatedMessage };
+        messagesRef!.current[id] = updatedMessage;
     }
 };
 
@@ -1688,7 +1699,7 @@ export const resolveNewMediaForPosts = async (
         // The fields of a post cached before posts could hold several media go: mediaItems replaces them.
         const updatedPost: Post = { ...postsRef!.current[id], image: undefined, video: undefined, audio: undefined, cid: undefined, mediaItems, mediaResolved: true };
         await cachePost(updatedPost);
-        postsRef!.current = { ...postsRef!.current, [id]: updatedPost };
+        postsRef!.current[id] = updatedPost;
     }
 };
 
@@ -1704,7 +1715,7 @@ export const resolveNewMediaForMessages = async (
         const { id, ...messagesPropsWithoutId } = media[index];
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, mediaResolved: true };
         await cacheMessage(updatedMessage, postersAddress, encryptedPrivateKey, password);
-        messagesRef!.current = { ...messagesRef!.current, [id]: updatedMessage };
+        messagesRef!.current[id] = updatedMessage;
     }
 };
 

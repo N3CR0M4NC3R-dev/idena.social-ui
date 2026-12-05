@@ -56,16 +56,17 @@ export const markReportsSeen = (moderator: string, newest: number) => {
     return true;
 };
 
-// Posts by transaction hash, built once per posts object: App replaces it whenever a post changes.
-const postsByTxHashCache = new WeakMap<Record<string, Post>, Map<string, Post>>();
+// Post ids by transaction hash. App updates its posts object in place, so it notes each post here as it adds it: the
+// post itself is read from the posts object, which has its latest content.
+const postIdsByTxHash = new Map<string, string>();
+
+export const notePostTxHash = (post: Post) => {
+    if (post.postId && post.txHash) postIdsByTxHash.set(normalizeHex(post.txHash), post.postId);
+};
 
 export const findPostByTxHash = (posts: Record<string, Post>, txHash: string) => {
-    let postsByTxHash = postsByTxHashCache.get(posts);
-    if (!postsByTxHash) {
-        postsByTxHash = new Map(Object.values(posts).filter((post) => post?.postId && post.txHash).map((post) => [post.txHash.toLowerCase(), post]));
-        postsByTxHashCache.set(posts, postsByTxHash);
-    }
-    return postsByTxHash.get(normalizeHex(txHash));
+    const postId = postIdsByTxHash.get(normalizeHex(txHash));
+    return postId ? posts[postId] : undefined;
 };
 
 // A reported transaction that hasn't loaded as a post (a message, an older post, anything else): its sender and type
@@ -108,18 +109,19 @@ export const getReportGroupViews = (moderator: string, posts: Record<string, Pos
     });
 };
 
-let badgeCache: { snapshot: object, posts: object, moderator: string, version: number, count: number } | undefined;
+// postsNoted stands for the posts: a post's author, all the badge reads of it, never changes once noted.
+let badgeCache: { snapshot: object, postsNoted: number, moderator: string, version: number, count: number } | undefined;
 
 // The menu badge: open groups with a report the moderator hasn't seen in the queue. Worked out again only when
 // something it depends on changed.
 export const countNewReportGroups = (moderator: string, posts: Record<string, Post>) => {
     const snapshot = getModerationSnapshot();
-    if (badgeCache?.snapshot === snapshot && badgeCache.posts === posts && badgeCache.moderator === moderator && badgeCache.version === version) {
+    if (badgeCache?.snapshot === snapshot && badgeCache.postsNoted === postIdsByTxHash.size && badgeCache.moderator === moderator && badgeCache.version === version) {
         return badgeCache.count;
     }
 
     const seenAt = readReportsSeenAt(moderator);
     const count = getReportGroupViews(moderator, posts).filter((group) => !group.resolution && !group.dismissed && group.newest > seenAt).length;
-    badgeCache = { snapshot, posts, moderator, version, count };
+    badgeCache = { snapshot, postsNoted: postIdsByTxHash.size, moderator, version, count };
     return count;
 };

@@ -4,7 +4,9 @@ import { clearModerationCache, loadModerationCache, newModerationMeta, saveModer
 
 // Replays the moderation contract's events into the live moderation snapshot. The history always comes from the
 // indexer, whichever source the app finds posts with: a node can't list a contract's transactions without walking
-// every block since the deploy.
+// every block since the deploy. When posts are found with RPC, the block scanner already reads every transaction's
+// receipt, so new moderation transactions are applied from those (applyScannedTransaction) and App stops polling the
+// indexer once it has caught up.
 
 type IndexerTx = { hash: string, type: string, from?: string, timestamp?: string, txReceipt?: { success: boolean, method?: string } };
 type IndexerEvent = { eventName: string, data?: string[] };
@@ -38,37 +40,67 @@ let unsaved = false;
 
 // Transactions confirmed from their receipts that the indexer hasn't listed yet: their events are applied on top of
 // the replayed ones, so the app shows an action as soon as it's mined. Each is dropped when the indexer lists its
-// transaction, or after a few minutes in any case, so a stray one can't outlast the replay.
-type ConfirmedTransaction = { txHash: string, events: ModerationEvent[], confirmedAt: number };
+// transaction. One confirmed after a moderator's own call also expires after a few minutes, so a stray one can't
+// outlast the replay; one the RPC block scanner read doesn't, since the indexer may no longer be polled.
+type ConfirmedTransaction = { txHash: string, events: ModerationEvent[], confirmedAt: number, expires: boolean };
 let confirmedTransactions: ConfirmedTransaction[] = [];
 const CONFIRMED_TTL_MS = 3 * 60 * 1000;
 
+// Scanned transactions come after every replayed one (the scanner reads new blocks only), in the order it read them.
+const SCANNED_SEQ_BASE = 2 ** 50;
+let scannedCount = 0;
+
+type ReceiptEvent = { contract?: string, event: string, args?: string[] };
+
 const applyState = () => updateModerationSnapshot({ contract: deriveModerationState([...events, ...confirmedTransactions.flatMap((confirmed) => confirmed.events)]) });
 
-// The replayed events, in chain order: the moderation log reads them.
-export const getModerationEvents = () => events;
+// The replayed events in chain order, then those confirmed or scanned since: the moderation log and vouches read them.
+export const getModerationEvents = () => confirmedTransactions.length ? [...events, ...confirmedTransactions.flatMap((confirmed) => confirmed.events)] : events;
 
 // Report transactions whose events haven't been fetched yet: the Reports tab says the queue is still loading.
 export const getPendingReportCount = () => meta?.pendingReports?.length ?? 0;
 
-// Applies a mined moderation transaction's events (from its receipt) until the indexer lists it.
-export const applyConfirmedTransaction = (txHash: string, receiptEvents: { event: string, args: string[] }[]) => {
-    const hash = normalizeHex(txHash);
-    if (events.some((event) => event.txHash === hash) || confirmedTransactions.some((confirmed) => confirmed.txHash === hash)) return;
-
-    const timestamp = Math.floor(Date.now() / 1000);
-    const decoded = receiptEvents
-        .map((event, eventIndex) => decodeModerationEvent(event.event, event.args, { key: `${hash}:${eventIndex}`, txHash: hash, timestamp, seq: Number.MAX_SAFE_INTEGER, eventIndex }))
+const decodeReceiptEvents = (hash: string, receiptEvents: ReceiptEvent[], timestamp: number, seq: number) => {
+    const contract = normalizeHex(moderationConfig!.contractAddress);
+    return receiptEvents
+        .map((event, eventIndex) => (!event.contract || normalizeHex(event.contract) === contract)
+            ? decodeModerationEvent(event.event, event.args ?? [], { key: `${hash}:${eventIndex}`, txHash: hash, timestamp, seq, eventIndex })
+            : undefined)
         .filter((event): event is ModerationEvent => !!event);
+};
 
-    confirmedTransactions = [...confirmedTransactions, { txHash: hash, events: decoded, confirmedAt: Date.now() }];
+// Applies a mined moderation transaction's events (from its receipt, after a moderator's own call) until the indexer
+// lists it.
+export const applyConfirmedTransaction = (txHash: string, receiptEvents: ReceiptEvent[]) => {
+    const hash = normalizeHex(txHash);
+    if (!moderationConfig || events.some((event) => event.txHash === hash) || confirmedTransactions.some((confirmed) => confirmed.txHash === hash)) return;
+
+    const decoded = decodeReceiptEvents(hash, receiptEvents, Math.floor(Date.now() / 1000), Number.MAX_SAFE_INTEGER);
+    confirmedTransactions = [...confirmedTransactions, { txHash: hash, events: decoded, confirmedAt: Date.now(), expires: true }];
     applyState();
 };
 
-// Drops confirmed transactions the indexer has listed, or that are too old. Returns true when the state changed.
+// A successful call to the moderation contract whose events the replay keeps.
+export const isModerationContractCall = (contract?: string, method?: string) =>
+    !!moderationConfig && !!contract && !!method && normalizeHex(contract) === normalizeHex(moderationConfig.contractAddress) && (REPLAYED_METHODS.has(method) || REPORT_METHODS.has(method));
+
+// Applies a moderation transaction the RPC block scanner read, with its block's time, until the indexer lists it.
+// Called for new blocks only, in chain order. Returns true when the state changed.
+export const applyScannedTransaction = (txHash: string, timestamp: number, receiptEvents: ReceiptEvent[]) => {
+    const hash = normalizeHex(txHash);
+    if (!moderationConfig || events.some((event) => event.txHash === hash) || confirmedTransactions.some((confirmed) => confirmed.txHash === hash && !confirmed.expires)) return false;
+
+    // A moderator's own transaction, confirmed after their call, is replaced: kept like the rest, in its place.
+    const decoded = decodeReceiptEvents(hash, receiptEvents, timestamp, SCANNED_SEQ_BASE + scannedCount++);
+    confirmedTransactions = [...confirmedTransactions.filter((confirmed) => confirmed.txHash !== hash), { txHash: hash, events: decoded, confirmedAt: Date.now(), expires: false }];
+    applyState();
+    return true;
+};
+
+// Drops confirmed transactions the indexer has listed, or that expired. Returns true when the state changed.
 export const pruneConfirmedTransactions = () => {
     const listed = new Set(events.map((event) => event.txHash));
-    const remaining = confirmedTransactions.filter((confirmed) => !listed.has(confirmed.txHash) && Date.now() - confirmed.confirmedAt < CONFIRMED_TTL_MS);
+    const remaining = confirmedTransactions.filter((confirmed) => !listed.has(confirmed.txHash) && (!confirmed.expires || Date.now() - confirmed.confirmedAt < CONFIRMED_TTL_MS));
     if (remaining.length === confirmedTransactions.length) return false;
 
     confirmedTransactions = remaining;
