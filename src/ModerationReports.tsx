@@ -10,7 +10,7 @@ import { dismissReportGroup, getReportedTransaction, getReportGroupViews, lookUp
 import { getPendingReportCount } from './logic/moderationSync';
 import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
-import { getDisplayAddressShort, getDisplayTimeAgo, getIdentityStatus, getMessageLines, getSpotlightPostDetails } from './logic/utils';
+import { getDisplayAddressShort, getDisplayTimeAgo, getIdentityStatus, getMessageLines } from './logic/utils';
 
 // Identities that passed a validation: the "validated reporters only" filter keeps their reports.
 const VALIDATED_STATES = new Set(['Newbie', 'Verified', 'Human']);
@@ -158,7 +158,6 @@ function ModerationReports() {
 
         if (resolveDisplay(post.postId) !== 'visible') return <HiddenPostPreviewComponent postId={post.postId} showAuthor={false} />;
 
-        const rootPostId = getSpotlightPostDetails(post, postsRef).parentPost?.postId ?? post.postId;
         const loading = post.message?.startsWith('ipfs://') && !post.messageResolved;
         const mediaFiles = getPostMediaItems(post).map((item) => item.file);
         return (
@@ -167,7 +166,7 @@ function ModerationReports() {
                 {mediaFiles.length > 0 && <div className="mt-2">
                     <MediaGalleryComponent files={mediaFiles} singleClassName="max-h-60 max-w-full size-auto rounded-2xl border border-line" gridClassName="w-full sm:max-w-100" />
                 </div>}
-                <Link to={`/post/${rootPostId}`} className="mt-1 block text-[13px] text-link hover:underline">View the post</Link>
+                <Link to={`/post/${post.postId}`} className="mt-1 block text-[13px] text-link hover:underline">View the post</Link>
             </div>
         );
     };

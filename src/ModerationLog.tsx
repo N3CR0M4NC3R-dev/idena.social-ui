@@ -6,7 +6,7 @@ import { compareModerationEvents, type ModerationEvent } from './logic/moderatio
 import { getModerationEvents } from './logic/moderationSync';
 import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
-import { getDisplayTimeAgo, getSpotlightPostDetails } from './logic/utils';
+import { getDisplayTimeAgo } from './logic/utils';
 
 // Every moderation action, newest first, with who took it and why. Reports stay off the log.
 function ModerationLog() {
@@ -34,8 +34,7 @@ function ModerationLog() {
         const postId = postIdsByTxHash.get(hash);
         if (!postId) return <p className="text-[13px] text-ink-muted">{`Transaction ${hash.slice(0, 10)}… (not loaded yet)`}</p>;
         if (resolveDisplay(postId) !== 'visible') return <HiddenPostPreviewComponent postId={postId} />;
-        const rootPostId = getSpotlightPostDetails(postsRef.current[postId], postsRef).parentPost?.postId ?? postId;
-        return <Link to={`/post/${rootPostId}`} className="text-[13px] text-link hover:underline">View the post</Link>;
+        return <Link to={`/post/${postId}`} className="text-[13px] text-link hover:underline">View the post</Link>;
     };
 
     const describe = (event: ModerationEvent) => {

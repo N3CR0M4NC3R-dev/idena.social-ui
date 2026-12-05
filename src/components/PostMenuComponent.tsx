@@ -9,7 +9,6 @@ import { MoreIcon } from './icons';
 
 type PostMenuComponentProps = {
     post: Post,
-    rootPostId: string,
     small?: boolean,
 };
 
@@ -24,7 +23,6 @@ function PostMenuComponent(props: PostMenuComponentProps) {
 
     const {
         post,
-        rootPostId,
         small,
     } = props;
 
@@ -101,7 +99,7 @@ function PostMenuComponent(props: PostMenuComponentProps) {
     const copyLink = async (e: MouseEventLocal) => {
         e.stopPropagation();
         try {
-            await navigator.clipboard.writeText(`${window.location.origin}/post/${rootPostId}`);
+            await navigator.clipboard.writeText(`${window.location.origin}/post/${post.postId}`);
             setCopied(true);
             setTimeout(() => {
                 setCopied(false);

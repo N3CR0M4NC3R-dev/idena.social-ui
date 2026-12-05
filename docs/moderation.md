@@ -159,7 +159,7 @@ The proof is kept in this browser. It lapses when you change the address in Sett
 
 ### The "⋯" menu
 
-Every post, reply and comment has one.
+Every post, reply and comment has one. **Copy link** copies the link to its own page: a reply or comment opens spotlighted under its post.
 
 ```
 ┌──────────────────────────────────┐
@@ -195,7 +195,7 @@ It's in the menu for moderators only, because it shows hidden content. Its badge
   - accounts banned through the contract, each with **Review posts** ([cleaning up](#cleaning-up-a-banned-account)) and **Unban…**;
   - posts hidden individually, each with **Restore…**;
   - "Hidden by this UI (in code)": this app's own list, read-only.
-- **Log** (`/moderation/log`): every moderation action, newest first, with its moderator, reason and time, including the reasons given for unbans and restores. Hidden posts are collapsed behind Show; visible ones link to the post. Reports aren't listed here.
+- **Log** (`/moderation/log`): every moderation action, newest first, with its moderator, reason and time, including the reasons given for unbans and restores. Hidden posts are collapsed behind Show; visible ones link to the post, or to the reply's or comment's own page. Reports aren't listed here.
 - **Moderators** (`/moderation/moderators`): vouched moderators and who vouches for them.
 - **My vouches** (`/moderation/vouches`): for stakers, and for anyone with vouches still in effect ([vouching](#vouching)).
 
@@ -222,7 +222,7 @@ It's in the menu for moderators only, because it shows hidden content. Its badge
 - **Who reported:** anyone not banned can report, including addresses with no identity. So each report shows the reporter's identity status and stake. **Validated reporters only** limits the queue to Newbie, Verified and Human reporters.
 - **What was reported:**
   - a reported account shows its status, age and stake;
-  - a reported post shows its text and media, with a link to it. A post that's hidden is collapsed behind Show;
+  - a reported post shows its text and media, with a link to it (a reply or comment opens on its own page, spotlighted under its post). A post that's hidden is collapsed behind Show;
   - a reported transaction that isn't a loaded post (a message, or a post too old to have been loaded) shows its type and sender, with an explorer link. Ban is offered, but Hide isn't.
 - **Resolved groups:** a group closes while its account is banned, or while its post is hidden (individually, or because its author is banned). If the ban or hide is lifted, it opens again. **Show resolved or dismissed** lists closed groups below the open ones.
 - **Dismiss** closes a group in your browser only: the contract can't record a dismissal, so other moderators still see it. A newer report reopens it, and **Reopen** undoes a dismissal.
