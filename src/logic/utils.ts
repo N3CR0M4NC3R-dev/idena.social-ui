@@ -1,6 +1,6 @@
 import Decimal from "decimal.js";
-import { CallContractAttachment, contractArgumentFormat, hexToUint8Array, privateKeyToPublicKey, publicKeyToAddress, toHexString, Transaction, transactionType } from "idena-sdk-js-lite";
-import type { PostActivityItem, PostFinderTransaction, PostMediaAttachment } from "../App.exports";
+import { CallContractAttachment, contractArgumentFormat, hexToUint8Array, privateKeyToPublicKey, publicKeyToAddress, toHexString, Transaction } from "idena-sdk-js-lite";
+import type { NotificationItem, PostFinderTransaction, PostMediaAttachment } from "../App.exports";
 import { type Post, type Poster } from "./asyncUtils";
 import { isAddressBanned } from "./moderation";
 
@@ -320,19 +320,6 @@ export function getSendMessageTransactionPayload(sendMessageMethod: string, inpu
     return { txAmount, args, payload };
 }
 
-export function getCallTransaction(to: string, txAmount: Decimal, nonce: number, epoch: number, maxFeeDna: string, payload: CallContractAttachment) {
-    const tx = new Transaction();
-    tx.type = transactionType.CallContractTx;
-    tx.to = hexToUint8Array(to);
-    tx.amount = txAmount.mul(dnaBase).toString();
-    tx.nonce = nonce;
-    tx.epoch = epoch;
-    tx.maxFee = maxFeeDna;
-    tx.payload = payload.toBytes();
-
-    return tx.toHex();
-}
-
 export function getTimestampFromIndexerApi(indexerApiTimestamp: number) {
     if (!indexerApiTimestamp) return 0;
     return Math.floor((new Date(indexerApiTimestamp)).getTime() / 1000 );
@@ -423,30 +410,30 @@ export function getSpotlightPostDetails(spotlightPost: Post, postsRef: React.Ref
     return { replyPostId, discussionPostId, postItemKey, parentPost };
 }
 
-export function getPostActivities(post: Post, postersAddress: string, postsRef: React.RefObject<Record<string, Post>>) {
+export function getNotifications(post: Post, postersAddress: string, postsRef: React.RefObject<Record<string, Post>>) {
     const replyToPost = postsRef.current[post.replyToPostId];
     const ownAddress = postersAddress.toLowerCase();
 
-    let newPostActivities: PostActivityItem[] = [];
+    let newNotifications: NotificationItem[] = [];
 
     if (replyToPost?.poster === ownAddress && post.postLevel === 'Reply') {
-        newPostActivities = [ ...newPostActivities, { timestamp: post.timestamp, postId: post.postId, type: 'reply', read: false } ];
+        newNotifications = [ ...newNotifications, { timestamp: post.timestamp, postId: post.postId, type: 'reply', read: false } ];
     } else if (replyToPost?.poster === ownAddress && post.postLevel === 'Comment') {
-        newPostActivities = [ ...newPostActivities, { timestamp: post.timestamp, postId: post.postId, type: 'commentReply', read: false } ];
+        newNotifications = [ ...newNotifications, { timestamp: post.timestamp, postId: post.postId, type: 'commentReply', read: false } ];
     } else if (post.postLevel === 'Comment' && !post.isLike) {
         const postId = post.channelPostId;
         const channelPost = postsRef.current[postId];
 
         if (channelPost.poster === ownAddress) {
-            newPostActivities = [ ...newPostActivities, { timestamp: post.timestamp, postId: post.postId, type: 'comment', read: false } ];
+            newNotifications = [ ...newNotifications, { timestamp: post.timestamp, postId: post.postId, type: 'comment', read: false } ];
         }
     }
 
-    return newPostActivities;
+    return newNotifications;
 }
 
-export function getPostActivityKey(postActivity: PostActivityItem) {
-    return `${postActivity.timestamp}|${postActivity.postId}${postActivity.tipTxHash ? `|${postActivity.tipTxHash}` : ''}`;
+export function getNotificationKey(notification: NotificationItem) {
+    return `${notification.timestamp}|${notification.postId}${notification.tipTxHash ? `|${notification.tipTxHash}` : ''}`;
 }
 
 export function filterIndexerApiBalanceUpdates(balanceUpdates: any[], methods: string[]) {

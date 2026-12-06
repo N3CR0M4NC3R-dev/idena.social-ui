@@ -5,6 +5,7 @@ type PageHeaderComponentProps = {
     subtitle?: string,
     onBack?: () => void,
     sticky?: boolean,
+    action?: React.ReactNode,
     children?: React.ReactNode,
 };
 
@@ -15,6 +16,7 @@ function PageHeaderComponent(props: PageHeaderComponentProps) {
         subtitle,
         onBack,
         sticky = true,
+        action,
         children,
     } = props;
 
@@ -28,6 +30,7 @@ function PageHeaderComponent(props: PageHeaderComponentProps) {
                     <h2 className="truncate text-xl/6 font-extrabold">{title}</h2>
                     {subtitle && <p className="truncate text-[13px]/4 text-ink-muted">{subtitle}</p>}
                 </div>
+                {action && <div className="ml-auto flex-none">{action}</div>}
             </div>}
             {children}
         </div>

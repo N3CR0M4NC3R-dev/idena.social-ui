@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { MouseEventLocal } from '../App.exports';
 import { getMedia, getMediaFile, getNonceAndEpoch, mediaInputAccept, type RpcClient } from '../logic/asyncUtils';
 import { ERROR_LOADING_MEDIA_FILE_NAME } from '../logic/media';
+import type { LoginMethod } from '../logic/session';
 
 type ModalAddMediaComponentProps = {
     modalAddMediaRef: React.RefObject<string>,
@@ -10,7 +11,7 @@ type ModalAddMediaComponentProps = {
     addMediaHandler: (attachmentId: string, files: File[], ipfsUrl?: string | undefined) => Promise<void>,
     rpcClient: RpcClient,
     postersAddress: string,
-    makePostsWith: string,
+    loginMethod: LoginMethod,
     closeModal: () => void,
 };
 
@@ -22,7 +23,7 @@ function ModalAddMediaComponent(props: ModalAddMediaComponentProps) {
         addMediaHandler,
         rpcClient,
         postersAddress,
-        makePostsWith,
+        loginMethod,
         closeModal,
     } = props;
 
@@ -50,8 +51,8 @@ function ModalAddMediaComponent(props: ModalAddMediaComponentProps) {
     const storeToIpfsHandler = async (e: MouseEventLocal) => {
         e.stopPropagation();
 
-        if (makePostsWith !== 'rpc') {
-            alert('storeToIpfs method only available when Make posts with RPC.');
+        if (loginMethod !== 'rpc') {
+            alert('storeToIpfs is only available when logged in with your own node.');
             return;
         }
 
@@ -114,10 +115,10 @@ function ModalAddMediaComponent(props: ModalAddMediaComponentProps) {
                     />
                     <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" onClick={(e) => selectIpfsUrlHandler(e, modalAddMediaRef.current)}>Select</button>
                 </div>
-                <div className="mt-4 flex items-center justify-between gap-3">
+                {loginMethod === 'rpc' && <div className="mt-4 flex items-center justify-between gap-3">
                     <p className="min-w-0 text-ink-muted">Propagate IPFS url to the Idena Network</p>
                     <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" onClick={(e) => storeToIpfsHandler(e)}>storeToIpfs</button>
-                </div>
+                </div>}
             </div>
         </div>
     </>);

@@ -57,3 +57,24 @@ export const clearIgnoresCache = async () => {
         console.warn('could not clear content caches', error);
     }
 };
+
+// The messages an address couldn't read. The store has no owner index: it's read through once.
+export const clearIgnoresCacheForOwner = async (owner: string) => {
+    try {
+        const db = await getDb();
+        if (!db) return;
+
+        const tx = db.transaction(IGNORES_STORE, 'readwrite');
+        const lowerCaseOwner = owner.toLowerCase();
+
+        for await (const cursor of tx.store.iterate()) {
+            if ((cursor.value as IgnoreItem).owner === lowerCaseOwner) {
+                await cursor.delete();
+            }
+        }
+
+        await tx.done;
+    } catch (error) {
+        console.warn('could not clear ignores for owner', error);
+    }
+};

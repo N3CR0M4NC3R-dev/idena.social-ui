@@ -1,15 +1,15 @@
 import Decimal from 'decimal.js';
-import { CallContractAttachment, contractArgumentFormat, toHexString, Transaction } from 'idena-sdk-js-lite';
-import { getAddressTxsWithIdenaIndexerApi, getNonceAndEpoch, getRawTxWithIdenaIndexerApi, type RpcClient } from './asyncUtils';
+import { CallContractAttachment, contractArgumentFormat, toHexString, transactionType } from 'idena-sdk-js-lite';
+import { type RpcClient } from './asyncUtils';
 import { isAddressHex, isHashHex, moderationConfig, normalizeHex, type ModeratorRole } from './moderation';
 import { zeroAddress } from '../App.exports';
-import { dnaBase, getCallTransaction } from './utils';
-import { hashPayload, recordBuiltTransaction } from './moderatorWitnesses';
+import { dnaBase } from './utils';
+import { sendSignedTx, type SentTx, type TxSigner } from './signedTx';
 
 // Actions on the idena.social-mod contract (rules in its README and assembly/index.ts): moderators' bans and hides,
-// stakers' vouches, and everyone's reports. As with idena-profile, the rules are checked here before anyone pays a fee: the public
-// node's dry run runs a call as the zero address, and a rejected action is charged, even when a callback rejects it
-// and the transaction still succeeds.
+// stakers' vouches, and everyone's reports. As with idena-profile, the rules are checked here, from the contract's maps,
+// before anyone pays a fee: the public node has no contract_estimateCall, and a rejected action is charged, even when a
+// callback rejects it and the transaction still succeeds.
 
 export type ModerationCall =
     | { method: 'ban', args: { address: string, epochs: number, reason: string } }
@@ -283,7 +283,7 @@ export const prepareModerationCall = async (rpcClient: RpcClient, caller: string
     const from = normalizeHex(caller);
 
     if (!moderationConfig) return { ...prepared, error: 'Moderation isn\'t available.' };
-    if (!from || from === zeroAddress) return { ...prepared, error: 'Set your address in Settings first.' };
+    if (!from || from === zeroAddress) return { ...prepared, error: 'Log in first.' };
     if (inFlightTargets.has(getTargetKey(call))) return { ...prepared, error: isReport(call) ? 'Your report is already on its way.' : 'An action on this is already on its way: wait for it to confirm.' };
 
     const [ standing, { result: feePerGasResult }, { result: balanceResult } ] = await Promise.all([
@@ -324,63 +324,27 @@ const getCallTarget = (call: ModerationCall) => {
 const inFlightTargets = new Set<string>();
 const getTargetKey = (call: ModerationCall) => isReport(call) ? `report:${getCallTarget(call)}` : getCallTarget(call);
 
-// A transaction this browser built for the Idena web app: enough to recognise it once signed and mined.
-export type BuiltTx = { epoch: number, nonce: number, to: string, payloadHash: string };
-
-export const describeBuiltTx = (txHex: string): BuiltTx => {
-    const tx = Transaction.fromHex(txHex);
-    return { epoch: tx.epoch, nonce: tx.nonce, to: (tx.to ?? '').toLowerCase(), payloadHash: hashPayload(tx.payload) };
-};
-
-// What's known of a sent call: its hash when the node signs it, else the transaction it was built as.
-export type SentModerationCall = { error?: string, txHash?: string, built?: BuiltTx };
-
-// Sends a prepared call: signed by the node (RPC), or by the user in the Idena web app, which opens in a new tab.
+// Sends a prepared call: signed by your node (logged in with your node), or by this browser with the key you logged in
+// with. Either way the node gives the transaction's hash.
 export const sendModerationCall = async (
     rpcClient: RpcClient,
     from: string,
     prepared: PreparedModerationCall,
-    makePostsWith: string,
-    callbackUrl: string,
-    webAppUrl: string,
-): Promise<SentModerationCall> => {
+    signer: TxSigner,
+): Promise<SentTx> => {
     const { call, role, existingVouchers, maxFee } = prepared;
 
-    if (makePostsWith === 'rpc') {
+    if (signer.loginMethod === 'rpc') {
         const { result, error } = await rpcClient('contract_call', [{ from, contract: contractAddress(), method: call.method, amount: 0, args: getArgs(call, role, existingVouchers), maxFee: maxFee.toString() }]);
         if (error) return { error: (error.message as string | undefined) ?? 'The node refused the transaction.' };
         inFlightTargets.add(getTargetKey(call));
         return { txHash: result as string };
     }
 
-    const { nonce, epoch } = await getNonceAndEpoch(rpcClient, from);
-    const txHex = getCallTransaction(contractAddress(), new Decimal(0), nonce, epoch, maxFee.mul(dnaBase).toFixed(0), getPayload(call, role, existingVouchers));
-    recordBuiltTransaction(from, txHex);
-    if (!window.open(`${webAppUrl}/dna/raw?tx=${txHex}&callback_format=html&callback_url=${callbackUrl}?method=${call.method}`, '_blank')) {
-        return { error: 'The browser blocked the Idena app tab. Allow pop-ups for this site, then try again.' };
-    }
-    inFlightTargets.add(getTargetKey(call));
+    const sent = await sendSignedTx(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to: contractAddress(), amount: new Decimal(0), payload: getPayload(call, role, existingVouchers).toBytes() }, maxFee);
+    if (!sent.error) inFlightTargets.add(getTargetKey(call));
 
-    return { built: describeBuiltTx(txHex) };
-};
-
-type IndexerAddressTx = { hash: string, from?: string, nonce?: number, timestamp?: string };
-
-// The hash of the mined transaction that `address` signed from one this browser built; 'taken' when another
-// transaction of that epoch used its nonce (it can never be mined now); undefined while it isn't indexed. Nonces
-// restart every epoch, so candidates are matched on epoch, recipient and payload, not on the nonce alone.
-export const findMinedBuiltTx = async (indexerApiUrl: string, address: string, built: BuiltTx): Promise<string | 'taken' | undefined> => {
-    const { result } = await getAddressTxsWithIdenaIndexerApi(indexerApiUrl, address, 20);
-    const candidates = ((result ?? []) as IndexerAddressTx[]).filter((tx) => tx.nonce === built.nonce && !!tx.timestamp && tx.from?.toLowerCase() === address);
-
-    for (const candidate of candidates) {
-        const { result: rawTx } = await getRawTxWithIdenaIndexerApi(indexerApiUrl, candidate.hash);
-        if (typeof rawTx !== 'string') continue;
-
-        const tx = Transaction.fromHex(rawTx);
-        if (tx.epoch !== built.epoch) continue;
-        return (tx.to ?? '').toLowerCase() === built.to && hashPayload(tx.payload) === built.payloadHash ? candidate.hash : 'taken';
-    }
+    return sent;
 };
 
 // Why a mined call changed nothing: the first error in its receipt or in a callback.
@@ -425,23 +389,16 @@ export type ModerationCallResult = { applied: boolean, error?: string, txHash?: 
 // without the action's event. Every other check runs inside the call and fails the transaction, with the reason in
 // receipt.error: that covers reports, withdrawals, and actions other than a ban by a vouched moderator or by a staker
 // the contract has confirmed this epoch. So the events are what count, not the contract's state (which another
-// moderator can change meanwhile). The hash comes from the node, or, in the Idena web app's case, from the indexer
-// once the transaction this browser built is mined.
-export const waitForModerationCall = async (rpcClient: RpcClient, caller: string, call: ModerationCall, sent: SentModerationCall, indexerApiUrl: string): Promise<ModerationCallResult> => {
+// moderator can change meanwhile). The hash is the one the node gave when the call was sent.
+export const waitForModerationCall = async (rpcClient: RpcClient, call: ModerationCall, sent: SentTx): Promise<ModerationCallResult> => {
     const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
-    const from = normalizeHex(caller);
-    let txHash = sent.txHash;
+    const txHash = sent.txHash;
 
     try {
+        if (!txHash) return { applied: false, error: 'The node gave no transaction hash, so it can\'t be followed. Check your account in the explorer.' };
+
         while (Date.now() < deadline) {
             await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));
-
-            if (!txHash && sent.built) {
-                const found = await findMinedBuiltTx(indexerApiUrl, from, sent.built);
-                if (found === 'taken') return { applied: false, error: 'Another transaction from your account used this one\'s place, so it was never sent. Nothing was charged for it.' };
-                txHash = found;
-            }
-            if (!txHash) continue;
 
             const { result: receipt } = await rpcClient('bcn_txReceipt', [txHash], true);
             if (!receipt) continue;
@@ -454,7 +411,7 @@ export const waitForModerationCall = async (rpcClient: RpcClient, caller: string
             return { applied: false, txHash, error: `Rejected: ${error ?? 'the contract changed nothing'}. The fee was still charged.` };
         }
 
-        return { applied: false, error: 'Not confirmed after 5 minutes. If you signed it, check it in the explorer: the contract may have refused it.' };
+        return { applied: false, error: 'Not confirmed after 5 minutes. Check it in the explorer: the contract may have refused it.' };
     } finally {
         inFlightTargets.delete(getTargetKey(call));
     }

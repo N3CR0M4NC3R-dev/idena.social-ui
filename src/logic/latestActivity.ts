@@ -27,18 +27,29 @@ export const mergeLatestActivity = (
         return sorted;
     }
 
-    const inserted = [...newPostIds, ...moved].sort((a, b) => timeOf(b) - timeOf(a));
-    const merged: string[] = new Array(kept.length + inserted.length);
+    return mergeSortedByTime(kept, [...newPostIds, ...moved], timeOf, isRecurseForward);
+};
 
-    let keptIndex = 0;
+// Merges unsorted new ids into a list sorted newest first. Ties: scanning forward, the new ids go before ids already
+// listed with the same time; scanning backward, after them. New ids with the same time keep their order.
+export const mergeSortedByTime = (
+    sorted: string[],
+    newIds: string[],
+    timeOf: (id: string) => number,
+    isRecurseForward: boolean,
+) => {
+    const inserted = [...newIds].sort((a, b) => timeOf(b) - timeOf(a));
+    const merged: string[] = new Array(sorted.length + inserted.length);
+
+    let sortedIndex = 0;
     let insertedIndex = 0;
 
     for (let index = 0; index < merged.length; index++) {
-        const takeInserted = insertedIndex < inserted.length && (keptIndex >= kept.length || (isRecurseForward
-            ? timeOf(inserted[insertedIndex]) >= timeOf(kept[keptIndex])
-            : timeOf(inserted[insertedIndex]) > timeOf(kept[keptIndex])));
+        const takeInserted = insertedIndex < inserted.length && (sortedIndex >= sorted.length || (isRecurseForward
+            ? timeOf(inserted[insertedIndex]) >= timeOf(sorted[sortedIndex])
+            : timeOf(inserted[insertedIndex]) > timeOf(sorted[sortedIndex])));
 
-        merged[index] = takeInserted ? inserted[insertedIndex++] : kept[keptIndex++];
+        merged[index] = takeInserted ? inserted[insertedIndex++] : sorted[sortedIndex++];
     }
 
     return merged;

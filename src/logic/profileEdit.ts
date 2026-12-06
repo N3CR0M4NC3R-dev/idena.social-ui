@@ -1,12 +1,12 @@
 import Decimal from 'decimal.js';
-import { CallContractAttachment, contractArgumentFormat } from 'idena-sdk-js-lite';
-import { getNonceAndEpoch, identityStateConversion, PROFILE_CONTRACT_ADDRESS, readProfileMapWithRpc, type RpcClient } from './asyncUtils';
-import { dnaBase, getCallTransaction } from './utils';
-import { recordBuiltTransaction } from './moderatorWitnesses';
+import { CallContractAttachment, contractArgumentFormat, transactionType } from 'idena-sdk-js-lite';
+import { identityStateConversion, PROFILE_CONTRACT_ADDRESS, readProfileMapWithRpc, type RpcClient } from './asyncUtils';
+import { dnaBase } from './utils';
+import { sendSignedTx, type SentTx, type TxSigner } from './signedTx';
 
 // Editing your own idena-profile (github.com/truongfelix/idena-profile, rules in assembly/index.ts): the name with
 // claimName and dropName, the bio and picture together with setProfile. The rules are checked here before anyone pays
-// a fee: the public node's dry run (bcn_estimateRawTx) runs a call as the zero address, so it can't check them.
+// a fee: the public node's dry run (bcn_estimateRawTx) runs an unsigned call as the zero address, so it can't check them.
 
 export type ProfileCall =
     | { method: 'claimName', args: { name: string } }
@@ -186,28 +186,22 @@ export const prepareProfileCall = async (rpcClient: RpcClient, address: string, 
     return prepared;
 };
 
-// Sends a prepared call: signed by the node (RPC), or by the user in the Idena web app, which opens in a new tab.
+// Sends a prepared call: signed by your node (logged in with your node), or by this browser with the key you logged in
+// with.
 export const sendProfileCall = async (
     rpcClient: RpcClient,
     from: string,
     prepared: PreparedProfileCall,
-    makePostsWith: string,
-    callbackUrl: string,
-    webAppUrl: string,
-) => {
+    signer: TxSigner,
+): Promise<SentTx> => {
     const { call, amount, maxFee } = prepared;
 
-    if (makePostsWith === 'rpc') {
-        const { error } = await rpcClient('contract_call', [{ from, contract: PROFILE_CONTRACT_ADDRESS, method: call.method, amount: amount.toNumber(), args: getProfileArgs(call), maxFee: maxFee.toString() }]);
-        return { error: error ? (error.message as string | undefined) ?? 'The node refused the transaction.' : undefined };
+    if (signer.loginMethod === 'rpc') {
+        const { result, error } = await rpcClient('contract_call', [{ from, contract: PROFILE_CONTRACT_ADDRESS, method: call.method, amount: amount.toNumber(), args: getProfileArgs(call), maxFee: maxFee.toString() }]);
+        return error ? { error: (error.message as string | undefined) ?? 'The node refused the transaction.' } : { txHash: result as string };
     }
 
-    const { nonce, epoch } = await getNonceAndEpoch(rpcClient, from);
-    const txHex = getCallTransaction(PROFILE_CONTRACT_ADDRESS, amount, nonce, epoch, maxFee.mul(dnaBase).toFixed(0), getProfilePayload(call));
-    recordBuiltTransaction(from, txHex);
-    window.open(`${webAppUrl}/dna/raw?tx=${txHex}&callback_format=html&callback_url=${callbackUrl}?method=${call.method}`, '_blank');
-
-    return { error: undefined };
+    return sendSignedTx(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to: PROFILE_CONTRACT_ADDRESS, amount, payload: getProfilePayload(call).toBytes() }, maxFee);
 };
 
 const isApplied = (call: ProfileCall, profile: ProfileFields) => {

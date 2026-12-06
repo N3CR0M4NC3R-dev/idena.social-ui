@@ -2,8 +2,8 @@ import Decimal from "decimal.js";
 import imageType from 'image-type';
 import isSvg from 'is-svg';
 import { decrypt, encrypt } from "eciesjs";
-import { calculateMaxFee, cleanDisplayText, dna2num, getCallTransaction, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, hexToDecimal, isValidLowerCaseAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey, likeEmoji } from "./utils";
-import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, toHexString, Transaction, transactionType, type ContractArgumentFormatValue, type TransactionTypeValue } from "idena-sdk-js-lite";
+import { calculateMaxFee, cleanDisplayText, dna2num, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, hexToDecimal, isValidLowerCaseAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey, likeEmoji } from "./utils";
+import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
 import ErrorLoadingMedia from '../assets/error-loading-media.png';
 import type { EventTransaction } from "../App.exports";
 import { keccak256, sha3_256 } from "js-sha3";
@@ -13,7 +13,7 @@ import { cachePost } from "./postsStore";
 import { cacheMessage } from "./messagesStore";
 import { getTopicFromChannelId } from "./topics";
 import { isAddressBanned } from "./moderation";
-import { recordBuiltTransaction } from "./moderatorWitnesses";
+import { getMaxFeeFromReceipt, sendSignedCall, type CallContractArg, type CallReceipt, type SentTx, type TxSigner } from "./signedTx";
 import { ERROR_LOADING_MEDIA_FILE_NAME, getAvMediaType, getMediaKind, sniffMediaFormat, splitPostMedia, withoutMediaDetails } from "./media";
 
 export const breakingChanges = {
@@ -1291,33 +1291,6 @@ export const deOrphanReplyPosts = (
     }
 };
 
-export const copyPostTx = async (
-    postersAddress: string,
-    contractAddress: string,
-    makePostMethod: string,
-    inputPost: string,
-    media: string[],
-    mediaType: string[],
-    replyToPostId: string | null,
-    channelId: string | null,
-    rpcClient: RpcClient,
-) => {
-    const { txAmount, payload } = getMakePostTransactionPayload(makePostMethod, inputPost, replyToPostId, channelId, media, mediaType);
-    const inputPostLength = inputPost.length + JSON.stringify(media).length;
-    const maxFeeResult = await getMaxFee(rpcClient, { from: postersAddress, to: contractAddress, type: transactionType.CallContractTx, amount: txAmount.toNumber(), payload });
-    const { maxFeeDna } = calculateMaxFee(maxFeeResult, inputPostLength);
-    const { nonce, epoch } = await getNonceAndEpoch(rpcClient, postersAddress);
-    const txHex = getCallTransaction(contractAddress, txAmount, nonce, epoch, maxFeeDna, payload);
-
-    try {
-        await navigator.clipboard.writeText(txHex);
-        return { success: true };
-    } catch (err) {
-        console.error('Failed to copy: ', err);
-        return { success: false };
-    }
-};
-
 export const submitPost = async (
     postersAddress: string,
     contractAddress: string,
@@ -1327,10 +1300,8 @@ export const submitPost = async (
     mediaType: string[],
     replyToPostId: string | null,
     channelId: string | null,
-    makePostsWith: string,
+    signer: TxSigner,
     rpcClient: RpcClient,
-    callbackUrl: string,
-    webAppUrl: string,
 ) => {
     const { txAmount, args, payload } = getMakePostTransactionPayload(makePostMethod, inputPost, replyToPostId, channelId, media, mediaType);
     const inputPostLength = inputPost.length + JSON.stringify(media).length;
@@ -1339,10 +1310,8 @@ export const submitPost = async (
         postersAddress,
         contractAddress,
         makePostMethod,
-        makePostsWith,
+        signer,
         rpcClient,
-        callbackUrl,
-        webAppUrl,
         txAmount,
         args,
         payload,
@@ -1356,10 +1325,8 @@ export const submitSendTip = async (
     sendTipMethod: string,
     postId: string,
     amount: string,
-    makePostsWith: string,
+    signer: TxSigner,
     rpcClient: RpcClient,
-    callbackUrl: string,
-    webAppUrl: string,
 ) => {
     const txAmount = new Decimal(amount);
     const args = [
@@ -1377,38 +1344,12 @@ export const submitSendTip = async (
         postersAddress,
         contractAddress,
         sendTipMethod,
-        makePostsWith,
+        signer,
         rpcClient,
-        callbackUrl,
-        webAppUrl,
         txAmount,
         args,
         payload,
     );
-};
-
-export const copyMessageTx = async (
-    postersAddress: string,
-    contractAddress: string,
-    sendMessageMethod: string,
-    inputMessage: string[],
-    inputMessageHash: string,
-    rpcClient: RpcClient,
-) => {
-    const { txAmount, payload } = getSendMessageTransactionPayload(sendMessageMethod, inputMessage, inputMessageHash);
-    const inputMessageLength = JSON.stringify(inputMessage).length + inputMessageHash.length;
-    const maxFeeResult = await getMaxFee(rpcClient, { from: postersAddress, to: contractAddress, type: transactionType.CallContractTx, amount: txAmount.toNumber(), payload });
-    const { maxFeeDna } = calculateMaxFee(maxFeeResult, inputMessageLength);
-    const { nonce, epoch } = await getNonceAndEpoch(rpcClient, postersAddress);
-    const txHex = getCallTransaction(contractAddress, txAmount, nonce, epoch, maxFeeDna, payload);
-
-    try {
-        await navigator.clipboard.writeText(txHex);
-        return { success: true };
-    } catch (err) {
-        console.error('Failed to copy: ', err);
-        return { success: false };
-    }
 };
 
 export const submitMessage = async (
@@ -1417,10 +1358,8 @@ export const submitMessage = async (
     sendMessageMethod: string,
     inputMessage: string[],
     inputMessageHash: string,
-    makePostsWith: string,
+    signer: TxSigner,
     rpcClient: RpcClient,
-    callbackUrl: string,
-    webAppUrl: string,
 ) => {
     const { txAmount, args, payload } = getSendMessageTransactionPayload(sendMessageMethod, inputMessage, inputMessageHash);
     const inputMessageLength = JSON.stringify(inputMessage).length + inputMessageHash.length;
@@ -1429,10 +1368,8 @@ export const submitMessage = async (
         postersAddress,
         contractAddress,
         sendMessageMethod,
-        makePostsWith,
+        signer,
         rpcClient,
-        callbackUrl,
-        webAppUrl,
         txAmount,
         args,
         payload,
@@ -1440,43 +1377,8 @@ export const submitMessage = async (
     );
 };
 
-type CallContractArg = {
-    format: ContractArgumentFormatValue;
-    index: number;
-    value: string;
-};
-
-type CallReceiptAction = { success?: boolean, error?: string, inputAction?: { gasLimit?: number }, subActionResults?: CallReceiptAction[] };
-type CallReceipt = { success: boolean, error?: string, txFee: string, gasCost: string, gasUsed?: number, actionResult?: CallReceiptAction };
-
-// The errors of a dry run: the call's own, then its actions', a promise's callback included (a refused callback only
-// shows in its action result).
-const getCallReceiptErrors = (receipt: CallReceipt) => {
-    const errors: string[] = [];
-
-    const walk = (action?: CallReceiptAction) => {
-        if (!action) return;
-        if (action.success === false && action.error) errors.push(action.error);
-        action.subActionResults?.forEach(walk);
-    };
-
-    walk(receipt.actionResult);
-
-    if (!receipt.success && receipt.error) {
-        errors.unshift(receipt.error);
-    }
-
-    return [...new Set(errors)];
-};
-
-// WASM gas per unit of gas (idena-go's costs.GasToWasmGas).
-const WASM_GAS_PER_GAS = 100;
-
-// The node's dry run of a contract call: about the fee it takes, and the max fee to send it with, in iDNA, as
-// idena-desktop and idena-mobile work them out. The node sets the call's gas limit from its max fee, and each promise
-// the call makes (makePost's getIdentity) reserves gas out of it, given back after, so the max fee covers that gas
-// too; then twice it all, as the gas price may change before the call is in a block. Only the fee used is taken.
-// Throws with the contract's or the node's reason.
+// The node's dry run of a contract call: about the fee it takes, and the max fee to send it with, in iDNA (see
+// getMaxFeeFromReceipt). Throws with the contract's or the node's reason.
 export const estimateContractCall = async (rpcClient: RpcClient, params: { from: string, contract: string, method: string, amount: number, args: CallContractArg[] }) => {
     const { result: receipt, error } = await rpcClient('contract_estimateCall', [params]) as { result?: CallReceipt, error?: { message?: string } };
 
@@ -1484,38 +1386,23 @@ export const estimateContractCall = async (rpcClient: RpcClient, params: { from:
         throw new Error(error?.message || 'The node could not estimate the call.');
     }
 
-    const errors = getCallReceiptErrors(receipt);
-
-    if (!receipt.success || errors.length) {
-        throw new Error(errors[0] || 'The contract refused the call.');
-    }
-
-    const gasCost = new Decimal(receipt.gasCost);
-    const fee = new Decimal(receipt.txFee).add(gasCost);
-    const gasUsed = new Decimal(receipt.gasUsed ?? 0);
-    const reservedWasmGas = (receipt.actionResult?.subActionResults ?? []).reduce((sum, action) => sum.add(action?.inputAction?.gasLimit ?? 0), new Decimal(0));
-    const reservedGas = reservedWasmGas.div(WASM_GAS_PER_GAS).ceil();
-    const reserved = gasUsed.gt(0) ? gasCost.mul(reservedGas).div(gasUsed) : new Decimal(0);
-
-    return { fee, maxFee: fee.add(reserved).mul(2).toDecimalPlaces(6, Decimal.ROUND_UP) };
+    return getMaxFeeFromReceipt(receipt);
 };
 
-// Sends a contract call: with the node's key (RPC), or through the Idena App. With RPC, an error is why the dry run
-// refused the call, which then isn't sent.
+// Sends a contract call: signed by your node (logged in with your node), or by this browser with the key you logged in
+// with, sent through the node. An error is why it wasn't sent: the node's dry run refused it, or the node did.
 export const makeCallTransaction = async (
     from: string,
     to: string,
     method: string,
-    makePostsWith: string,
+    signer: TxSigner,
     rpcClient: RpcClient,
-    callbackUrl: string,
-    webAppUrl: string,
     txAmount: Decimal,
     args: CallContractArg[],
     payload: CallContractAttachment,
     inputPostLength = 0,
-): Promise<{ error?: string }> => {
-    if (makePostsWith === 'rpc') {
+): Promise<SentTx> => {
+    if (signer.loginMethod === 'rpc') {
         const amount = txAmount.toNumber();
         let maxFee: Decimal;
 
@@ -1525,7 +1412,7 @@ export const makeCallTransaction = async (
             return { error: error instanceof Error ? error.message : String(error) };
         }
 
-        await rpcClient('contract_call', [
+        const { result, error } = await rpcClient('contract_call', [
             {
                 from,
                 contract: to,
@@ -1536,10 +1423,14 @@ export const makeCallTransaction = async (
             }
         ]);
 
-        return {};
+        if (error || typeof result !== 'string') {
+            return { error: (error?.message as string | undefined) || 'The node refused the transaction.' };
+        }
+
+        return { txHash: result };
     }
 
-    // The Idena App's transaction is usually built with the restricted node, which has no dry run.
+    // Used only when the node's dry run of the signed call fails: the restricted node has no contract_estimateCall.
     const maxFeeResult = await getMaxFee(rpcClient, {
         from,
         to,
@@ -1548,20 +1439,13 @@ export const makeCallTransaction = async (
         payload,
     });
 
-    const { maxFeeDna } = calculateMaxFee(maxFeeResult, inputPostLength);
-
-    if (makePostsWith === 'idena-app') {
-        const { nonce, epoch } = await getNonceAndEpoch(rpcClient, from);
-
-        const txHex = getCallTransaction(to, txAmount, nonce, epoch, maxFeeDna, payload);
-        // Signed and mined, it proves this browser's user owns the address (moderator verification).
-        recordBuiltTransaction(from, txHex);
-
-        const dnaLink = `${webAppUrl}/dna/raw?tx=${txHex}&callback_format=html&callback_url=${callbackUrl}?method=${method}`;
-        window.open(dnaLink, '_blank');
+    if (new Decimal(maxFeeResult).isZero()) {
+        return { error: 'The node did not answer. Please try again.' };
     }
 
-    return {};
+    const fallbackMaxFee = new Decimal(calculateMaxFee(maxFeeResult, inputPostLength).maxFeeDecimal);
+
+    return sendSignedCall(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to, amount: txAmount, payload: payload.toBytes() }, fallbackMaxFee);
 };
 
 export const getNonceAndEpoch = async (rpcClient: RpcClient, address: string) => {

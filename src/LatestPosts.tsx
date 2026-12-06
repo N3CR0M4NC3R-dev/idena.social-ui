@@ -8,6 +8,7 @@ import MediaGalleryComponent from './components/MediaGalleryComponent';
 import ObjectUrlImageComponent from './components/ObjectUrlImageComponent';
 import PageHeaderComponent from './components/PageHeaderComponent';
 import ComposerToolbarComponent from './components/ComposerToolbarComponent';
+import LoginPromptComponent from './components/LoginPromptComponent';
 import { MAX_POST_MEDIA_ITEMS } from './logic/media';
 import { getProfilePic, withMovedMediaAttachment, withoutMediaAttachment } from './logic/utils';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
@@ -35,7 +36,6 @@ function LatestPosts() {
         postersRef,
         inputPostDisabled,
         submitting,
-        copyPostTxHandler,
         submitPostHandler,
         submittingPost,
         browserStateHistoryRef,
@@ -43,7 +43,8 @@ function LatestPosts() {
         handleOpenAddMediaModal,
         handleOpenRpcMakePostModal,
         postMediaAttachmentsRef,
-        makePostsWith,
+        loginMethod,
+        sessionVerified,
         postersAddress,
     } = useAppContext();
 
@@ -65,7 +66,7 @@ function LatestPosts() {
         `${locationKey}-${sortPostsBy}`,
     );
 
-    // the composer's location keys its textarea, copy tx button, media attachment and submitting state
+    // the composer's location keys its textarea, media attachment and submitting state
     const composerLocation = topic ? `topic-${topic}` : 'main';
     const composerChannelId = topic ? getTopicChannelId(topic) : undefined;
 
@@ -107,10 +108,11 @@ function LatestPosts() {
 
     return (<>
         {topicHeader}
-        <div className="flex gap-3 px-4 pt-3 pb-2 border-b border-line">
+        {!sessionVerified ? <div className="px-4 py-2 border-b border-line">
+            <LoginPromptComponent action="post" />
+        </div> : <div className="flex gap-3 px-4 pt-3 pb-2 border-b border-line">
             <ObjectUrlImageComponent className="size-10 rounded-full object-cover bg-surface flex-none" file={getProfilePic(postersRef.current[postersAddress.toLowerCase()])} />
             <div className="min-w-0 flex-1">
-                {inputPostDisabled && <p className="pt-1 pb-2 text-danger text-[13px]">Posting is disabled because there is a problem with your settings. Please adjust your settings and return to this page.</p>}
                 <OwnBanNoticeComponent postersAddress={postersAddress} className="mt-1 mb-1" />
                 <textarea
                     key={composerLocation}
@@ -135,16 +137,14 @@ function LatestPosts() {
                         maxAttachments={MAX_POST_MEDIA_ITEMS}
                         onAddImage={(e) => handleOpenAddMediaModal(e, composerLocation, 'post')}
                         onRemoveImage={(e) => removeMediaHandler(e, composerLocation)}
-                        copyTxId={`post-copytx-${composerLocation}`}
-                        onCopyTx={() => !inputPostDisabled && !submitting && copyPostTxHandler(composerLocation, undefined, composerChannelId)}
                         submitText={submittingPost === composerLocation ? 'Posting...' : 'Post'}
-                        onSubmit={(e) => makePostsWith === 'rpc' ? handleOpenRpcMakePostModal(e, composerLocation, undefined, composerChannelId) : submitPostHandler(composerLocation, undefined, composerChannelId)}
+                        onSubmit={(e) => loginMethod === 'rpc' ? handleOpenRpcMakePostModal(e, composerLocation, undefined, composerChannelId) : submitPostHandler(composerLocation, undefined, composerChannelId)}
                         submitDisabled={inputPostDisabled || submitting}
                         hint="Your post will take time to display due to blockchain acceptance."
                     />
                 </div>
             </div>
-        </div>
+        </div>}
         <PageHeaderComponent sticky={false}>
             <SortPostsByComponent sortPostsBy={sortPostsBy} setBrowserStateHistorySettings={setBrowserStateHistorySettings} />
         </PageHeaderComponent>

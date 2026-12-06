@@ -11,6 +11,7 @@ import { useInfiniteScroll } from '../logic/useInfiniteScroll';
 import { getDisplayTopic, getTopicFromChannelId } from '../logic/topics';
 import ObjectUrlImageComponent from './ObjectUrlImageComponent';
 import ComposerToolbarComponent from './ComposerToolbarComponent';
+import LoginPromptComponent from './LoginPromptComponent';
 import { CloseIcon, HeartIcon, ReplyIcon, TipIcon, TopicsIcon } from './icons';
 import { getPlaceholderText, getPostHiddenStatus, getTransactionBan } from '../logic/moderation';
 import { createPostDisplayResolverFromRefs } from '../logic/postDisplay';
@@ -27,7 +28,7 @@ type PostComponentProps = {
     uniqueKey: string,
     postId: string,
     isPostOutlet?: boolean,
-    // On a reply's or comment's own page: the post shows as in Post Activity, with the reply or comment spotlighted.
+    // On a reply's or comment's own page: the post shows as in Notifications, with the reply or comment spotlighted.
     isSpotlightOutlet?: boolean,
     spotlightReplyPostId?: string,
     spotlightDiscussionPostId?: string,
@@ -53,7 +54,6 @@ function PostComponent(props: PostComponentProps) {
         deOrphanedReplyPostsTreeRef,
         inputPostDisabled,
         submitting,
-        copyPostTxHandler,
         submitPostHandler,
         submitLikeHandler,
         submittingPost,
@@ -70,7 +70,9 @@ function PostComponent(props: PostComponentProps) {
         retryPostMediaHandler,
         postTipsRef,
         postMediaAttachmentsRef,
-        makePostsWith,
+        loginMethod,
+        sessionVerified,
+        openLogin,
         postersRef,
         postersAddress,
         moderatorRole,
@@ -338,21 +340,10 @@ function PostComponent(props: PostComponentProps) {
         forceUpdate();
     };
 
-    const localCopyPostTxHandler = async (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => {
-        e.stopPropagation();
-
-        if (inputPostDisabled || submitting || isBreakingChangeDisabled) {
-            return;
-        }
-
-        copyPostTxHandler(location, replyToPostId, channelId);
-    };
-
-
     const localSubmitPostHandler = async (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => {
         e.stopPropagation();
 
-        makePostsWith === 'rpc' ? handleOpenRpcMakePostModal(e, location, replyToPostId, channelId) : submitPostHandler(location, replyToPostId, channelId);
+        loginMethod === 'rpc' ? handleOpenRpcMakePostModal(e, location, replyToPostId, channelId) : submitPostHandler(location, replyToPostId, channelId);
 
         const post = postsRef.current[location];
         if (post) {
@@ -362,6 +353,11 @@ function PostComponent(props: PostComponentProps) {
 
     const localSubmitLikeHandler = async (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => {
         e.stopPropagation();
+
+        if (loginMethod === 'none') {
+            openLogin();
+            return;
+        }
 
         if (inputPostDisabled || submitting || isBreakingChangeDisabled) {
             return;
@@ -478,40 +474,40 @@ function PostComponent(props: PostComponentProps) {
                         </div>
                     </div>}
                     {!isBreakingChangeDisabled && showReplyInput && !isRevealed && <div className={`basis-full cursor-auto ${isPostOutlet ? 'border-t border-line pt-1 pb-3' : 'pb-2'}`} onClick={(e) => e.stopPropagation()}>
-                        <OwnBanNoticeComponent postersAddress={postersAddress} className="mt-2" />
-                        <textarea
-                            id={`post-input-${uniqueKey}-${post.postId}`}
-                            rows={1}
-                            className="block w-full field-sizing-content min-h-[29px] max-h-[520px] resize-none border-b border-line bg-transparent py-2 text-[15px]/5 text-ink outline-none placeholder:text-ink-muted focus:border-accent scrollbar-thin"
-                            placeholder="Post your reply"
-                            disabled={inputPostDisabled || submitting}
-                            onFocus={replyInputOnFocusHandler}
-                            onBlur={replyInputOnBlurHandler}
-                            onClick={(e) => e.stopPropagation()}
-                        />
-                        {postMediaAttachments.length ? <div className="mt-3">
-                            <MediaGalleryComponent
-                                files={postMediaAttachments.map((attachment) => attachment.file)}
-                                singleClassName="max-h-100 max-w-full sm:max-w-92 size-auto rounded-2xl border border-line"
-                                gridClassName="w-full sm:max-w-92"
-                                onRemove={(e, index) => removeMediaHandler(e, `${uniqueKey}-${post.postId}`, index)}
-                                onReorder={(from, to) => reorderMediaHandler(`${uniqueKey}-${post.postId}`, from, to)}
+                        {!sessionVerified ? <LoginPromptComponent action="reply" className="mt-1" /> : <>
+                            <OwnBanNoticeComponent postersAddress={postersAddress} className="mt-2" />
+                            <textarea
+                                id={`post-input-${uniqueKey}-${post.postId}`}
+                                rows={1}
+                                className="block w-full field-sizing-content min-h-[29px] max-h-[520px] resize-none border-b border-line bg-transparent py-2 text-[15px]/5 text-ink outline-none placeholder:text-ink-muted focus:border-accent scrollbar-thin"
+                                placeholder="Post your reply"
+                                disabled={inputPostDisabled || submitting}
+                                onFocus={replyInputOnFocusHandler}
+                                onBlur={replyInputOnBlurHandler}
+                                onClick={(e) => e.stopPropagation()}
                             />
-                        </div> : null}
-                        <div className="pt-2">
-                            <ComposerToolbarComponent
-                                compact
-                                attachmentCount={postMediaAttachments.length}
-                                maxAttachments={MAX_POST_MEDIA_ITEMS}
-                                onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${post.postId}`, 'post')}
-                                onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${post.postId}`)}
-                                copyTxId={`post-copytx-${uniqueKey}-${post.postId}`}
-                                onCopyTx={(e) => localCopyPostTxHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}
-                                submitText={submittingPost === `${uniqueKey}-${post.postId}` ? '...' : 'Reply'}
-                                onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}
-                                submitDisabled={inputPostDisabled || submitting}
-                            />
-                        </div>
+                            {postMediaAttachments.length ? <div className="mt-3">
+                                <MediaGalleryComponent
+                                    files={postMediaAttachments.map((attachment) => attachment.file)}
+                                    singleClassName="max-h-100 max-w-full sm:max-w-92 size-auto rounded-2xl border border-line"
+                                    gridClassName="w-full sm:max-w-92"
+                                    onRemove={(e, index) => removeMediaHandler(e, `${uniqueKey}-${post.postId}`, index)}
+                                    onReorder={(from, to) => reorderMediaHandler(`${uniqueKey}-${post.postId}`, from, to)}
+                                />
+                            </div> : null}
+                            <div className="pt-2">
+                                <ComposerToolbarComponent
+                                    compact
+                                    attachmentCount={postMediaAttachments.length}
+                                    maxAttachments={MAX_POST_MEDIA_ITEMS}
+                                    onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${post.postId}`, 'post')}
+                                    onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${post.postId}`)}
+                                    submitText={submittingPost === `${uniqueKey}-${post.postId}` ? '...' : 'Reply'}
+                                    onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}
+                                    submitDisabled={inputPostDisabled || submitting}
+                                />
+                            </div>
+                        </>}
                     </div>}
                 </div>}
             </div>
@@ -684,37 +680,37 @@ function PostComponent(props: PostComponentProps) {
                                                     </button>
                                                 </div>}
                                                 <div className="border-t border-line px-3 py-2">
-                                                    <OwnBanNoticeComponent postersAddress={postersAddress} className="mb-2" />
-                                                    <textarea
-                                                        id={`post-input-${uniqueKey}-${replyPost.postId}`}
-                                                        rows={2}
-                                                        className="block w-full field-sizing-content min-h-[26px] max-h-[312px] resize-none bg-transparent py-1 text-[14px]/5 text-ink outline-none placeholder:text-ink-muted scrollbar-thin"
-                                                        placeholder="Post your comment"
-                                                        disabled={inputPostDisabled || submitting}
-                                                    />
-                                                    {postMediaAttachments.length > 0 && <div className="my-2">
-                                                        <MediaGalleryComponent
-                                                            files={postMediaAttachments.map((attachment) => attachment.file)}
-                                                            singleClassName="max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line"
-                                                            gridClassName="w-full sm:max-w-74"
-                                                            onRemove={(e, index) => removeMediaHandler(e, `${uniqueKey}-${replyPost.postId}`, index)}
-                                                            onReorder={(from, to) => reorderMediaHandler(`${uniqueKey}-${replyPost.postId}`, from, to)}
+                                                    {!sessionVerified ? <LoginPromptComponent action="comment" className="py-0" /> : <>
+                                                        <OwnBanNoticeComponent postersAddress={postersAddress} className="mb-2" />
+                                                        <textarea
+                                                            id={`post-input-${uniqueKey}-${replyPost.postId}`}
+                                                            rows={2}
+                                                            className="block w-full field-sizing-content min-h-[26px] max-h-[312px] resize-none bg-transparent py-1 text-[14px]/5 text-ink outline-none placeholder:text-ink-muted scrollbar-thin"
+                                                            placeholder="Post your comment"
+                                                            disabled={inputPostDisabled || submitting}
                                                         />
-                                                    </div>}
-                                                    <div className="pt-1">
-                                                        <ComposerToolbarComponent
-                                                            compact
-                                                            attachmentCount={postMediaAttachments.length}
-                                                            maxAttachments={MAX_POST_MEDIA_ITEMS}
-                                                            onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${replyPost.postId}`, 'post')}
-                                                            onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${replyPost.postId}`)}
-                                                            copyTxId={`post-copytx-${uniqueKey}-${replyPost.postId}`}
-                                                            onCopyTx={(e) => localCopyPostTxHandler(e, `${uniqueKey}-${replyPost.postId}`, discussReplyToPostId, discussParentId)}
-                                                            submitText={submittingPost === `${uniqueKey}-${replyPost.postId}` ? '...' : 'Reply'}
-                                                            onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${replyPost.postId}`, discussReplyToPostId, discussParentId)}
-                                                            submitDisabled={inputPostDisabled || submitting}
-                                                        />
-                                                    </div>
+                                                        {postMediaAttachments.length > 0 && <div className="my-2">
+                                                            <MediaGalleryComponent
+                                                                files={postMediaAttachments.map((attachment) => attachment.file)}
+                                                                singleClassName="max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line"
+                                                                gridClassName="w-full sm:max-w-74"
+                                                                onRemove={(e, index) => removeMediaHandler(e, `${uniqueKey}-${replyPost.postId}`, index)}
+                                                                onReorder={(from, to) => reorderMediaHandler(`${uniqueKey}-${replyPost.postId}`, from, to)}
+                                                            />
+                                                        </div>}
+                                                        <div className="pt-1">
+                                                            <ComposerToolbarComponent
+                                                                compact
+                                                                attachmentCount={postMediaAttachments.length}
+                                                                maxAttachments={MAX_POST_MEDIA_ITEMS}
+                                                                onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${replyPost.postId}`, 'post')}
+                                                                onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${replyPost.postId}`)}
+                                                                submitText={submittingPost === `${uniqueKey}-${replyPost.postId}` ? '...' : 'Reply'}
+                                                                onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${replyPost.postId}`, discussReplyToPostId, discussParentId)}
+                                                                submitDisabled={inputPostDisabled || submitting}
+                                                            />
+                                                        </div>
+                                                    </>}
                                                 </div>
                                             </>}
                                         </div>}

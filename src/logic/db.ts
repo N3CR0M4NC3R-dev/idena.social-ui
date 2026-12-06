@@ -8,7 +8,8 @@ export const TIPS_STORE = 'tips';
 export const MESSAGES_STORE = 'messages';
 export const IGNORES_STORE = 'ignores';
 export const BLOCKS_CAPTURED_RANGE_STORE = 'blocks_captured_range';
-export const POST_ACTIVITY_STORE = 'post_activity';
+// Store and record field keep their old 'post_activity' / postActivity names: the DB is live and renaming would need a migration.
+export const NOTIFICATIONS_STORE = 'post_activity';
 export const MESSAGE_READ_STATUS_STORE = 'message_read_status';
 export const MODERATION_EVENTS_STORE = 'moderation_events';
 export const MODERATION_META_STORE = 'moderation_meta';
@@ -38,9 +39,9 @@ export const getDb = () => {
                 if (!db.objectStoreNames.contains(BLOCKS_CAPTURED_RANGE_STORE)) {
                     db.createObjectStore(BLOCKS_CAPTURED_RANGE_STORE, { keyPath: 'start_block_height' });
                 }
-                if (!db.objectStoreNames.contains(POST_ACTIVITY_STORE)) {
-                    const postActivityStore = db.createObjectStore(POST_ACTIVITY_STORE, { keyPath: ['key', 'owner'] });
-                    postActivityStore.createIndex('owner_idx', 'owner');
+                if (!db.objectStoreNames.contains(NOTIFICATIONS_STORE)) {
+                    const notificationsStore = db.createObjectStore(NOTIFICATIONS_STORE, { keyPath: ['key', 'owner'] });
+                    notificationsStore.createIndex('owner_idx', 'owner');
                 }
                 if (!db.objectStoreNames.contains(MESSAGE_READ_STATUS_STORE)) {
                     const messageReadStatusStore = db.createObjectStore(MESSAGE_READ_STATUS_STORE, { keyPath: ['messageId', 'owner'] });
@@ -72,4 +73,24 @@ export const getDb = () => {
     }
 
     return dbPromise;
+};
+
+// Deletes what a store's owner_idx index lists under any of these owners.
+export const deleteByOwner = async (storeName: string, owners: string[]) => {
+    try {
+        const db = await getDb();
+        if (!db) return;
+
+        const tx = db.transaction(storeName, 'readwrite');
+        const index = tx.store.index('owner_idx');
+
+        for (const owner of new Set(owners)) {
+            const keys = await index.getAllKeys(owner);
+            await Promise.all(keys.map((key) => tx.store.delete(key)));
+        }
+
+        await tx.done;
+    } catch (error) {
+        console.warn(`could not clear ${storeName} for owner`, error);
+    }
 };

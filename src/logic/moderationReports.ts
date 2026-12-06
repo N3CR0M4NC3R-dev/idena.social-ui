@@ -33,6 +33,22 @@ const writeStore = <T>(key: string, moderator: string, value: T) => {
     localStorage.setItem(key, JSON.stringify(store));
 };
 
+// Forgets what a moderator dismissed and how far they've seen.
+export const forgetModeratorReports = (moderator: string) => {
+    [DISMISSALS_KEY, SEEN_KEY].forEach((key) => {
+        const store = { ...readStore<unknown>(key) };
+        delete store[normalizeHex(moderator)];
+        stores.set(key, store);
+
+        if (Object.keys(store).length) {
+            localStorage.setItem(key, JSON.stringify(store));
+        } else {
+            localStorage.removeItem(key);
+        }
+    });
+    version++;
+};
+
 // A dismissal keeps the time of the newest report it covered: a later report reopens the group.
 const readDismissals = (moderator: string) => readStore<Record<string, number>>(DISMISSALS_KEY)[normalizeHex(moderator)] ?? {};
 

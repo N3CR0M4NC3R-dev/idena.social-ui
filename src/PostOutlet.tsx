@@ -7,7 +7,7 @@ import { createPostDisplayResolverFromRefs, isSpotlightShown } from "./logic/pos
 import { getSpotlightPostDetails } from "./logic/utils";
 
 // A post's, reply's or comment's own page. A post shows in full with its replies; a reply or comment shows spotlighted
-// under its post, as in Post Activity.
+// under its post, as in Notifications.
 function PostOutlet() {
     const { postId } = useParams();
     const navigate = useNavigate();

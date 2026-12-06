@@ -1,5 +1,5 @@
 import { decryptTextWithPrivateKey, encryptTextWithPrivateKey, type Message } from './asyncUtils';
-import { getDb, MESSAGES_STORE } from './db';
+import { deleteByOwner, getDb, MESSAGES_STORE } from './db';
 
 export type StoredMessage = { txHash: string; owner: string; encryptedMessage: string };
 
@@ -64,3 +64,6 @@ export const clearMessagesCache = async () => {
         console.warn('could not clear content caches', error);
     }
 };
+
+// An address's messages are stored under the address as it was given: both casings are cleared.
+export const clearMessagesCacheForOwner = (owner: string) => deleteByOwner(MESSAGES_STORE, [owner, owner.toLowerCase()]);

@@ -30,7 +30,7 @@ Neither kind can be banned. A vouched moderator becomes bannable once a staker r
 | **Anyone not banned** | Report accounts and posts |
 | **Banned account** | Only withdraw vouches it made earlier; can't report |
 
-The address in Settings determines your role, just as it determines who posts. Your role shows as a badge on your own profile.
+The account you're logged in with determines your role, just as it determines who posts. Logged out, you have none. Your role shows as a badge on your own profile.
 
 ### What moderators can do
 
@@ -44,7 +44,7 @@ Every decision is public on the blockchain: who made it, when, and the reason gi
 
 #### Posts, replies and comments
 
-1. **Posts made while their author is banned** are never shown anywhere. That covers feeds, threads, profiles and Post Activity.
+1. **Posts made while their author is banned** are never shown anywhere. That covers feeds, threads, profiles and Notifications.
 2. **Posts made before the ban, and posts hidden individually,** depend on their replies:
    - a post with replies or comments that are still shown stays in place as a placeholder, so the conversation under it survives;
    - otherwise it's removed entirely.
@@ -64,7 +64,8 @@ Every decision is public on the blockchain: who made it, when, and the reason gi
 - **Profile details:** a banned account shows only its address and its robohash avatar, with no profile name, bio or picture. The app doesn't download the picture at all. After a ban ends, the details return when the cached profile is refreshed, within 24 hours.
 - **The banned account's profile** shows a banner: "Banned until epoch 182 · Spam" or "Banned permanently", the moderator who banned it, and a **Message moderator** button.
 - **Direct messages** from banned accounts are still delivered. The sender is labelled "Banned".
-- **Post Activity** shows no notifications for hidden replies and comments.
+- **Notifications** shows no notifications for hidden replies and comments.
+- **Activity** lists nothing for hidden posts, replies and comments, or for anything in a removed thread. Likes and tips from banned accounts still show, with the "Banned" label.
 - **If your own account is banned,** your profile shows the banner, and the composers warn you before you pay a fee: "Your account is banned until epoch 182: your posts won't be shown on idena.social." The posting contract can't stop the post from being sent, but this app won't show it.
 
 ### Reporting
@@ -81,7 +82,7 @@ Anyone the contract hasn't banned can report an account or a post. A reason is r
 - for accounts that are already banned;
 - when the contract has banned you.
 
-If no address is set in Settings, the report sheet asks you to set one.
+If you're not logged in, the report sheet asks you to log in.
 
 ```
 Report post by @alice                          ✕
@@ -134,28 +135,18 @@ Separately from the contract, whoever runs this app can hide accounts and posts 
   Like, reply and tip are disabled on a revealed post, because a reply would turn a removed post into a public placeholder.
 - **Revealing doesn't last.** Nothing is saved: revealed posts hide again when you navigate away or reload. Their text and media are fetched when you reveal them and aren't stored.
 - **Posts removed entirely** have no placeholder. You reach them through the Moderation page, where hidden posts are collapsed behind Show too.
-- **Show needs verification** (next section). Moderator actions don't, because signing the transaction already proves you own the address.
+- **Show needs you to be logged in** with the moderator's account ([next section](#verifying-that-you-own-your-address)), like every moderator action.
 
 ### Verifying that you own your address
 
-Show only works when the address in Settings has a moderator role and this browser has proof that you own that address. Without that check, anyone could type a moderator's address into Settings and use Show.
+Your moderator role, and with it Show, comes from the account you're logged in with. Logging in proves that you own that account, so nobody can use Show by claiming a moderator's address.
+
+- **Logged in with your private key:** the app checks that your encrypted key, with its password, unlocks to the account's address.
+- **Logged in with your own node:** the app has the node export its key under a one-time password, and checks that the key unlocks to the node's address.
+
+Both checks are free and send no transaction. They run again each time the app starts; until they finish, the Moderation page shows "Checking your login…". The proof lasts until you log out.
 
 **What this does and doesn't protect.** Hidden content is still public on the blockchain and on IPFS. The check stops people impersonating a moderator in this app. It isn't access control over the content.
-
-| Way to prove it | When | Cost |
-|---|---|---|
-| **Your encrypted key and password in Settings** | "Make posts with: Idena app" | Free. The app checks that the key's address matches the one in Settings. |
-| **Your node's key** | "Make posts with: RPC" | Free and automatic. The app checks that the node's key matches the address. |
-| **A witnessed transaction** | Idena app, no key saved | Any transaction you send from this browser, or a dedicated one: 0 iDNA to yourself, so you only pay its fee (about 0.2 iDNA). |
-
-**How a transaction is witnessed:**
-- When the app builds a transaction for the Idena web app to sign, it remembers the address, epoch, nonce, recipient and a hash of the payload.
-- Once a mined transaction from that address matches all of them, you're verified. A nonce can only be used once per address in an epoch, so a match means whoever holds the key signed exactly what this browser built.
-- A transaction built elsewhere, or not seen mined within 24 hours, doesn't count.
-
-Clicking Show before you're verified opens **View hidden posts**, which offers both ways: open Settings to enter your key, or **Send** a verification transaction and wait for it to be mined. The Moderation page header shows "Verified ✓ You can view hidden posts." or "Not verified: you can moderate, but not view hidden posts." with a **Verify** button.
-
-The proof is kept in this browser. It lapses when you change the address in Settings, or when the key or password stops being valid.
 
 ### The "⋯" menu
 
@@ -188,7 +179,7 @@ Its actions depend on the account and on your role:
 
 ### The Moderation page
 
-It's in the menu for moderators only, because it shows hidden content. Its badge counts report groups that have a report you haven't seen yet; opening the Reports tab clears it. The header shows your role and whether you're verified.
+It's in the menu for moderators only, because it shows hidden content. Its badge counts report groups that have a report you haven't seen yet; opening the Reports tab clears it. The header shows your role.
 
 - **Reports** (`/moderation`): the [reports queue](#the-reports-queue).
 - **Banned** (`/moderation/banned`):
@@ -278,7 +269,7 @@ The same, for one post. If its author is still banned, the sheet says so: "alice
 
 #### While it's on its way
 
-After you sign, the sheet waits for the transaction's receipt, and it can't be closed in the meantime. "Done." means the contract applied the action; it shows across the app at once. If the contract refused it, the sheet shows the contract's reason: "Rejected: <reason>. The fee was still charged."
+Once the transaction is sent, the sheet waits for its receipt, and it can't be closed in the meantime. "Done." means the contract applied the action; it shows across the app at once. If the contract refused it, the sheet shows the contract's reason: "Rejected: <reason>. The fee was still charged."
 
 ### Cleaning up a banned account
 
@@ -305,7 +296,7 @@ Already hidden individually (3): they stay hidden
 - **Everything starts selected.** Untick the posts that should come back.
 - **Only posts this app has loaded are listed.** Scanning further back finds older ones.
 - **One reason for the whole batch,** optional and best left short: the reason goes in every post's event, so a long one adds to every post's cost ([fees](#fees)). The account's ban already explains why.
-- **Up to 100 posts per transaction.** The sheet says how many transactions a selection needs, for example "147 posts · 2 transactions (100 + 47)". With the Idena app, each transaction needs its own click, because browsers only allow the app's tab to open right after a click: "Transaction 1 of 2 done.", then **Sign transaction 2 of 2**.
+- **Up to 100 posts per transaction.** The sheet says how many transactions a selection needs, for example "147 posts · 2 transactions (100 + 47)". They're sent one after another, each once the one before is confirmed: "Transaction 1 of 2: Waiting for confirmation…".
 - **Resending is safe.** The contract skips posts that are already hidden, so if you're not sure a batch went through, send the same selection again.
 
 ### Vouching
@@ -397,7 +388,7 @@ export const uiBannedTransactions: string[] = [
 - **With RPC, new transactions come from the node.** When posts are found with RPC, the block scanner already reads every new block's transaction receipts, so it applies moderation transactions from those, in block order, before the block's posts. The history is still synced at startup (and after switching to RPC), until a sync succeeds 2 minutes later and, from a node, has been read to the end: by then everything mined before the scanner started has been replayed. After that it's no longer polled, so a busy network doesn't send every visitor's moderation poll to a shared server. Transactions applied from receipts are kept in memory only, and the next startup sync replays them. Report events come with the receipt, so reports applied this way need no second pass.
 - **With RPC and a history index, moderation comes from the node.** An ordinary visitor reads the contract's current state with `contract_iterateMap`: bans (`b:`, including when each uninterrupted ban started), hidden posts (`t:`) and vouched moderators (`m:`). Then it follows only the blocks after that in the contract's `h:` index, reading their moderation events from the blocks' receipts (`bcn_blockAt`, `bcn_txReceipt`). That's a few requests however long the history is, and a later visit only reads the blocks since the last one. Ordinary visitors make no moderation requests to the indexer at all.
 - **Visitors don't read reports.** The contract indexes report blocks apart (`r:`), and visitors never read them, so report spam doesn't slow them down. The reports you send from this browser are kept in its cache, so the report sheet still shows "You reported this". Another browser won't know about them.
-- **Moderators replay the whole history** (every block in `h:` and `r:`, up to 10 pages of 20 blocks per sync) for the moderation log, the reports queue and vouches. Until the replay reaches the block the contract's state was read at, that state decides what's hidden. Moderators still use the indexer for the witness check that verifies them, and for looking up reported transactions that aren't loaded posts.
+- **Moderators replay the whole history** (every block in `h:` and `r:`, up to 10 pages of 20 blocks per sync) for the moderation log, the reports queue and vouches. Until the replay reaches the block the contract's state was read at, that state decides what's hidden. Moderators still use the indexer for looking up reported transactions that aren't loaded posts.
 - **Hidden posts' reasons are only in the contract's events.** So a visitor sees "Post hidden by moderators" without the reason for a post hidden before their first visit; posts hidden after it show the reason. On the Banned page, a hidden post's time and reason appear once the replay reaches it.
 - **Reports are replayed separately.** Anyone can send reports cheaply, and each transaction needs its own events request. So the main sync only notes report transactions (hash, sender and place in chain order). A second pass fetches their events, 20 per poll: every report for moderators, only your own for everyone else (for "You reported this"). Report spam therefore can't delay bans, and visitors don't make a request for every report ever sent.
 - **Ban expiry** compares a ban's `endEpoch` with the current epoch from `dna_epoch`. The epoch is refreshed every 10 minutes, and every minute once the next validation is due.
@@ -407,13 +398,13 @@ export const uiBannedTransactions: string[] = [
 
 ### Checks before signing
 
-The default node (restricted.idena.io) can't dry-run contract calls: it blocks `contract_estimateCall`, and `bcn_estimateRawTx` runs a call as the zero address. A refused action is still charged, and when a stake check in the contract's callback refuses it, the transaction even succeeds ([confirming actions](#confirming-actions)). So the app repeats the contract's checks with `contract_readMap` and `dna_identity` reads before anything is signed.
+The default node (restricted.idena.io) blocks `contract_estimateCall`, and its `bcn_estimateRawTx` runs an unsigned call as the zero address (a signed one runs as its signer). A refused action is still charged, and when a stake check in the contract's callback refuses it, the transaction even succeeds ([confirming actions](#confirming-actions)). So the app repeats the contract's checks with `contract_readMap` and `dna_identity` reads before anything is signed, whichever way you're logged in, and sends moderation actions without a dry run, with the max fee from the gas they reserve ([gas](#gas)).
 
 **Who counts as a staker** in the table below follows the contract: an address whose `dna_identity` stake is at least `stakeThreshold`, or whose `s:<address>` holds the current epoch from `dna_epoch`. The second covers an identity killed after the contract confirmed its stake that epoch. A failed read of either counts as the node not answering, never as "not a staker". Only these checks read `s:`; badges, menus, the Moderate panel and the Moderation page go by live stake.
 
 | Action | Checks |
 |---|---|
-| Every action | Moderation is configured; an address is set; nothing on the same target is already on its way; your balance covers the max fee |
+| Every action | Moderation is configured; you're logged in; nothing on the same target is already on its way; your balance covers the max fee |
 | Moderator actions | You're a staker or a vouched moderator; `b:<you>` isn't active; the reason fits in `maxReasonBytes` |
 | Ban | The target is an address and isn't you; it isn't a staker; `m:<target>` is empty (not a vouched moderator); the epochs are within `maxBanEpochs` |
 | Unban | `b:<target>` is active |
@@ -429,7 +420,7 @@ The default node (restricted.idena.io) can't dry-run contract calls: it blocks `
 - **By receipt.** The app waits for the transaction's receipt and checks for the action's own event (for example `ban`, or a `banTransaction` per newly hidden post). A refused action is charged either way, and shows in one of two ways:
   - **In a callback,** the transaction succeeds without the event, and the error comes from its `actionResult.subActionResults`. Checks that follow an identity lookup run there: a ban's, since it always looks up its target, and the stake check on a staker's first action in an epoch.
   - **Inside the call,** the transaction fails, with the error in the receipt's `error`. That's every other check, including every check on reports and withdrawals, and on a vouched moderator's or a confirmed staker's actions other than a ban.
-- **Finding the transaction.** With "Make posts with: RPC", the node returns the hash at once. With the Idena app, the app finds the mined transaction through the indexer, matching the one it built by epoch, nonce, recipient and payload. If another transaction takes that nonce first, the built one can never be mined, and the sheet says so.
+- **Finding the transaction.** The node returns its hash as soon as it accepts it: `contract_call` when you're logged in with your own node, which signs it, or `bcn_sendRawTx` when you're logged in with your private key and this browser signs it.
 - **Shown at once.** The indexer can lag the chain by a minute. So a confirmed transaction's events are applied to the app's state straight away, and dropped once the replay lists the transaction, or after 3 minutes.
 - **One action per target at a time.** A second action on a target with one on its way would only be charged and refused, so it's blocked until the first settles.
 

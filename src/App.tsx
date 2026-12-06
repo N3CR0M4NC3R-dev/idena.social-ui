@@ -1,14 +1,13 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
-import { sha3_256 } from 'js-sha3';
-import { type Post, type Poster, type Tip, breakingChanges, getNewPost, saveReplyPostId, deOrphanReplyPosts, submitPost, processTip, submitSendTip, prepareMediaAttachment, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, copyPostTx, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, processMessage, resolveNewTextForPosts, resolveNewMediaForPosts, copyMessageTx, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, encryptRecipientsMessage, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs } from './logic/asyncUtils';
-import { decryptAESGCM, encryptAESGCM, extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getDisplayAddress, getNextContract, getPostActivities, getPostActivityKey, getInlineMediaBytes, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, str2bytes } from './logic/utils';
+import { type Post, type Poster, type Tip, breakingChanges, getNewPost, saveReplyPostId, deOrphanReplyPosts, submitPost, processTip, submitSendTip, prepareMediaAttachment, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, processMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, encryptRecipientsMessage, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs } from './logic/asyncUtils';
+import { encryptAESGCM, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, str2bytes } from './logic/utils';
 import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
-import { defaultProfileActivity, discussPrefix, messagePrefix, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type MouseEventLocal, type PostFinderTransaction, type PostActivityItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
+import { defaultProfileActivity, discussPrefix, messagePrefix, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
 import { AppContext, type AppContextValue } from './AppContext';
 import ModalLikesTipsComponent from './components/ModalLikesTipsComponent';
 import ModalSendTipComponent from './components/ModalSendTipComponent';
@@ -16,6 +15,7 @@ import ModalAddMediaComponent from './components/ModalAddMediaComponent';
 import ModalRpcMakePostComponent from './components/ModalRpcMakePostComponent';
 import ModalExpandImageComponent from './components/ModalExpandImageComponent';
 import MenuComponent from './components/MenuComponent';
+import AccountComponent from './components/AccountComponent';
 import ModalRpcSendMessageComponent from './components/ModalRpcSendMessageComponent';
 import ScanBlocksComponent from './components/ScanBlocksComponent';
 import ModalSubmitPubkeyComponent from './components/ModalSubmitPubkeyComponent';
@@ -30,22 +30,21 @@ import { loadTipsCache } from './logic/tipsStore';
 import { loadMessagesCache } from './logic/messagesStore';
 import { loadPostersCache } from './logic/postersStore';
 import { cacheIgnore, isIgnored, loadIgnoresCache, MESSAGE_BEFORE_V12, type IgnoreItem } from './logic/ignoreStore';
-import { cachePostActivity, loadPostActivityCache } from './logic/postActivityStore';
+import { cacheNotification, loadNotificationsCache } from './logic/notificationsStore';
 import { cacheMessageReadStatus, loadMessageReadStatusCache } from './logic/messageReadStatusStore';
 import { addBlocksCapturedRange, clearBlocksCapturedRange, getBlocksCapturedRange, getBlocksCapturedRangeOverlapping } from './logic/blocksCapturedStore';
 import { getModeratorRole, getPostHiddenStatus, getVouchesGiven, moderationConfig, type ModeratorRole } from './logic/moderation';
 import { sendModerationCall, type PreparedModerationCall } from './logic/moderationActions';
 import ModalModerationComponent from './components/ModalModerationComponent';
-import ModalVerifyModeratorComponent from './components/ModalVerifyModeratorComponent';
-import { checkWitnesses, forgetOtherVerification, readWitnessVerification } from './logic/moderatorVerification';
 import { applyScannedTransaction, isModerationContractCall, loadModeration, pruneConfirmedTransactions, refreshModerationEpoch, setOwnReporter, syncModeration, syncModerationFromNode, syncModerationReports } from './logic/moderationSync';
 import { countNewReportGroups, notePostTxHash } from './logic/moderationReports';
 import { mergeLatestActivity } from './logic/latestActivity';
+import { getPostActivityKey, getTipActivityKey, mergeActivityFeed } from './logic/activityFeed';
+import { announceLogout, checkFullAccessNode, checkKeyCredentials, defaultNodeUrl, endSession, onLogoutElsewhere, readBrowsingNode, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress, type NodeAccess } from './logic/session';
+import { clearAccountData } from './logic/accountData';
+import { unlockSessionKey, type SessionKey, type TxSigner } from './logic/signedTx';
 
-const defaultNodeUrl = 'https://restricted.idena.io';
-const defaultNodeApiKey = 'idena-restricted-node-key';
 const initIndexerApiUrl = 'https://api.idena.io';
-const defaultWebAppUrl = 'https://app.idena.io';
 const contractAddressCurrent = '0x840e092e31e9656fF15E541505039ed77585338E'; // idena.social-ui v12
 const contractAddress5 = '0x18b0a55eb99AcA113f50eEBbdeAf6f96E789277f'; // idena.social-ui v11
 const contractAddress4 = '0xa1c5c1A8c6a1Af596078A5c9653F24c216fE1cb2'; // idena.social-ui v10
@@ -58,7 +57,6 @@ const sendTipMethod = 'sendTip';
 const sendMessageMethod = 'sendMessage';
 const allMethods = [makePostMethod, sendTipMethod, sendMessageMethod];
 const thisChannelId = '';
-const callbackUrl = `${window.location.origin}/confirm-tx.html`;
 const defaultAd = {
     title: 'IDENA: Proof-of-Person blockchain',
     desc: 'Coordination of individuals',
@@ -69,7 +67,6 @@ const defaultAd = {
 
 const POLLING_INTERVAL = 10000;
 const SCANNING_INTERVAL = 10;
-const SCANNING_INTERVAL_MESSAGES = 1000;
 const ADS_INTERVAL = 10000;
 const SCAN_PAST_POSTS_TTL = 1 * 60;
 const INDEXER_API_ITEMS_LIMIT = 20;
@@ -79,7 +76,8 @@ const MODERATION_STARTUP_WAIT_MS = 5000;
 // then the indexer has listed the transactions mined before the block scanner started reading their receipts.
 const MODERATION_RPC_HANDOVER_MS = 2 * 60 * 1000;
 const MAX_POST_MEDIA_BYTES = 900_000;
-const MAX_POST_MEDIA_BYTES_WEBAPP = 1024 * 5;
+// Media stored in the post itself, when logged in with a private key: the restricted node can't store files on IPFS.
+const MAX_POST_MEDIA_BYTES_INLINE = 1024 * 5;
 const MAX_PICKED_MEDIA_BYTES = 10_000_000;
 
 const toIndexerApiError = (error: unknown) => error instanceof IndexerRateLimitedError ? 'indexer api rate limited' : 'indexer api unavailable';
@@ -88,32 +86,31 @@ const getMediaTooLargeMessage = (file: File) =>
     `900 KB is the maximum size. This ${getMediaNoun(file.type)} is ${Math.ceil(file.size / 1000)} KB.`;
 
 export const defaultSettings = {
-    nodeUrl: defaultNodeUrl,
-    nodeKey: defaultNodeApiKey,
-    makePostsWith: 'idena-app',
-    webAppUrl: defaultWebAppUrl,
-    postersAddress: zeroAddress,
     findPostsWith: 'indexer-api',
     indexerApiUrl: initIndexerApiUrl,
-    saveEncryptedKey: false,
-    encryptedPrivateKey: '',
-    savePassword: false,
-    password: '',
 };
 
+// Before reading the session: what older versions saved, and keys and nodes left without a session, are removed.
+removeStaleSessionData();
+
+// The session never changes while the app runs: logging in or out reloads it.
+const initSession = readSession();
+const initLoginNotice = takeLoginNotice();
+
+// The node you browse with: the default logged out, or the one you logged in with your private key through.
+const browsingNode = readBrowsingNode();
+
 const initSettings = {
-    nodeUrl: localStorage.getItem('nodeUrl') || defaultSettings.nodeUrl,
-    nodeKey: localStorage.getItem('nodeKey') || defaultSettings.nodeKey,
-    makePostsWith: localStorage.getItem('makePostsWith') || defaultSettings.makePostsWith,
-    webAppUrl: localStorage.getItem('webAppUrl') || defaultSettings.webAppUrl,
-    postersAddress: localStorage.getItem('postersAddress') || defaultSettings.postersAddress,
     findPostsWith: localStorage.getItem('findPostsWith') || defaultSettings.findPostsWith,
     indexerApiUrl: localStorage.getItem('indexerApiUrl') || defaultSettings.indexerApiUrl,
-    saveEncryptedKey: localStorage.getItem('saveEncryptedKey') === 'true' || defaultSettings.saveEncryptedKey,
-    encryptedPrivateKey: localStorage.getItem('encryptedPrivateKey') || defaultSettings.encryptedPrivateKey,
-    savePassword: localStorage.getItem('savePassword') === 'true' || defaultSettings.savePassword,
-    password: localStorage.getItem('password') || defaultSettings.password,
 };
+
+// Logged in with your node, the app uses it; otherwise the node you browse with.
+const activeNode = initSession.loginMethod === 'rpc'
+    ? { url: initSession.nodeUrl, key: initSession.nodeKey }
+    : { url: browsingNode.nodeUrl, key: browsingNode.nodeKey };
+
+const emptySessionKey: SessionKey = { encryptedPrivateKey: '', password: '' };
 
 const DEBUG = false;
 
@@ -145,38 +142,31 @@ function App() {
     const { key: locationKey, pathname } = location;
 
     // settings validation
-    const [postersAddressInvalid, setPostersAddressInvalid] = useState<boolean>(false);
-    const postersAddressInvalidRef = useRef<boolean>(postersAddressInvalid);
     const [indexerApiUrlInvalid, setIdenaIndexerApiUrlInvalid] = useState<boolean>(false);
     const indexerApiUrlInvalidRef = useRef(indexerApiUrlInvalid);
-    const [credentialsInvalid, setCredentialsInvalid] = useState<string>('Invalid key or password');
-    const [messageSettingsInvalid, setMessageSettingsInvalid] = useState<boolean>(false);
+
+    // session: who you're logged in as (see logic/session.ts)
+    const loginMethod = initSession.loginMethod;
+    // Logged in and checked: the key unlocks to your address, or your node proved it owns its address.
+    const [sessionVerified, setSessionVerified] = useState<boolean>(false);
+    // The key messages are encrypted and decrypted with, and transactions signed with when logged in with a key.
+    const sessionKeyRef = useRef<SessionKey>(emptySessionKey);
+    const inputPostDisabled = !sessionVerified;
 
     // settings
-    const [nodeUrl, setNodeUrl] = useState<string>(initSettings.nodeUrl);
-    const [nodeKey, setNodeKey] = useState<string>(initSettings.nodeKey);
-    const [makePostsWith, setMakePostsWith] = useState<string>(initSettings.makePostsWith);
-    const [webAppUrl, setWebAppUrl] = useState<string>(initSettings.webAppUrl);
-    const [postersAddress, setPostersAddress] = useState<string>(initSettings.postersAddress);
+    const { nodeUrl, nodeKey } = browsingNode;
+    const [postersAddress, setPostersAddress] = useState<string>(initSession.loginMethod !== 'none' && initSession.address ? initSession.address : zeroAddress);
     const postersAddressRef = useRef<string>(postersAddress);
     const [findPostsWith, setFindPostsWith] = useState<string>(initSettings.findPostsWith);
     const findPostsWithRef = useRef(findPostsWith);
     const [indexerApiUrl, setIndexerApiUrl] = useState<string>(initSettings.indexerApiUrl);
     const indexerApiUrlRef = useRef(indexerApiUrl);
-    const [encryptedPrivateKey, setEncryptedPrivateKey] = useState<string>(initSettings.encryptedPrivateKey);
-    const [password, setPassword] = useState<string>(initSettings.password);
-    const encryptedPrivateKeyRef = useRef(initSettings.encryptedPrivateKey);
-    const passwordRef = useRef(initSettings.password);
-    const [saveEncryptedKey, setSaveEncryptedKey] = useState<boolean>(initSettings.saveEncryptedKey);
-    const [savePassword, setSavePassword] = useState<boolean>(initSettings.savePassword);
 
     // node
     const [nodeAvailable, setNodeAvailable] = useState<boolean>(true);
     const nodeAvailableRef = useRef(nodeAvailable);
     const rpcClientRef = useRef(undefined as undefined | RpcClient);
-    const [viewOnlyNode, setViewOnlyNode] = useState<boolean>(false);
-    const encryptedPrivateKeyFromNodeRef = useRef('');
-    const passwordFromNodeRef = useRef('');
+    const [nodeAccess, setNodeAccess] = useState<NodeAccess>('checking');
 
     // ads
     const [ads, setAds] = useState<ApprovedAd[]>([]);
@@ -201,6 +191,9 @@ function App() {
     // Kept in step with the states above by the scanners, which build on them without waiting for a render.
     const latestPostsRef = useRef<string[]>([]);
     const latestActivityRef = useRef<string[]>([]);
+    // Every post, reply, comment, like and tip, newest first (logic/activityFeed.ts).
+    const [activityFeed, setActivityFeed] = useState<string[]>([]);
+    const activityFeedRef = useRef<string[]>([]);
     const postsRef = useRef({} as Record<string, Post>);
     const postersRef = useRef({} as Record<string, Poster>);
     const replyPostsTreeRef = useRef({} as Record<string, string>);
@@ -214,23 +207,19 @@ function App() {
     const [submittingLike, setSubmittingLike] = useState<string>('');
     const [submittingTip, setSubmittingTip] = useState<string>('');
     const [submittingMessage, setSubmittingMessage] = useState<string>('');
-    const [inputPostDisabled, setInputPostDisabled] = useState<boolean>(false);
     const browserStateHistoryRef = useRef<Record<string, BrowserStateHistorySettings>>({});
     const postMediaAttachmentsRef = useRef<Record<string, PostMediaAttachment[] | undefined>>({});
-    const copyTxHandlerEnabledRef = useRef<boolean>(true);
     const tipsRef = useRef<Record<string, Tip>>({});
     const postTipsRef = useRef<Record<string, PostTips>>({});
     const [idenaWalletBalance, setIdenaWalletBalance] = useState<string>('0');
     const postLatestActivityRef = useRef({} as Record<string, number>);
-    const latestMessagesForwardQueueRef = useRef([] as (EventTransaction | TransactionCached)[]);
-    const latestMessagesBackwardQueueRef = useRef([] as (EventTransaction | TransactionCached)[]);
     const [latestConversationActivity, setLatestConversationActivity] = useState<string[]>([]);
     const conversationsRef = useRef<Record<string, Conversation>>({});
     const messagesRef = useRef<Record<string, Message>>({});
     const profileActivityRef = useRef<Record<string, ProfileActivity>>({});
-    const postActivityRef = useRef<Map<string, PostActivityItem>>(new Map());
-    const [unreadPostActivities, setUnreadPostActivities] = useState<number>(0);
-    const unreadPostActivityThisVisitRef = useRef<Set<string>>(new Set());
+    const notificationsRef = useRef<Map<string, NotificationItem>>(new Map());
+    const [unreadNotifications, setUnreadNotifications] = useState<number>(0);
+    const unreadNotificationsThisVisitRef = useRef<Set<string>>(new Set());
     const messageReadStatusRef = useRef<Map<string, boolean>>(new Map());
     const [unreadMessages, setUnreadMessages] = useState<number>(0);
     const unreadMessagesThisVisitRef = useRef<Map<string, string>>(new Map());
@@ -241,7 +230,6 @@ function App() {
     const cachedPostsRef = useRef<Record<string, Post>>({});
     const cachedTipsRef = useRef<Record<string, Tip>>({});
     const cachedIgnoresRef = useRef<Record<string, IgnoreItem>>({});
-    const [messagesCacheLoaded, setMessagesCacheLoaded] = useState<boolean>(false);
     const cachedMessagesRef = useRef<Record<string, Message>>({});
 
     // modals
@@ -259,9 +247,7 @@ function App() {
     const closeModal = () => {
         if (!modalLockedRef.current) setModalOpen('');
     };
-    const [nodeKeyAddress, setNodeKeyAddress] = useState('');
     const revealedPostIdsRef = useRef<Set<string>>(new Set());
-    const witnessVerifiedRef = useRef(false);
     const moderatorRoleRef = useRef<ModeratorRole | undefined>(undefined);
 
     // miscellaneous
@@ -280,16 +266,45 @@ function App() {
         rerender && forceUpdate();
     };
 
-    const addPostActivity = async (newPostActivity: PostActivityItem, owner: string) => {
-        const postActivityKey = getPostActivityKey(newPostActivity);
+    const addNotification = async (newNotification: NotificationItem, owner: string) => {
+        const notificationKey = getNotificationKey(newNotification);
 
-        if (postActivityRef.current.has(postActivityKey)) {
+        if (notificationsRef.current.has(notificationKey)) {
             return false;
         }
 
-        postActivityRef.current.set(postActivityKey, newPostActivity);
-        await cachePostActivity(newPostActivity, owner);
+        notificationsRef.current.set(notificationKey, newNotification);
+        await cacheNotification(newNotification, owner);
         return true;
+    };
+
+    // Marks every unread notification read, including ones not listed yet, and drops this visit's unread highlights and badge count now rather than on leaving the page.
+    const markAllNotificationsRead = () => {
+        let newlyReadCount = 0;
+        notificationsRef.current.forEach((notification, notificationKey) => {
+            if (notification.read !== false) return;
+            const newNotification = { ...notification, read: true };
+            notificationsRef.current.set(notificationKey, newNotification);
+            cacheNotification(newNotification, postersAddress);
+            newlyReadCount++;
+        });
+        const readCount = unreadNotificationsThisVisitRef.current.size + newlyReadCount;
+        unreadNotificationsThisVisitRef.current.clear();
+        setUnreadNotifications((unread) => Math.max(0, unread - readCount));
+    };
+
+    // Marks every unread message read, including ones in collapsed or not yet listed conversations, and drops this visit's "new" highlights and badge count now rather than on leaving the page.
+    const markAllMessagesRead = () => {
+        let newlyReadCount = 0;
+        messageReadStatusRef.current.forEach((read, messageId) => {
+            if (read !== false) return;
+            messageReadStatusRef.current.set(messageId, true);
+            cacheMessageReadStatus(messageId, true, postersAddress);
+            newlyReadCount++;
+        });
+        const readCount = unreadMessagesThisVisitRef.current.size + newlyReadCount;
+        unreadMessagesThisVisitRef.current.clear();
+        setUnreadMessages((unread) => Math.max(0, unread - readCount));
     };
 
     const addUnreadMessage = async (messageId: string, owner: string) => {
@@ -308,12 +323,17 @@ function App() {
         (async function() {
             const { result: syncingResult } = await rpcClientRef.current!('bcn_syncing', []);
 
-            if (!syncingResult) {
-                alert('Your node has an issue! Please check if you typed in the correct details.');
-                return;
-            }
-            if (syncingResult.syncing) {
-                alert('Your node is still syncing! Please try again after syncing has completed.');
+            if (!syncingResult || syncingResult.syncing) {
+                setNodeAccess('unavailable');
+
+                // Logged in with your node: without it, you're logged out, back on the node you browse with.
+                if (loginMethod === 'rpc') {
+                    endSessionAndReload(`Your node at ${idenaNodeUrl} ${syncingResult ? 'is still syncing' : 'didn\'t answer'}, so you were logged out.`);
+                    return;
+                }
+
+                const changeIt = loginMethod === 'key' ? 'To use another node, log out and log in again with it.' : 'To use another node, log in with it on the login page.';
+                alert(syncingResult ? `The node at ${idenaNodeUrl} is still syncing. Please try again once it has finished. ${changeIt}` : `The node at ${idenaNodeUrl} isn't answering. ${changeIt}`);
                 return;
             }
 
@@ -327,28 +347,28 @@ function App() {
 
             const { result: getCoinbaseAddrResult } = await rpcClientRef.current!('dna_getCoinbaseAddr', [], true);
 
-            if (getCoinbaseAddrResult) {
-                setViewOnlyNode(false);
-            } else {
-                setViewOnlyNode(true);
+            setNodeAccess(getCoinbaseAddrResult ? 'full' : 'restricted');
+
+            if (loginMethod === 'rpc') {
+                // The node's exported key unlocks to its address: proof that this browser's user owns it.
+                const checked = await checkFullAccessNode(rpcClientRef.current!);
+
+                if ('error' in checked) {
+                    endSessionAndReload(`Logged out: ${checked.error}`);
+                    return;
+                }
+
+                sessionKeyRef.current = checked.key;
+                if (checked.address.toLowerCase() !== postersAddressRef.current.toLowerCase()) {
+                    updateSessionAddress(checked.address);
+                    setPostersAddress(checked.address);
+                }
+                setSessionVerified(true);
             }
 
-            if (getCoinbaseAddrResult && makePostsWith === 'rpc') {
-                setPostersAddress(getCoinbaseAddrResult);
-
-                const uuid = crypto.randomUUID();
-                const { result: exportKeyResult } = await rpcClientRef.current!('dna_exportKey', [uuid]);
-
-                encryptedPrivateKeyFromNodeRef.current = exportKeyResult;
-                passwordFromNodeRef.current = uuid;
-
-                // The node's key decrypts to its address: proof that this browser's user owns it.
-                try {
-                    const privateKey = await decryptAESGCM(exportKeyResult, new Uint8Array(sha3_256.array(uuid)));
-                    setNodeKeyAddress(extractPubkeyAddressFromPrivateKey(privateKey).address);
-                } catch (error) {
-                    console.error(error);
-                }
+            if (loginMethod === 'key' && getCoinbaseAddrResult) {
+                endSessionAndReload(`Logging in with a private key needs a restricted node, such as ${defaultNodeUrl}, and the node you browse with (${idenaNodeUrl}) has full access. Log in again with a restricted node, or log in with this one on the "With your own node" tab.`);
+                return;
             }
 
             const adsClient = new IdenaApprovedAds({ idenaNodeUrl, idenaNodeApiKey });
@@ -370,8 +390,54 @@ function App() {
         ? syncModerationFromNode(rpcClientRef.current!, !!moderatorRoleRef.current)
         : syncModeration(indexerApiUrlRef.current);
 
+    // Logs out and reloads on the login page, which says why: the session can't go on.
+    const endSessionAndReload = (notice: string) => {
+        endSession({ manual: false });
+        setLoginNotice(notice);
+        clearBlocksCapturedRange().then(() => window.location.replace('/login'));
+    };
+
+    // Logs out and forgets the account in this browser: its session, and its messages, notifications and read status.
+    // Other tabs logged in with it log out too.
+    const logoutHandler = () => {
+        if (!confirm('Log out? Your login, messages and notifications will be removed from this browser.')) {
+            return;
+        }
+
+        const address = postersAddressRef.current;
+
+        endSession({ manual: true });
+        announceLogout(address);
+        Promise.all([clearAccountData(address), clearBlocksCapturedRange()]).then(() => window.location.replace('/'));
+    };
+
     useEffect(() => {
-        setRpcClient(nodeUrl, nodeKey, setNodeAvailable);
+        if (loginMethod === 'none') {
+            return;
+        }
+
+        // The tab that logged out clears the account's data: this one only ends its session.
+        return onLogoutElsewhere((address) => {
+            if (address === postersAddressRef.current.toLowerCase()) {
+                endSession({ manual: true });
+                window.location.replace('/');
+            }
+        });
+    }, []);
+
+    const openLogin = () => {
+        navigate('/login', { state: { from: `${pathname}${location.search}` } });
+    };
+
+    const getSessionKey = () => sessionKeyRef.current;
+
+    // Who signs what you send: your node, or this browser with your key, unlocked for each transaction.
+    const getSigner = (): TxSigner => loginMethod === 'rpc'
+        ? { loginMethod: 'rpc' }
+        : { loginMethod: 'key', unlockKey: () => unlockSessionKey(getSessionKey()) };
+
+    useEffect(() => {
+        setRpcClient(activeNode.url, activeNode.key, setNodeAvailable);
 
         if (!cacheLoaded) {
             Promise.all([
@@ -412,17 +478,17 @@ function App() {
         const owner = postersAddress.toLowerCase();
         let ignore = false;
 
-        loadPostActivityCache(owner).then((cachedPostActivity) => {
+        loadNotificationsCache(owner).then((cachedNotifications) => {
             if (ignore || postersAddressRef.current.toLowerCase() !== owner) return;
 
             let totalUnread = 0;
-            cachedPostActivity.forEach((postActivity, postActivityKey) => {
-                if (!postActivityRef.current.has(postActivityKey)) {
-                    postActivityRef.current.set(postActivityKey, postActivity);
-                    if (postActivity.read === false) totalUnread++;
+            cachedNotifications.forEach((notification, notificationKey) => {
+                if (!notificationsRef.current.has(notificationKey)) {
+                    notificationsRef.current.set(notificationKey, notification);
+                    if (notification.read === false) totalUnread++;
                 }
             });
-            setUnreadPostActivities(totalUnread);
+            setUnreadNotifications(totalUnread);
         });
 
         // StrictMode runs this effect twice in dev, drop the first load or it marks every key as present and the second counts 0.
@@ -455,10 +521,10 @@ function App() {
     }, [postersAddress]);
 
     useEffect(() => {
-        if (prevPathnameRef.current === '/postactivity' && pathname !== '/postactivity') {
-            const readCount = unreadPostActivityThisVisitRef.current.size;
-            setUnreadPostActivities((unread) => unread - readCount);
-            unreadPostActivityThisVisitRef.current.clear();
+        if (prevPathnameRef.current === '/notifications' && pathname !== '/notifications') {
+            const readCount = unreadNotificationsThisVisitRef.current.size;
+            setUnreadNotifications((unread) => unread - readCount);
+            unreadNotificationsThisVisitRef.current.clear();
         }
         // messages are read on /messages and /conversation/* pages, the new page has already rendered (and marked its own messages read) by now, so only count off those read on a page we've left.
         let readMessagesCount = 0;
@@ -480,34 +546,34 @@ function App() {
         revealedPostIdsRef.current = new Set();
     }, [pathname]);
 
-    // A proof made for another address doesn't carry over.
     useEffect(() => {
-        forgetOtherVerification(postersAddress);
-        witnessVerifiedRef.current = false;
-    }, [postersAddress]);
-
-    useEffect(() => {
-        const canUseIdenaApp = makePostsWith === 'idena-app' && !credentialsInvalid;
-        const canUseRpc = makePostsWith === 'rpc' && !viewOnlyNode && !!nodeKeyAddress;
-
-        if (nodeAvailable && (canUseIdenaApp || canUseRpc)) {
-            const encryptedPrivateKeyActual = makePostsWith === 'rpc' ? encryptedPrivateKeyFromNodeRef.current : encryptedPrivateKey;
-            const passwordyActual = makePostsWith === 'rpc' ? passwordFromNodeRef.current : password;
+        if (nodeAvailable && sessionVerified) {
+            const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
             loadMessagesCache(postersAddress, encryptedPrivateKeyActual, passwordyActual).then((cachedMessages) => {
                 cachedMessagesRef.current = { ...cachedMessagesRef.current, ...cachedMessages };
-                setMessagesCacheLoaded(true);
             });
         }
-    }, [postersAddress, nodeAvailable, makePostsWith, credentialsInvalid, viewOnlyNode, nodeKeyAddress]);
+    }, [postersAddress, nodeAvailable, sessionVerified]);
 
     useEffect(() => {
-        if (makePostsWith === 'idena-app') {
-            validatePostersAddress(postersAddress);
-        }
         if (findPostsWith === 'indexer-api') {
             applyIndexerApiUrl(indexerApiUrl);
         }
-        validateCredentials();
+
+        // Logged in with a key: it must still unlock to your address.
+        if (initSession.loginMethod === 'key') {
+            const { address, key } = initSession;
+
+            checkKeyCredentials(key).then((checked) => {
+                if ('error' in checked || checked.address !== address.toLowerCase()) {
+                    endSessionAndReload(`Your saved key and password no longer unlock ${address}. Please log in again.`);
+                    return;
+                }
+
+                sessionKeyRef.current = key;
+                setSessionVerified(true);
+            });
+        }
     }, []);
 
     useEffect(() => {
@@ -530,18 +596,6 @@ function App() {
             return () => clearInterval(rotateAdsIntervalId);
         }
     }, [ads]);
-
-    useEffect(() => {
-        if (
-            !nodeAvailable ||
-            makePostsWith === 'idena-app' && credentialsInvalid ||
-            makePostsWith === 'rpc' && viewOnlyNode
-        ) {
-            setMessageSettingsInvalid(true);
-        } else {
-            setMessageSettingsInvalid(false);
-        }
-    }, [nodeAvailable, makePostsWith, credentialsInvalid, viewOnlyNode]);
 
     useEffect(() => {
         nodeAvailableRef.current = nodeAvailable;
@@ -580,20 +634,14 @@ function App() {
         setOwnReporter(postersAddress);
     }, [postersAddress]);
 
-    useEffect(() => {
-        encryptedPrivateKeyRef.current = encryptedPrivateKey;
-        passwordRef.current = password;
-    }, [encryptedPrivateKey, password]);
-
-    useEffect(() => {
-        postersAddressInvalidRef.current = postersAddressInvalid;
-    }, [postersAddressInvalid]);
+    // The scanners decode your messages as they find them, which needs your key: logged in, they wait for the session's check.
+    const sessionReady = loginMethod === 'none' || sessionVerified;
 
     type RecurseForward = () => Promise<void>;
     useEffect(() => {
         let recurseForwardIntervalId: NodeJS.Timeout | undefined;
 
-        if (initialBlock && nodeAvailable && cacheLoaded) {
+        if (initialBlock && nodeAvailable && cacheLoaded && sessionReady) {
             // Cleanup can only clear a pending timeout: a scan in flight still calls recurse when done, so it must stop there or two loops run.
             let cancelled = false;
 
@@ -614,13 +662,13 @@ function App() {
         } else {
             recurseForwardIntervalId && clearInterval(recurseForwardIntervalId);
         }
-    }, [initialBlock, nodeAvailable, cacheLoaded]);
+    }, [initialBlock, nodeAvailable, cacheLoaded, sessionReady]);
 
     type RecurseBackward = (time: number) => Promise<void>;
     useEffect(() => {
         let recurseBackwardIntervalId: NodeJS.Timeout | undefined;
 
-        if (scanningPastBlocks && initialBlock && initialBlockTimestamp && nodeAvailable && cacheLoaded) {
+        if (scanningPastBlocks && initialBlock && initialBlockTimestamp && nodeAvailable && cacheLoaded && sessionReady) {
             const timeNow = Math.floor(Date.now() / 1000);
             const ttl = timeNow + SCAN_PAST_POSTS_TTL;
             let cancelled = false;
@@ -646,7 +694,7 @@ function App() {
         } else {
             recurseBackwardIntervalId && clearInterval(recurseBackwardIntervalId);
         }
-    }, [scanningPastBlocks, initialBlock, initialBlockTimestamp, nodeAvailable, cacheLoaded]);
+    }, [scanningPastBlocks, initialBlock, initialBlockTimestamp, nodeAvailable, cacheLoaded, sessionReady]);
 
     // A post's text and media are fetched when it's about to show, not when it's scanned: PendingPostContentComponent,
     // standing in for them, asks for them here. That includes posts hidden when scanned, once unbanned or expired:
@@ -710,7 +758,7 @@ function App() {
         }
     };
 
-    // Moderation: the poster record of the address in Settings, whose stake can make it a moderator.
+    // Moderation: the poster record of the account you're logged in with, whose stake can make it a moderator.
     useEffect(() => {
         const ownAddress = postersAddress.toLowerCase();
         if (!moderationConfig || !cacheLoaded || !rpcClientRef.current || ownAddress === zeroAddress) return;
@@ -765,12 +813,6 @@ function App() {
                 if (!cancelled && await syncModerationReports(indexerApiUrlRef.current, postersAddressRef.current, !!moderatorRoleRef.current)) {
                     forceUpdate();
                 }
-
-                // Only a moderator who isn't verified yet looks for a witnessed transaction.
-                if (!cancelled && moderatorRoleRef.current && !witnessVerifiedRef.current && await checkWitnesses(indexerApiUrlRef.current, postersAddressRef.current)) {
-                    witnessVerifiedRef.current = true;
-                    forceUpdate();
-                }
             } catch (error) {
                 console.error(error);
             } finally {
@@ -783,30 +825,6 @@ function App() {
             clearTimeout(pollTimeoutId);
         };
     }, [cacheLoaded]);
-
-    const validatePostersAddress = (inputPostersAddress: string) => {
-        setPostersAddress(inputPostersAddress);
-
-        if (inputPostersAddress === zeroAddress) {
-            localStorage.setItem('postersAddress', '');
-            setPostersAddressInvalid(true);
-        } else {
-            localStorage.setItem('postersAddress', inputPostersAddress);
-            (async function() {
-                const { result: getBalanceResult } = await rpcClientRef.current!('dna_getBalance', [inputPostersAddress]);
-
-                if (!getBalanceResult) {
-                    setPostersAddressInvalid(true);
-                } else {
-                    if (Number(getBalanceResult.balance) === 0) {
-                        alert('Your address has no idna, posting will fail!');
-                    }
-                    setIdenaWalletBalance(getBalanceResult.balance);
-                    setPostersAddressInvalid(false);
-                }
-            })();
-        }
-    };
 
     const applyIndexerApiUrl = (newIndexerApiUrl: string) => {
         setIndexerApiUrl(newIndexerApiUrl);
@@ -821,62 +839,6 @@ function App() {
                 setIdenaIndexerApiUrlInvalid(true);
             }
         })();
-    };
-
-    const validateCredentials = (encryptedPrivateKeyToValidate = encryptedPrivateKey, passwordToValidate = password) => {
-        if (encryptedPrivateKeyToValidate.length !== 120) {
-            setCredentialsInvalid('Key must be 120 chars');
-            return;
-        }
-
-        if (!passwordToValidate.length) {
-            setCredentialsInvalid('Password missing');
-            return;
-        }
-
-        const keyData = new Uint8Array(sha3_256.array(passwordToValidate));
-
-        decryptAESGCM(encryptedPrivateKeyToValidate, keyData).then((privateKey) => {
-            const { address: calculatedAddress } = extractPubkeyAddressFromPrivateKey(privateKey);
-
-            if (calculatedAddress !== postersAddress.toLowerCase()) {
-                setCredentialsInvalid('Key corresponds to wrong address');
-                return;
-            }
-
-            if (saveEncryptedKey) {
-                localStorage.setItem('encryptedPrivateKey', encryptedPrivateKeyToValidate);
-            }
-
-            if (savePassword) {
-                localStorage.setItem('password', passwordToValidate);
-            }
-
-            setCredentialsInvalid('');
-        }).catch(() => {
-            setCredentialsInvalid('Invalid key or password');
-        });
-    };
-
-    const handleMakePostsWithToggle = (value: string) => {
-        setMakePostsWith(value);
-
-        localStorage.setItem('makePostsWith', value);
-
-        if (value === 'rpc') {
-            setPostersAddressInvalid(false);
-            setRpcClient(nodeUrl, nodeKey, setNodeAvailable);
-        }
-
-        if (value === 'idena-app') {
-            if (postersAddress) {
-                validatePostersAddress(postersAddress);
-                localStorage.setItem('postersAddress', postersAddress);
-            } else {
-                setPostersAddress(zeroAddress);
-                setPostersAddressInvalid(true);
-            }
-        }
     };
 
     const handleInputFindPostsWithToggle = (value: string) => {
@@ -895,7 +857,6 @@ function App() {
         if (value === 'indexer-api') {
             if (indexerApiUrl) {
                 setIndexerApiUrl(indexerApiUrl);
-                setPostersAddressInvalid(false);
                 localStorage.setItem('indexerApiUrl', indexerApiUrl);
             } else {
                 setIndexerApiUrl(initIndexerApiUrl);
@@ -1188,12 +1149,15 @@ function App() {
                 const newLatestPosts: string[] = [];
                 // Posts whose latest activity this step changed, to move in the Latest activity feed.
                 const changedActivityPostIds = new Set<string>();
+                // Posts and tips this step added, to merge into the Activity feed.
+                const newActivityKeys: string[] = [];
 
                 const posterPromises: Promise<Poster | undefined>[] = [];
                 const messagePromises = [];
                 const mediaPromises: PostMediaPromise[] = [];
 
                 const transactionsAccepted: (EventTransaction | TransactionCached)[] = [];
+                const messageTransactions: (EventTransaction | TransactionCached)[] = [];
 
                 for (let index = 0; index < transactionsWithDetails.length; index++) {
                     const transaction = transactionsWithDetails[index];
@@ -1234,6 +1198,7 @@ function App() {
 
                         tipsRef.current[newTip!.txHash] = newTip!;
                         postTipsRef.current[newTip!.postId] = updatedPostTips;
+                        newActivityKeys.push(getTipActivityKey(newTip!.txHash));
 
                         if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
 
@@ -1259,9 +1224,9 @@ function App() {
                         profileActivityRef.current[newTip!.tipper] = profileActivity;
 
                         if (postsRef.current[newTip!.postId!]?.poster === address.toLowerCase()) {
-                            const newPostActivity: PostActivityItem = { timestamp: newTip!.timestamp, postId: newTip!.postId, type: 'tip', read: false, tipTxHash: newTip!.txHash };
-                            const added = await addPostActivity(newPostActivity, address);
-                            if (added) setUnreadPostActivities(current => current + 1);
+                            const newNotification: NotificationItem = { timestamp: newTip!.timestamp, postId: newTip!.postId, type: 'tip', read: false, tipTxHash: newTip!.txHash };
+                            const added = await addNotification(newNotification, address);
+                            if (added) setUnreadNotifications(current => current + 1);
                         }
 
                         continue;
@@ -1269,11 +1234,7 @@ function App() {
 
                     if ([sendMessageMethod].includes(transaction.method)) {
                         if (transaction.timestamp > breakingChanges.v12.timestamp) {
-                            if (isRecurseForward) {
-                                latestMessagesForwardQueueRef.current.push(transaction);
-                            } else {
-                                latestMessagesBackwardQueueRef.current.push(transaction);
-                            }
+                            messageTransactions.push(transaction);
                         } else {
                             await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: MESSAGE_BEFORE_V12 });
                         }
@@ -1424,6 +1385,7 @@ function App() {
 
                     Object.assign(postsRef.current, updatedDeorphanedPosts, newPosts);
                     notePostTxHash(newPost!);
+                    newActivityKeys.push(getPostActivityKey(newPost!.postId));
                     Object.assign(replyPostsTreeRef.current, newReplyPosts);
                     Object.assign(deOrphanedReplyPostsTreeRef.current, newDeOrphanedReplyPosts);
                     Object.assign(forwardOrphanedReplyPostsTreeRef.current, newForwardOrphanedReplyPosts);
@@ -1448,7 +1410,7 @@ function App() {
                     profileActivityRef.current[newPost!.poster] = profileActivity;
 
 
-                    let newPostActivities: PostActivityItem[] = [];
+                    let newNotifications: NotificationItem[] = [];
 
                     if (newPost!.poster === address.toLowerCase()) {
                         const postTips = postTipsRef.current[newPost!.postId];
@@ -1458,29 +1420,29 @@ function App() {
 
                             for (let index = 0; index < tips.length; index++) {
                                 const tip = tipsRef.current[tips[index]];
-                                newPostActivities = [ ...newPostActivities, { timestamp: tip.timestamp, postId: tip.postId, type: 'tip', read: false, tipTxHash: tip.txHash } ];
+                                newNotifications = [ ...newNotifications, { timestamp: tip.timestamp, postId: tip.postId, type: 'tip', read: false, tipTxHash: tip.txHash } ];
                             }
                         }
                     }
 
                     if (!newPost!.orphaned) {
-                        newPostActivities = [ ...newPostActivities, ...getPostActivities(newPost!, address, postsRef) ];
+                        newNotifications = [ ...newNotifications, ...getNotifications(newPost!, address, postsRef) ];
                     }
 
                     const updatedDeorphanedPostsArray = Object.keys(updatedDeorphanedPosts);
                     for (let index = 0; index < updatedDeorphanedPostsArray.length; index++) {
                         const post = updatedDeorphanedPosts[updatedDeorphanedPostsArray[index]];
-                        newPostActivities = post ? [ ...newPostActivities, ...getPostActivities(post, address, postsRef) ] : newPostActivities;
+                        newNotifications = post ? [ ...newNotifications, ...getNotifications(post, address, postsRef) ] : newNotifications;
                     }
 
-                    newPostActivities = newPostActivities.filter((postActivity) => {
-                        const activityPost = postsRef.current[postActivity.postId];
-                        return postActivity.type === 'tip' || !activityPost || !getPostHiddenStatus(activityPost);
+                    newNotifications = newNotifications.filter((notification) => {
+                        const activityPost = postsRef.current[notification.postId];
+                        return notification.type === 'tip' || !activityPost || !getPostHiddenStatus(activityPost);
                     });
 
-                    for (let index = 0; index < newPostActivities.length; index++) {
-                        const added = await addPostActivity(newPostActivities[index], address);
-                        if (added) setUnreadPostActivities(current => current + 1);
+                    for (let index = 0; index < newNotifications.length; index++) {
+                        const added = await addNotification(newNotifications[index], address);
+                        if (added) setUnreadNotifications(current => current + 1);
                     }
                 }
 
@@ -1504,6 +1466,18 @@ function App() {
                 if (latestActivityUpdated !== latestActivityRef.current) {
                     latestActivityRef.current = latestActivityUpdated;
                     setLatestActivity(latestActivityUpdated);
+                }
+
+                const activityFeedUpdated = mergeActivityFeed(activityFeedRef.current, newActivityKeys, postsRef.current, tipsRef.current, isRecurseForward);
+
+                if (activityFeedUpdated !== activityFeedRef.current) {
+                    activityFeedRef.current = activityFeedUpdated;
+                    setActivityFeed(activityFeedUpdated);
+                }
+
+                // After the step's posts show, before its blocks count as scanned. Logged out, there's no key to decode them with.
+                if (loginMethod !== 'none' && messageTransactions.length) {
+                    await processMessages(messageTransactions, isRecurseForward, address);
                 }
 
                 const lastValidTransaction = transactionsAccepted[transactionsAccepted.length - 1];
@@ -1605,260 +1579,200 @@ function App() {
         };
     };
 
-    type RecurseForwardMessages = () => Promise<void>;
-    useEffect(() => {
-        const canUseIdenaApp = makePostsWith === 'idena-app' && !credentialsInvalid;
-        const canUseRpc = makePostsWith === 'rpc' && !viewOnlyNode && !!nodeKeyAddress;
-
-        let recurseForwardIntervalId: NodeJS.Timeout | undefined;
-
-        if (initialBlock && nodeAvailable && (canUseIdenaApp || canUseRpc)) {
-            let cancelled = false;
-
-            (async function recurseForwardMessages() {
-                if (!cancelled && nodeAvailableRef.current) {
-                    const recurseDirection = 'forward';
-                    recurseForwardIntervalId = setTimeout(messagesProcessorFactory(recurseDirection, recurseForwardMessages, latestMessagesForwardQueueRef), POLLING_INTERVAL);
-                }
-            } as RecurseForwardMessages)();
-
-            return () => {
-                cancelled = true;
-                clearInterval(recurseForwardIntervalId);
-            };
-        } else {
-            recurseForwardIntervalId && clearInterval(recurseForwardIntervalId);
-        }
-    }, [initialBlock, nodeAvailable, makePostsWith, credentialsInvalid, viewOnlyNode, nodeKeyAddress]);
-
-    type RecurseBackwardMessages = () => Promise<void>;
-    useEffect(() => {
-        const canUseIdenaApp = makePostsWith === 'idena-app' && !credentialsInvalid;
-        const canUseRpc = makePostsWith === 'rpc' && !viewOnlyNode && !!nodeKeyAddress;
-
-        let recurseBackwardIntervalId: NodeJS.Timeout | undefined;
-
-        if (initialBlock && nodeAvailable && (canUseIdenaApp || canUseRpc) && messagesCacheLoaded) {
-
-            let cancelled = false;
-
-            (async function recurseBackwardMessages() {
-                if (!cancelled && nodeAvailableRef.current && (scanningPastBlocks || latestMessagesBackwardQueueRef.current.length)) {
-                    const recurseDirection = 'backward';
-                    recurseBackwardIntervalId = setTimeout(messagesProcessorFactory(recurseDirection, recurseBackwardMessages, latestMessagesBackwardQueueRef), SCANNING_INTERVAL_MESSAGES);
-                }
-            } as RecurseBackwardMessages)();
-
-            return () => {
-                cancelled = true;
-                clearInterval(recurseBackwardIntervalId);
-            };
-        } else {
-            recurseBackwardIntervalId && clearInterval(recurseBackwardIntervalId);
-        }
-    }, [initialBlock, nodeAvailable, makePostsWith, credentialsInvalid, viewOnlyNode, scanningPastBlocks, messagesCacheLoaded, nodeKeyAddress]);
-
-    const messagesProcessorFactory = (
-        recurseDirection: string,
-        recurse: RecurseForwardMessages | RecurseBackwardMessages,
-        latestMessagesQueueRef: React.RefObject<(EventTransaction | TransactionCached)[]>,
+    // Decodes the messages a scan step found and files them into conversations, in the step's direction. A message that
+    // fails is skipped, not retried, and errors never reach the scanner.
+    const processMessages = async (
+        transactions: (EventTransaction | TransactionCached)[],
+        isRecurseForward: boolean,
+        address: string,
     ) => {
-        const isRecurseForward = recurseDirection === 'forward';
+        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
 
-        return async function messageProcessor() {
-            const address = postersAddressRef.current;
-            const encryptedPrivateKeyActual = makePostsWith === 'rpc' ? encryptedPrivateKeyFromNodeRef.current : encryptedPrivateKeyRef.current;
-            const passwordyActual = makePostsWith === 'rpc' ? passwordFromNodeRef.current : passwordRef.current;
+        try {
+            const posterPromises = [];
+            const messagePromises: MessagePromise[] = [];
+            const mediaPromises: MediaPromise[] = [];
+            const newMessages: Message[] = [];
 
-            try {
-                const posterPromises = [];
-                const messagePromises: MessagePromise[] = [];
-                const mediaPromises: MediaPromise[] = [];
-                const newMessages: Message[] = [];
+            for (const transaction of transactions) {
+                const cachedTx = (transaction as TransactionCached).cachedItem;
 
-                while (latestMessagesQueueRef.current.length) {
-                    const firstMessage = latestMessagesQueueRef.current.shift()!;
-                    const cachedTx = (firstMessage as TransactionCached).cachedItem;
+                let decoded: Awaited<ReturnType<typeof processMessage>>;
+                try {
+                    decoded = cachedTx ? { newMessage: (cachedTx as Message) } : await processMessage(
+                        (transaction as EventTransaction),
+                        encryptedPrivateKeyActual,
+                        passwordyActual,
+                        address,
+                        messagesRef,
+                        thisChannelId,
+                    );
+                } catch (error) {
+                    console.error(`message ${transaction.txHash} skipped`, error);
+                    continue;
+                }
 
-                    let decoded: Awaited<ReturnType<typeof processMessage>>;
-                    try {
-                        decoded = cachedTx ? { newMessage: (cachedTx as Message) } : await processMessage(
-                            (firstMessage as EventTransaction),
-                            encryptedPrivateKeyActual,
-                            passwordyActual,
-                            address,
-                            messagesRef,
-                            thisChannelId,
-                        );
-                    } catch (error) {
-                        console.error(`message ${firstMessage.txHash} skipped`, error);
-                        continue;
+                const { newMessage, continued: messageContinued } = decoded;
+                const continued = newMessage && messagesRef.current[newMessage.messageId] ? 'already-captured' : messageContinued;
+
+                if (continued) {
+                    if (continued === 'already-captured') {
+                        // do nothing
+                    } else {
+                        await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance', owner: address.toLowerCase() });
                     }
+                    continue;
+                }
 
-                    const { newMessage, continued: messageContinued } = decoded;
-                    const continued = newMessage && messagesRef.current[newMessage.messageId] ? 'already-captured' : messageContinued;
+                const messagePromise = newMessage!.message && !newMessage!.messageResolved && getMessage(newMessage!.messageId, newMessage!.message, rpcClientRef.current!, newMessage!.textPassword)
+                    .catch((error) => {
+                        console.error(error);
+                        return { id: newMessage!.messageId, message: 'Issue loading message' };
+                    });
+                const mediaPromise = newMessage!.media && !newMessage!.mediaResolved && getMedia(newMessage!.messageId, newMessage!.media, newMessage!.mediaType, rpcClientRef.current!, newMessage!.mediaPassword)
+                    .catch(async (error) => {
+                        console.error(error);
+                        return { id: newMessage!.messageId, image: await getErrorLoadingMediaFile(), video: undefined, audio: undefined, cid: '' };
+                    });
 
-                    if (continued) {
-                        if (continued === 'already-captured') {
-                            // do nothing
-                        } else {
-                            await cacheIgnore({ txHash: firstMessage.txHash, method: firstMessage.method, reason: 'non-compliance', owner: address.toLowerCase() });
-                        }
-                        continue;
-                    }
+                const allParticipants = [ newMessage!.sender, ...newMessage!.participants ];
 
-                    const messagePromise = newMessage!.message && !newMessage!.messageResolved && getMessage(newMessage!.messageId, newMessage!.message, rpcClientRef.current!, newMessage!.textPassword)
-                        .catch((error) => {
-                            console.error(error);
-                            return { id: newMessage!.messageId, message: 'Issue loading message' };
-                        });
-                    const mediaPromise = newMessage!.media && !newMessage!.mediaResolved && getMedia(newMessage!.messageId, newMessage!.media, newMessage!.mediaType, rpcClientRef.current!, newMessage!.mediaPassword)
-                        .catch(async (error) => {
-                            console.error(error);
-                            return { id: newMessage!.messageId, image: await getErrorLoadingMediaFile(), video: undefined, audio: undefined, cid: '' };
-                        });
+                for (let index = 0; index < allParticipants.length; index++) {
+                    const participant = allParticipants[index];
 
-                    const allParticipants = [ newMessage!.sender, ...newMessage!.participants ];
+                    const posterPromise = getPosterPromise(
+                        participant,
+                        postersRef,
+                        findPostsWithRef.current === 'indexer-api',
+                        rpcClientRef.current!,
+                        indexerApiUrlRef,
+                    );
+                    posterPromises.push(posterPromise);
+                }
 
-                    for (let index = 0; index < allParticipants.length; index++) {
-                        const participant = allParticipants[index];
+                const newReplyPosts: Record<string, string> = {};
+                const newForwardOrphanedReplyPosts: Record<string, string> = {};
+                const newBackwardOrphanedReplyPosts: Record<string, string> = {};
+                const newDeOrphanedReplyPosts: Record<string, string> = {};
 
-                        const posterPromise = getPosterPromise(
-                            participant,
-                            postersRef,
-                            findPostsWithRef.current === 'indexer-api',
-                            rpcClientRef.current!,
-                            indexerApiUrlRef,
-                        );
-                        posterPromises.push(posterPromise);
-                    }
+                const updatedMessages: Record<string, Message> = {};
 
-                    const newReplyPosts: Record<string, string> = {};
-                    const newForwardOrphanedReplyPosts: Record<string, string> = {};
-                    const newBackwardOrphanedReplyPosts: Record<string, string> = {};
-                    const newDeOrphanedReplyPosts: Record<string, string> = {};
+                if (newMessage!.isLike) {
+                    const replyToMessage = messagesRef.current[newMessage!.replyToMessageId];
 
-                    const updatedMessages: Record<string, Message> = {};
-
-                    if (newMessage!.isLike) {
-                        const replyToMessage = messagesRef.current[newMessage!.replyToMessageId];
-
-                        saveReplyPostId(
-                            newMessage!.messageId,
-                            messagePrefix + newMessage!.replyToMessageId,
-                            replyToMessage,
-                            isRecurseForward,
-                            replyPostsTreeRef.current,
-                            forwardOrphanedReplyPostsTreeRef.current,
-                            backwardOrphanedReplyPostsTreeRef.current,
-                            newReplyPosts,
-                            newForwardOrphanedReplyPosts,
-                            newBackwardOrphanedReplyPosts,
-                        );
-
-                        if (!isObjectEmpty(newForwardOrphanedReplyPosts) || !isObjectEmpty(newBackwardOrphanedReplyPosts)) {
-                            newMessage!.orphaned = true;
-                        }
-                    }
-
-                    deOrphanReplyPosts(
-                        messagePrefix + newMessage!.messageId,
-                        newMessage!,
+                    saveReplyPostId(
+                        newMessage!.messageId,
+                        messagePrefix + newMessage!.replyToMessageId,
+                        replyToMessage,
+                        isRecurseForward,
+                        replyPostsTreeRef.current,
                         forwardOrphanedReplyPostsTreeRef.current,
                         backwardOrphanedReplyPostsTreeRef.current,
-                        messagesRef.current,
+                        newReplyPosts,
                         newForwardOrphanedReplyPosts,
                         newBackwardOrphanedReplyPosts,
-                        newDeOrphanedReplyPosts,
-                        updatedMessages,
                     );
 
-                    messagePromise && messagePromises.push(messagePromise);
-                    mediaPromise && mediaPromises.push(mediaPromise);
-
-                    Object.assign(replyPostsTreeRef.current, newReplyPosts);
-                    Object.assign(deOrphanedReplyPostsTreeRef.current, newDeOrphanedReplyPosts);
-                    Object.assign(messagesRef.current, updatedMessages, { [newMessage!.messageId]: newMessage! });
-                    Object.assign(forwardOrphanedReplyPostsTreeRef.current, newForwardOrphanedReplyPosts);
-                    Object.assign(backwardOrphanedReplyPostsTreeRef.current, newBackwardOrphanedReplyPosts);
-
-                    newMessages.push(newMessage!);
+                    if (!isObjectEmpty(newForwardOrphanedReplyPosts) || !isObjectEmpty(newBackwardOrphanedReplyPosts)) {
+                        newMessage!.orphaned = true;
+                    }
                 }
 
-                await Promise.allSettled(posterPromises);
-                await resolveNewTextForMessages(messagePromises, address, encryptedPrivateKeyActual, passwordyActual, messagesRef);
-                await resolveNewMediaForMessages(mediaPromises, address, encryptedPrivateKeyActual, passwordyActual, messagesRef);
+                deOrphanReplyPosts(
+                    messagePrefix + newMessage!.messageId,
+                    newMessage!,
+                    forwardOrphanedReplyPostsTreeRef.current,
+                    backwardOrphanedReplyPostsTreeRef.current,
+                    messagesRef.current,
+                    newForwardOrphanedReplyPosts,
+                    newBackwardOrphanedReplyPosts,
+                    newDeOrphanedReplyPosts,
+                    updatedMessages,
+                );
 
-                const conversationKeys: string[] = [];
+                messagePromise && messagePromises.push(messagePromise);
+                mediaPromise && mediaPromises.push(mediaPromise);
 
-                for (let index = 0; index < newMessages.length; index++) {
-                    const newMessage = newMessages[index];
+                Object.assign(replyPostsTreeRef.current, newReplyPosts);
+                Object.assign(deOrphanedReplyPostsTreeRef.current, newDeOrphanedReplyPosts);
+                Object.assign(messagesRef.current, updatedMessages, { [newMessage!.messageId]: newMessage! });
+                Object.assign(forwardOrphanedReplyPostsTreeRef.current, newForwardOrphanedReplyPosts);
+                Object.assign(backwardOrphanedReplyPostsTreeRef.current, newBackwardOrphanedReplyPosts);
 
-                    try {
-                        const participants = newMessage.participants;
-                        for (let index = 0; index < participants.length; index++) {
-                            const participantAddress = participants[index];
-                            const participant = postersRef.current[participantAddress];
-                            if (participant && !participant.pubkey) {
-                                try {
-                                    const pubkey = findPostsWithRef.current === 'indexer-api'
-                                        ? await getPubkeyWithIdenaIndexerApi(indexerApiUrlRef.current, participantAddress)
-                                        : await getPubkeyWithRpc(rpcClientRef.current!, participantAddress);
+                newMessages.push(newMessage!);
+            }
 
-                                    postersRef.current = { ...postersRef.current, [participantAddress]: { ...participant, pubkey } };
-                                } catch (error) {
-                                    console.error(error);
-                                }
-                            }
-                        }
+            await Promise.allSettled(posterPromises);
+            await resolveNewTextForMessages(messagePromises, address, encryptedPrivateKeyActual, passwordyActual, messagesRef);
+            await resolveNewMediaForMessages(mediaPromises, address, encryptedPrivateKeyActual, passwordyActual, messagesRef);
 
-                        const conversationKey = newMessage.conversationKey;
-                        const conversationMessages = conversationsRef.current[conversationKey]?.messages ?? [];
-                        const messages = isRecurseForward ? [ newMessage.messageId, ...conversationMessages ] : [ ...conversationMessages, newMessage.messageId ];
+            const conversationKeys: string[] = [];
 
-                        const conversation = { participants, messages };
-                        conversationsRef.current = { ...conversationsRef.current, [conversationKey]: conversation };
+            for (let index = 0; index < newMessages.length; index++) {
+                const newMessage = newMessages[index];
 
-                        conversationKeys.push(conversationKey);
-
-                        if (newMessage.sender !== address.toLowerCase() && !newMessage.isLike) {
+                try {
+                    const participants = newMessage.participants;
+                    for (let index = 0; index < participants.length; index++) {
+                        const participantAddress = participants[index];
+                        const participant = postersRef.current[participantAddress];
+                        if (participant && !participant.pubkey) {
                             try {
-                                const added = await addUnreadMessage(newMessage.messageId, address);
-                                if (added) setUnreadMessages(current => current + 1);
+                                const pubkey = findPostsWithRef.current === 'indexer-api'
+                                    ? await getPubkeyWithIdenaIndexerApi(indexerApiUrlRef.current, participantAddress)
+                                    : await getPubkeyWithRpc(rpcClientRef.current!, participantAddress);
+
+                                postersRef.current = { ...postersRef.current, [participantAddress]: { ...participant, pubkey } };
                             } catch (error) {
                                 console.error(error);
                             }
                         }
-                    } catch (error) {
-                        console.error(error);
+                    }
+
+                    const conversationKey = newMessage.conversationKey;
+                    const conversationMessages = conversationsRef.current[conversationKey]?.messages ?? [];
+                    const messages = isRecurseForward ? [ newMessage.messageId, ...conversationMessages ] : [ ...conversationMessages, newMessage.messageId ];
+
+                    const conversation = { participants, messages };
+                    conversationsRef.current = { ...conversationsRef.current, [conversationKey]: conversation };
+
+                    conversationKeys.push(conversationKey);
+
+                    if (newMessage.sender !== address.toLowerCase() && !newMessage.isLike) {
+                        try {
+                            const added = await addUnreadMessage(newMessage.messageId, address);
+                            if (added) setUnreadMessages(current => current + 1);
+                        } catch (error) {
+                            console.error(error);
+                        }
+                    }
+                } catch (error) {
+                    console.error(error);
+                }
+            }
+
+            setLatestConversationActivity((currentValue) => {
+                let newLatestConversationActivity = currentValue;
+                if (isRecurseForward) {
+                    for (let index = 0; index < conversationKeys.length; index++) {
+                        const conversationKey = conversationKeys[index];
+                        const currentValueExcluding = newLatestConversationActivity.filter(item => item !== conversationKey);
+                        newLatestConversationActivity = [ conversationKey, ...currentValueExcluding ];
+                    }
+                } else {
+                    for (let index = 0; index < conversationKeys.length; index++) {
+                        const conversationKey = conversationKeys[index];
+                        const conversationKeyExists = newLatestConversationActivity.includes(conversationKey);
+                        newLatestConversationActivity = conversationKeyExists ? newLatestConversationActivity : [...newLatestConversationActivity, conversationKey];
                     }
                 }
 
-                setLatestConversationActivity((currentValue) => {
-                    let newLatestConversationActivity = currentValue;
-                    if (isRecurseForward) {
-                        for (let index = 0; index < conversationKeys.length; index++) {
-                            const conversationKey = conversationKeys[index];
-                            const currentValueExcluding = newLatestConversationActivity.filter(item => item !== conversationKey);
-                            newLatestConversationActivity = [ conversationKey, ...currentValueExcluding ];
-                        }
-                    } else {
-                        for (let index = 0; index < conversationKeys.length; index++) {
-                            const conversationKey = conversationKeys[index];
-                            const conversationKeyExists = newLatestConversationActivity.includes(conversationKey);
-                            newLatestConversationActivity = conversationKeyExists ? newLatestConversationActivity : [...newLatestConversationActivity, conversationKey];
-                        }
-                    }
+                return newLatestConversationActivity;
+            });
 
-                    return newLatestConversationActivity;
-                });
-
-            } catch (error) {
-                console.error(error);
-            } finally {
-                recurse();
-            }
-        };
+        } catch (error) {
+            console.error(error);
+        }
     };
 
 
@@ -1879,10 +1793,6 @@ function App() {
         setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage);
     }, [submittingPost, submittingLike, submittingTip, submittingMessage]);
 
-    useEffect(() => {
-        setInputPostDisabled((makePostsWith === 'rpc' && viewOnlyNode) || postersAddressInvalid);
-    }, [makePostsWith, viewOnlyNode, postersAddressInvalid]);
-
     const setPostMediaAttachmentHandler = async (attachmentId: string, pickedFile: File, ipfsUrl?: string) => {
         if (!ipfsUrl && pickedFile.size > MAX_PICKED_MEDIA_BYTES) {
             alert(getMediaTooLargeMessage(pickedFile));
@@ -1899,13 +1809,13 @@ function App() {
         const { file } = prepared;
         const attachments = postMediaAttachmentsRef.current[attachmentId] ?? [];
 
-        if (makePostsWith === 'rpc' && file.size > MAX_POST_MEDIA_BYTES) {
+        if (loginMethod === 'rpc' && file.size > MAX_POST_MEDIA_BYTES) {
             alert(getMediaTooLargeMessage(file));
             return;
         }
 
-        if (makePostsWith === 'idena-app' && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > MAX_POST_MEDIA_BYTES_WEBAPP) {
-            alert(`5KB${attachments.length ? ' in total' : ''} is the maximum media size when using the Idena App. Use RPC for media of up to 900 KB each.`);
+        if (loginMethod !== 'rpc' && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > MAX_POST_MEDIA_BYTES_INLINE) {
+            alert(`5KB${attachments.length ? ' in total' : ''} is the maximum media size when logged in with a private key. Log in with your own node for media of up to 900 KB each.`);
             return;
         }
 
@@ -1916,57 +1826,6 @@ function App() {
         postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: [...attachments.slice(0, insertAt), { file, ipfsUrl }, ...attachments.slice(insertAt)] };
     };
 
-    const copyPostTxHandler = async (location: string, replyToPostId?: string, channelId?: string) => {
-        if (!nodeAvailable) {
-            alert('Node unavailable, cannot copy!');
-            return;
-        }
-
-        const copyTxTextElement = document.getElementById(`post-copytx-${location}`) as HTMLElement;
-        const savedInnerText = copyTxTextElement!.innerText;
-
-        if (copyTxHandlerEnabledRef.current) {
-            copyTxHandlerEnabledRef.current = false;
-            copyTxTextElement!.innerText = 'Copying';
-
-            const postTextareaElement = document.getElementById(`post-input-${location}`) as HTMLTextAreaElement;
-            const postMediaAttachments = postMediaAttachmentsRef.current[`post-${location}`] ?? [];
-
-            const { inputText, media, mediaType } = await getTextAndMediaForPost(postTextareaElement, postMediaAttachments);
-
-            if (!inputText && !postMediaAttachments.length) {
-                alert('No text or media provided!');
-                copyTxTextElement!.innerText = savedInnerText;
-                copyTxHandlerEnabledRef.current = true;
-                return;
-            }
-
-            copyPostTx(
-                postersAddress,
-                contractAddressCurrent,
-                makePostMethod,
-                inputText,
-                media,
-                mediaType,
-                replyToPostId ?? null,
-                channelId ?? null,
-                rpcClientRef.current!,
-            ).then((res) => {
-
-                if (res?.success) {
-                    copyTxTextElement!.innerText = 'Copied ✅';
-                } else {
-                    copyTxTextElement!.innerText = 'Copied ❌';
-                }
-
-                setTimeout(() => {
-                    copyTxTextElement!.innerText = savedInnerText;
-                    copyTxHandlerEnabledRef.current = true;
-                }, 1000);
-            });
-        }
-    };
-
     // Why a post made with RPC can't send its media as chosen: stored on IPFS, or in the post itself.
     const getRpcPostMediaError = (postMediaAttachments: PostMediaAttachment[], storeMediaIpfs?: boolean) => {
         const tooLargeAttachment = postMediaAttachments.find((attachment) => !attachment.ipfsUrl && attachment.file.size > MAX_POST_MEDIA_BYTES);
@@ -1975,7 +1834,7 @@ function App() {
             return getMediaTooLargeMessage(tooLargeAttachment.file);
         }
 
-        if (!storeMediaIpfs && getInlineMediaBytes(postMediaAttachments) > MAX_POST_MEDIA_BYTES_WEBAPP) {
+        if (!storeMediaIpfs && getInlineMediaBytes(postMediaAttachments) > MAX_POST_MEDIA_BYTES_INLINE) {
             return `5KB${postMediaAttachments.length > 1 ? ' in total' : ''} is the maximum media size when storing on the blockchain. Store media on IPFS instead.`;
         }
     };
@@ -2008,7 +1867,7 @@ function App() {
         });
     };
 
-    // With RPC, the node's dry run can refuse a call, which then isn't sent.
+    // The node's dry run can refuse a call, which then isn't sent, and the node can refuse to send it.
     const alertIfNotSent = (what: string, result: { error?: string }) => {
         if (result.error) {
             alert(`The ${what} wasn't sent: ${result.error}`);
@@ -2032,14 +1891,14 @@ function App() {
             return;
         }
 
-        const mediaError = makePostsWith === 'rpc' ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
+        const mediaError = loginMethod === 'rpc' ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
 
         if (mediaError) {
             alert(mediaError);
             return;
         }
 
-        if (makePostsWith === 'rpc' && storeTextIpfs && inputText) {
+        if (loginMethod === 'rpc' && storeTextIpfs && inputText) {
             const fileBytes = str2bytes(inputText);
             const cidAddress = await storeFileToIpfs(rpcClientRef.current!, fileBytes, postersAddressRef.current);
 
@@ -2050,7 +1909,7 @@ function App() {
             inputText = cidAddress!;
         }
 
-        if (makePostsWith === 'rpc' && storeMediaIpfs) {
+        if (loginMethod === 'rpc' && storeMediaIpfs) {
             // One storeToIpfs transaction per media; media[index] is its attachment's.
             for (let index = 0; index < postMediaAttachments.length; index++) {
                 const { file, ipfsUrl } = postMediaAttachments[index];
@@ -2077,7 +1936,7 @@ function App() {
 
         setSubmittingPost(location);
 
-        alertIfNotSent('post', await submitPost(postersAddress, contractAddressCurrent, makePostMethod, inputText, media, mediaType, replyToPostId ?? null, channelId ?? null, makePostsWith, rpcClientRef.current!, callbackUrl, webAppUrl));
+        alertIfNotSent('post', await submitPost(postersAddress, contractAddressCurrent, makePostMethod, inputText, media, mediaType, replyToPostId ?? null, channelId ?? null, getSigner(), rpcClientRef.current!));
     };
 
     const submitLikeHandler = async (emoji: string, location: string, replyToPostId?: string, channelId?: string) => {
@@ -2088,7 +1947,7 @@ function App() {
 
         setSubmittingLike(location);
 
-        alertIfNotSent('like', await submitPost(postersAddress, contractAddressCurrent, makePostMethod, emoji, [], [], replyToPostId ?? null, channelId ?? null, makePostsWith, rpcClientRef.current!, callbackUrl, webAppUrl));
+        alertIfNotSent('like', await submitPost(postersAddress, contractAddressCurrent, makePostMethod, emoji, [], [], replyToPostId ?? null, channelId ?? null, getSigner(), rpcClientRef.current!));
     };
 
     const submitSendTipHandler = async (location: string, tipToPostId: string, tipAmount: string) => {
@@ -2099,76 +1958,7 @@ function App() {
 
         setSubmittingTip(location);
 
-        alertIfNotSent('tip', await submitSendTip(postersAddress, contractAddressCurrent, sendTipMethod, tipToPostId, tipAmount, makePostsWith, rpcClientRef.current!, callbackUrl, webAppUrl));
-    };
-
-    const copyMessageTxHandler = async (location: string, recipients: string[], replyToMessageId?: string) => {
-        if (!nodeAvailable) {
-            alert('Node unavailable, cannot message!');
-            return;
-        }
-
-        const copyTxTextElement = document.getElementById(`message-copytx-${location}`) as HTMLElement;
-        const savedInnerText = copyTxTextElement!.innerText;
-
-        if (copyTxHandlerEnabledRef.current) {
-            copyTxHandlerEnabledRef.current = false;
-            copyTxTextElement!.innerText = 'Copying';
-
-            const messageTextareaElement = document.getElementById(`message-input-${location}`) as HTMLTextAreaElement;
-            const postMediaAttachments = postMediaAttachmentsRef.current['message-' + location] ?? [];
-
-            const { inputText, media, mediaType } = await getTextAndMediaForPost(messageTextareaElement, postMediaAttachments);
-
-            if (!inputText && !postMediaAttachments.length) {
-                alert('No text or media provided!');
-                copyTxTextElement!.innerText = savedInnerText;
-                copyTxHandlerEnabledRef.current = true;
-                return;
-            }
-
-            const textPassword = '';
-            const mediaPassword = '';
-
-            const encryptedPrivateKeyActual = makePostsWith === 'rpc' ? encryptedPrivateKeyFromNodeRef.current : encryptedPrivateKey;
-            const passwordyActual = makePostsWith === 'rpc' ? passwordFromNodeRef.current : password;
-            const { message, rawMessageHash } = await encryptRecipientsMessage(
-                postersAddress,
-                recipients,
-                inputText,
-                textPassword,
-                media,
-                mediaType,
-                mediaPassword,
-                encryptedPrivateKeyActual,
-                passwordyActual,
-                postersRef,
-                replyToMessageId,
-            );
-
-            messageTextareaElement.value = '';
-
-            copyMessageTx(
-                postersAddress,
-                contractAddressCurrent,
-                sendMessageMethod,
-                message,
-                rawMessageHash,
-                rpcClientRef.current!,
-            ).then((res) => {
-
-                if (res?.success) {
-                    copyTxTextElement!.innerText = 'Copied ✅';
-                } else {
-                    copyTxTextElement!.innerText = 'Copied ❌';
-                }
-
-                setTimeout(() => {
-                    copyTxTextElement!.innerText = savedInnerText;
-                    copyTxHandlerEnabledRef.current = true;
-                }, 1000);
-            });
-        }
+        alertIfNotSent('tip', await submitSendTip(postersAddress, contractAddressCurrent, sendTipMethod, tipToPostId, tipAmount, getSigner(), rpcClientRef.current!));
     };
 
     const submitMessageHandler = async (location: string, recipients: string[], replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => {
@@ -2192,7 +1982,7 @@ function App() {
         let textPassword = '';
         let mediaPassword = '';
 
-        if (makePostsWith === 'rpc' && storeTextIpfs && inputText) {
+        if (loginMethod === 'rpc' && storeTextIpfs && inputText) {
 
             const textBytes = str2bytes(inputText);
 
@@ -2212,7 +2002,7 @@ function App() {
             inputText = cidAddress!;
         }
 
-        if (makePostsWith === 'rpc' && postMediaAttachment && !postMediaAttachment.ipfsUrl) {
+        if (loginMethod === 'rpc' && postMediaAttachment && !postMediaAttachment.ipfsUrl) {
             if (storeMediaIpfs) {
                 if (postMediaAttachment.file.size > MAX_POST_MEDIA_BYTES) {
                     alert(getMediaTooLargeMessage(postMediaAttachment.file));
@@ -2237,15 +2027,14 @@ function App() {
                 media = [cidAddress!];
                 mediaType = [postMediaAttachment.file.type];
             } else {
-                if (postMediaAttachment.file.size > MAX_POST_MEDIA_BYTES_WEBAPP) {
+                if (postMediaAttachment.file.size > MAX_POST_MEDIA_BYTES_INLINE) {
                     alert('5KB is the maximum size when storing on the blockchain. Store media on IPFS instead.');
                     return;
                 }
             }
         }
 
-        const encryptedPrivateKeyActual = makePostsWith === 'rpc' ? encryptedPrivateKeyFromNodeRef.current : encryptedPrivateKey;
-        const passwordyActual = makePostsWith === 'rpc' ? passwordFromNodeRef.current : password;
+        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
         const { message, rawMessageHash } = await encryptRecipientsMessage(
             postersAddress,
             recipients,
@@ -2265,7 +2054,7 @@ function App() {
 
         setSubmittingMessage(location);
 
-        alertIfNotSent('message', await submitMessage(postersAddress, contractAddressCurrent, sendMessageMethod, message, rawMessageHash, makePostsWith, rpcClientRef.current!, callbackUrl, webAppUrl));
+        alertIfNotSent('message', await submitMessage(postersAddress, contractAddressCurrent, sendMessageMethod, message, rawMessageHash, getSigner(), rpcClientRef.current!));
     };
 
     const submitMessageLikeHandler = async (emoji: string, location: string, recipients: string[], replyToMessageId: string) => {
@@ -2282,8 +2071,7 @@ function App() {
         const textPassword = '';
         const mediaPassword = '';
 
-        const encryptedPrivateKeyActual = makePostsWith === 'rpc' ? encryptedPrivateKeyFromNodeRef.current : encryptedPrivateKey;
-        const passwordyActual = makePostsWith === 'rpc' ? passwordFromNodeRef.current : password;
+        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
         const { message, rawMessageHash } = await encryptRecipientsMessage(
             postersAddress,
             recipients,
@@ -2298,7 +2086,7 @@ function App() {
             replyToMessageId,
         );
 
-        alertIfNotSent('like', await submitMessage(postersAddress, contractAddressCurrent, sendMessageMethod, message, rawMessageHash, makePostsWith, rpcClientRef.current!, callbackUrl, webAppUrl));
+        alertIfNotSent('like', await submitMessage(postersAddress, contractAddressCurrent, sendMessageMethod, message, rawMessageHash, getSigner(), rpcClientRef.current!));
     };
 
     const handleOpenLikesModal = (e: MouseEventLocal, likes: (Post | Message)[]) => {
@@ -2316,6 +2104,11 @@ function App() {
 
     const handleOpenSendTipModal = (e: MouseEventLocal, location: string, tipToPost: Post) => {
         e.stopPropagation();
+
+        if (loginMethod === 'none') {
+            openLogin();
+            return;
+        }
 
         const isBreakingChangeDisabled = tipToPost.timestamp <= breakingChanges.v12.timestamp;
 
@@ -2349,7 +2142,7 @@ function App() {
         }
 
         if (source === 'message') {
-            if (messageSettingsInvalid) {
+            if (messagingDisabled) {
                 return;
             }
         }
@@ -2388,7 +2181,7 @@ function App() {
             return;
         }
 
-        if (messageSettingsInvalid) {
+        if (messagingDisabled) {
             return;
         }
 
@@ -2421,20 +2214,15 @@ function App() {
     };
 
     const sendModerationCallHandler = (prepared: PreparedModerationCall) => {
-        return sendModerationCall(rpcClientRef.current!, postersAddress, prepared, makePostsWith, callbackUrl, webAppUrl);
+        return sendModerationCall(rpcClientRef.current!, postersAddress, prepared, getSigner());
     };
 
     const moderationChangedHandler = () => {
         forceUpdate();
     };
 
-    const handleOpenVerifyModal = () => {
-        setModalOpen('verifyModerator');
-    };
-
     const revealPostHandler = async (postId: string) => {
-        if (!moderatorVerified) {
-            handleOpenVerifyModal();
+        if (!moderatorRole) {
             return;
         }
 
@@ -2479,7 +2267,7 @@ function App() {
     };
 
     const sendProfileCallHandler = (prepared: PreparedProfileCall) => {
-        return sendProfileCall(rpcClientRef.current!, postersAddress, prepared, makePostsWith, callbackUrl, webAppUrl);
+        return sendProfileCall(rpcClientRef.current!, postersAddress, prepared, getSigner());
     };
 
     const profileUpdatedHandler = async () => {
@@ -2514,8 +2302,7 @@ function App() {
             return false;
         }
 
-        const encryptedPrivateKeyActual = makePostsWith === 'rpc' ? encryptedPrivateKeyFromNodeRef.current : encryptedPrivateKey;
-        const passwordyActual = makePostsWith === 'rpc' ? passwordFromNodeRef.current : password;
+        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
 
         await resolveNewMediaForMessages([getMedia(messageId, message.media, message.mediaType, rpcClientRef.current, message.mediaPassword)], postersAddress, encryptedPrivateKeyActual, passwordyActual, messagesRef);
         forceUpdate();
@@ -2548,12 +2335,9 @@ function App() {
     const isConversationPage = pathname.startsWith('/conversation/');
 
     const moderatorAddress = postersAddress.toLowerCase();
-    const moderatorRole = getModeratorRole(moderatorAddress, postersRef.current[moderatorAddress]?.stake);
-    const moderatorVerified = !!moderatorRole && (
-        (makePostsWith === 'idena-app' && !credentialsInvalid) ||
-        (makePostsWith === 'rpc' && !!nodeKeyAddress && nodeKeyAddress.toLowerCase() === moderatorAddress) ||
-        !!readWitnessVerification(moderatorAddress)
-    );
+    // Logging in proves you own the address (docs/moderation.md, "Verifying that you own your address").
+    const moderatorRole = sessionVerified ? getModeratorRole(moderatorAddress, postersRef.current[moderatorAddress]?.stake) : undefined;
+    const messagingDisabled = !nodeAvailable || !sessionVerified;
 
     useEffect(() => {
         moderatorRoleRef.current = moderatorRole;
@@ -2565,19 +2349,9 @@ function App() {
     const appContextValue: AppContextValue = {
         // settings
         nodeUrl,
-        setNodeUrl,
-        nodeAvailable,
         nodeKey,
-        setNodeKey,
-        makePostsWith,
-        setMakePostsWith,
-        handleMakePostsWithToggle,
-        webAppUrl,
-        setWebAppUrl,
-        viewOnlyNode,
+        nodeAccess,
         postersAddress,
-        postersAddressInvalid,
-        validatePostersAddress,
         findPostsWith,
         findPostsWithRef,
         handleInputFindPostsWithToggle,
@@ -2586,23 +2360,21 @@ function App() {
         setIndexerApiUrl,
         indexerApiUrlInvalid,
         applyIndexerApiUrl,
-        encryptedPrivateKey,
-        setEncryptedPrivateKey,
-        password,
-        setPassword,
-        credentialsInvalid,
-        validateCredentials,
-        saveEncryptedKey,
-        setSaveEncryptedKey,
-        savePassword,
-        setSavePassword,
-        messageSettingsInvalid,
+        messagingDisabled,
         rpcClientRef,
         noMorePastBlocks,
+
+        // session
+        loginMethod,
+        sessionVerified,
+        loginNotice: initLoginNotice,
+        logoutHandler,
+        openLogin,
 
         // posts
         latestPosts,
         latestActivity,
+        activityFeed,
         postLatestActivityRef,
         postsRef,
         postersRef,
@@ -2612,8 +2384,9 @@ function App() {
         postTipsRef,
         postMediaAttachmentsRef,
         profileActivityRef,
-        postActivityRef,
-        unreadPostActivityThisVisitRef,
+        notificationsRef,
+        unreadNotificationsThisVisitRef,
+        markAllNotificationsRead,
         browserStateHistoryRef,
         setBrowserStateHistorySettings,
 
@@ -2623,6 +2396,7 @@ function App() {
         messagesRef,
         messageReadStatusRef,
         unreadMessagesThisVisitRef,
+        markAllMessagesRead,
 
         // submitting
         inputPostDisabled,
@@ -2631,10 +2405,8 @@ function App() {
         submittingLike,
         submittingTip,
         submittingMessage,
-        copyPostTxHandler,
         submitPostHandler,
         submitLikeHandler,
-        copyMessageTxHandler,
         submitMessageHandler,
         submitMessageLikeHandler,
         retryPostMediaHandler,
@@ -2654,9 +2426,7 @@ function App() {
 
         // moderation
         moderatorRole,
-        moderatorVerified,
         handleOpenModerationSheet,
-        handleOpenVerifyModal,
         revealedPostIdsRef,
         revealPostHandler,
         concealPostHandler,
@@ -2674,7 +2444,7 @@ function App() {
                             <span className="hidden text-[26px]/8 font-extrabold xl:inline">Idena Social</span>
                         </span>
                     </Link>
-                    <MenuComponent postersAddress={postersAddress} unreadPostActivities={unreadPostActivities} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
+                    <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
                     <section className="mt-14 hidden flex-none xl:block" aria-label="Blockchain">
                         <ScanBlocksComponent
                             currentBlockCaptured={currentBlockCaptured}
@@ -2686,12 +2456,15 @@ function App() {
                             variant="card"
                         />
                     </section>
-                    <footer className="mt-auto flex justify-center py-3 text-center text-[13px]/4 border-t border-line text-ink-muted xl:justify-start xl:px-4 xl:text-left">
-                        <a className="flex flex-col items-center gap-1 hover:underline xl:flex-row xl:gap-1.5" href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">
-                            <DocumentIcon className="size-4 flex-none" />
-                            Terms of Service
-                        </a>
-                    </footer>
+                    <div className="mt-auto">
+                        {sessionVerified && <AccountComponent address={postersAddress} poster={postersRef.current[postersAddress.toLowerCase()]} loginMethod={loginMethod} onLogout={logoutHandler} variant="sidebar" />}
+                        <footer className="flex justify-center py-3 text-center text-[13px]/4 border-t border-line text-ink-muted xl:justify-start xl:px-4 xl:text-left">
+                            <a className="flex flex-col items-center gap-1 hover:underline xl:flex-row xl:gap-1.5" href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">
+                                <DocumentIcon className="size-4 flex-none" />
+                                Terms of Service
+                            </a>
+                        </footer>
+                    </div>
                 </div>
             </header>
             <main className={`${isConversationPage ? 'flex min-h-dvh flex-col' : 'min-h-screen'} w-full min-w-0 max-w-[600px] border-line pb-[calc(53px+env(safe-area-inset-bottom))] [--sticky-top:85px] sm:border-x sm:pb-0 lg:[--sticky-top:0px]`}>
@@ -2734,7 +2507,7 @@ function App() {
                 <AppContext value={appContextValue}>
                     <Outlet />
                 </AppContext>
-                {!['/settings'].includes(pathname) && <div>
+                {!['/settings', '/login'].includes(pathname) && <div>
                     <ScanBlocksComponent
                         currentBlockCaptured={currentBlockCaptured}
                         scanningPastBlocks={scanningPastBlocks}
@@ -2779,7 +2552,7 @@ function App() {
                 </div>
             </aside>
             <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-                <MenuComponent postersAddress={postersAddress} unreadPostActivities={unreadPostActivities} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
+                <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
             </div>
             <ScrollToTopButtonComponent variant="fab" className="fixed right-4 bottom-[calc(69px+env(safe-area-inset-bottom))] z-30 sm:bottom-6 lg:hidden" />
             <div onClick={(e) => e.stopPropagation()}>
@@ -2795,7 +2568,7 @@ function App() {
                     {modalOpen === 'likes' && <ModalLikesTipsComponent heading={'Likes'} modalItemsRef={modalLikePostsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'tips' && <ModalLikesTipsComponent heading={'Tips'} modalItemsRef={modalTipsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'sendTip' && <ModalSendTipComponent modalSendTipRef={modalSendTipRef} idenaWalletBalance={idenaWalletBalance} submitSendTipHandler={submitSendTipHandler} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'addMedia' && <ModalAddMediaComponent modalAddMediaRef={modalAddMediaRef} freeSlots={getFreeMediaSlots(modalAddMediaRef.current)} addMediaHandler={addMediaHandler} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} makePostsWith={makePostsWith} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'addMedia' && <ModalAddMediaComponent modalAddMediaRef={modalAddMediaRef} freeSlots={getFreeMediaSlots(modalAddMediaRef.current)} addMediaHandler={addMediaHandler} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'expandImage' && <ModalExpandImageComponent modalExpandImageRef={modalExpandImageRef} />}
@@ -2804,7 +2577,6 @@ function App() {
                         request={modalModerationRef.current}
                         rpcClient={rpcClientRef.current!}
                         postersAddress={postersAddress}
-                        makePostsWith={makePostsWith}
                         useIndexer={findPostsWithRef.current === 'indexer-api'}
                         indexerApiUrlRef={indexerApiUrlRef}
                         postersRef={postersRef}
@@ -2818,20 +2590,7 @@ function App() {
                             modalLockedRef.current = locked;
                         }}
                     />}
-                    {modalOpen === 'verifyModerator' && <ModalVerifyModeratorComponent
-                        rpcClient={rpcClientRef.current!}
-                        postersAddress={postersAddress}
-                        makePostsWith={makePostsWith}
-                        webAppUrl={webAppUrl}
-                        callbackUrl={callbackUrl}
-                        indexerApiUrlRef={indexerApiUrlRef}
-                        verifiedHandler={() => {
-                            witnessVerifiedRef.current = true;
-                            forceUpdate();
-                        }}
-                        closeModal={() => setModalOpen('')}
-                    />}
-                    {modalOpen === 'editProfile' && <ModalEditProfileComponent rpcClient={rpcClientRef.current!} postersAddress={postersAddress} makePostsWith={makePostsWith} sendProfileCallHandler={sendProfileCallHandler} profileUpdatedHandler={profileUpdatedHandler} />}
+                    {modalOpen === 'editProfile' && <ModalEditProfileComponent rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} sendProfileCallHandler={sendProfileCallHandler} profileUpdatedHandler={profileUpdatedHandler} />}
                 </Modal>
             </div>
         </div>

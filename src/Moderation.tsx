@@ -25,12 +25,20 @@ function Moderation() {
         postersAddress,
         postersRef,
         moderatorRole,
-        moderatorVerified,
-        handleOpenVerifyModal,
+        loginMethod,
+        sessionVerified,
     } = useAppContext();
 
     const me = postersAddress.toLowerCase();
     const vouchesGiven = moderationConfig ? getVouchesGiven(me) : [];
+
+    // Your role counts once your login is checked: until then you can't be told apart from someone else.
+    if (moderationConfig && loginMethod !== 'none' && !sessionVerified) {
+        return (<>
+            <PageHeaderComponent title="Moderation" />
+            <p className="px-8 py-6 text-center text-[15px] text-ink-muted">Checking your login…</p>
+        </>);
+    }
 
     if (!moderationConfig || (!moderatorRole && !vouchesGiven.length)) {
         return (<>
@@ -60,7 +68,7 @@ function Moderation() {
         : undefined;
     const vouchesKept = `${vouchesGiven.length === 1 ? 'your vouch stays' : `your ${vouchesGiven.length} vouches stay`} in effect.`;
     const status = moderatorRole
-        ? (moderatorVerified ? 'Verified ✓ You can view hidden posts.' : 'Not verified: you can moderate, but not view hidden posts.')
+        ? 'You can moderate and view hidden posts.'
         : getAddressBan(me)?.source === 'contract' ? `Banned accounts can't moderate, but ${vouchesKept}` : `You can no longer moderate, but ${vouchesKept}`;
     const subtitle = moderatorRole === 'staker' ? 'Moderator · staker' : moderatorRole === 'vouched' ? 'Moderator · vouched' : 'Not a moderator';
 
@@ -70,7 +78,6 @@ function Moderation() {
         <PageHeaderComponent title="Moderation" subtitle={subtitle} />
         <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2 text-[13px] text-ink-muted">
             <span>{status}</span>
-            {moderatorRole && !moderatorVerified && <button type="button" className="btn-outline h-8 flex-none px-3 text-[13px]" onClick={handleOpenVerifyModal}>Verify</button>}
         </div>
         {stakeWarning && <p className="border-b border-line px-4 py-2 text-[13px] text-danger">{stakeWarning}</p>}
         <div className="no-scrollbar flex flex-row overflow-x-auto border-b border-line px-2 sm:px-0" role="tablist">

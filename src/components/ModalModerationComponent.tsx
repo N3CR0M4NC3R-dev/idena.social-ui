@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { zeroAddress, type ModerationRequest } from '../App.exports';
 import { getPosterPromise, type Post, type Poster, type RpcClient } from '../logic/asyncUtils';
 import { describeAddressBanEnd, getAddressBan, getModerationSnapshot, getOwnReport, getTransactionBan, getVouchers, getVouchesGiven, groupReports, isStaker, moderationConfig, type ModeratorRole } from '../logic/moderation';
-import { getReasonBytes, prepareModerationCall, waitForModerationCall, type ModerationCall, type PreparedModerationCall, type SentModerationCall } from '../logic/moderationActions';
+import { getReasonBytes, prepareModerationCall, waitForModerationCall, type ModerationCall, type PreparedModerationCall } from '../logic/moderationActions';
+import type { SentTx } from '../logic/signedTx';
 import { applyConfirmedTransaction } from '../logic/moderationSync';
 import { getDisplayAddress, getDisplayAddressShort, getDisplayTimeAgo, getIdentityStatus } from '../logic/utils';
 import { SpinnerIcon } from './icons';
@@ -12,7 +13,6 @@ type ModalModerationComponentProps = {
     request: ModerationRequest,
     rpcClient: RpcClient,
     postersAddress: string,
-    makePostsWith: string,
     useIndexer: boolean,
     indexerApiUrlRef: React.RefObject<string>,
     postersRef: React.RefObject<Record<string, Poster>>,
@@ -20,7 +20,7 @@ type ModalModerationComponentProps = {
     profileActivityPostIds: (address: string) => string[],
     // Yours: stakers vouch and revoke from the Moderate panel.
     moderatorRole?: ModeratorRole,
-    sendModerationCallHandler: (prepared: PreparedModerationCall) => Promise<SentModerationCall>,
+    sendModerationCallHandler: (prepared: PreparedModerationCall) => Promise<SentTx>,
     moderationChangedHandler: () => void,
     closeModal: () => void,
     // While a call is on its way the sheet can't be closed: it would carry on unseen.
@@ -63,7 +63,6 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         request,
         rpcClient,
         postersAddress,
-        makePostsWith,
         useIndexer,
         indexerApiUrlRef,
         postersRef,
@@ -76,6 +75,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         lockModal,
     } = props;
 
+    const { pathname, search } = useLocation();
     const [current, setCurrent] = useState<ModerationRequest>(request);
     const [reason, setReason] = useState('');
     const [durationKey, setDurationKey] = useState('next');
@@ -84,8 +84,6 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
     const [status, setStatus] = useState<Status>();
     const [busy, setBusy] = useState(false);
     const [done, setDone] = useState(false);
-    // A batch in the Idena web app: the next transaction to sign. Each needs its own click, or popups are blocked.
-    const [nextChunk, setNextChunk] = useState(0);
     const [otherReason, setOtherReason] = useState(false);
     const reasonInputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -187,13 +185,11 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
 
         setStatus({
             text: `${prefix}Waiting for confirmation…`,
-            detail: makePostsWith === 'rpc'
-                ? 'Sent. It confirms when it reaches a block, usually within a minute. This window unlocks then.'
-                : 'Sign the transaction in the Idena app tab. It confirms when it reaches a block, and this window unlocks then.',
+            detail: 'Sent. It confirms when it reaches a block, usually within a minute. This window unlocks then.',
             pending: true,
         });
 
-        const result = await waitForModerationCall(rpcClient, postersAddress, call, sent, indexerApiUrlRef.current);
+        const result = await waitForModerationCall(rpcClient, call, sent);
         if (!result.applied) {
             setStatus({ text: `${prefix}${result.error ?? 'Not confirmed.'}`, error: true });
             return false;
@@ -208,18 +204,9 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         setBusy(true);
 
         const chunks = current.kind === 'batchHide' ? batchChunks.length : 1;
-        for (let chunk = nextChunk; chunk < chunks; chunk++) {
+        for (let chunk = 0; chunk < chunks; chunk++) {
             const call = getCall(reason.trim(), chunk);
             if (!call || !await runCall(call, chunks > 1 ? `Transaction ${chunk + 1} of ${chunks}: ` : '')) {
-                setBusy(false);
-                return;
-            }
-
-            // The Idena web app opens in a tab, which browsers only allow right after a click: wait for the next one.
-            if (makePostsWith !== 'rpc' && chunk + 1 < chunks) {
-                moderationChangedHandler();
-                setNextChunk(chunk + 1);
-                setStatus({ text: `Transaction ${chunk + 1} of ${chunks} done.` });
                 setBusy(false);
                 return;
             }
@@ -326,7 +313,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         </div> : status ? <p className={`mr-auto text-[13px] ${status.error ? 'text-danger' : 'text-ink-muted'}`}>{status.text}</p> : preview?.error ? <p className="mr-auto text-[13px] text-danger">{preview.error}</p> : null}
         {!preview && !status && <p className="mr-auto text-[13px] text-ink-muted">Checking…</p>}
         <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={busy} onClick={closeModal}>{done ? 'Close' : 'Cancel'}</button>
-        {!done && <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={actionDisabled} onClick={submit}>{nextChunk ? `Sign transaction ${nextChunk + 1} of ${batchChunks.length}` : label}</button>}
+        {!done && <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={actionDisabled} onClick={submit}>{label}</button>}
     </div>;
 
     const renderModerate = () => {
@@ -474,10 +461,10 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
             {kind === 'reportPost' && <p className="text-[13px] text-ink-muted">A post by</p>}
             {targetSummary}
             {noAddress ? <>
-                <p className="mt-4">To report, set your address in Settings first: reports are signed by your account.</p>
+                <p className="mt-4">To report, log in first: reports are signed by your account.</p>
                 <div className="mt-4 flex flex-wrap justify-end gap-2">
                     <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={closeModal}>Cancel</button>
-                    <Link to="/settings" className="btn-primary h-9 px-4 text-[15px]" onClick={closeModal}>Open Settings</Link>
+                    <Link to="/login" state={{ from: `${pathname}${search}` }} className="btn-primary h-9 px-4 text-[15px]" onClick={closeModal}>Log in</Link>
                 </div>
             </> : ownReport ? <>
                 <p className="mt-4 [word-break:break-word]">{`You reported this on ${new Date(ownReport.timestamp * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}: `}<bdi>{ownReport.reason}</bdi></p>

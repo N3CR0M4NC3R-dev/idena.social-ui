@@ -27,7 +27,7 @@ export const createPostDisplayResolverFromRefs = (
 export const isThreadItemShown = (resolveDisplay: PostDisplayResolver, ...postIds: (string | undefined)[]) =>
     postIds.every((postId) => !postId || resolveDisplay(postId) !== 'removed');
 
-// Whether a profile tab or Post Activity item that spotlights spotlightPost can be shown. Posts that haven't loaded
+// Whether a profile tab or Notifications item that spotlights spotlightPost can be shown. Posts that haven't loaded
 // yet pass: the page already skips those.
 export const isSpotlightShown = (resolveDisplay: PostDisplayResolver, spotlightPost: Post | undefined, postsRef: RefObject<Record<string, Post>>) => {
     if (!spotlightPost) return true;

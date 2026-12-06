@@ -72,7 +72,7 @@ const STATE_KEY_PREFIX = 'state:';
 // sync however long the history is.
 let nodeState: { state: ModerationState, block: number } | undefined;
 
-// The address in Settings, whose reports a visitor's state replay keeps (see keepOwnReports).
+// The account you're logged in with, whose reports a visitor's state replay keeps (see keepOwnReports).
 let ownReporter: string | undefined;
 
 export const setOwnReporter = (address: string) => {

@@ -11,6 +11,7 @@ import OneOnOneConversationHeaderComponent from "./OneOnOneConversationHeaderCom
 import GroupConversationHeaderComponent from "./GroupConversationHeaderComponent";
 import ObjectUrlImageComponent from "./ObjectUrlImageComponent";
 import ComposerToolbarComponent from "./ComposerToolbarComponent";
+import LoginPromptComponent from './LoginPromptComponent';
 import { CloseIcon, HeartIcon, ReplyIcon } from "./icons";
 import { cacheMessageReadStatus } from "../logic/messageReadStatusStore";
 import BannedLabelComponent from './BannedLabelComponent';
@@ -43,11 +44,11 @@ function ConversationComponent(props: ConversationComponentProps) {
         setBrowserStateHistorySettings,
         inputPostDisabled,
         submitting,
-        messageSettingsInvalid,
-        copyMessageTxHandler,
+        messagingDisabled,
+        sessionVerified,
         submitMessageHandler,
         submitMessageLikeHandler,
-        makePostsWith,
+        loginMethod,
         handleOpenRpcSendMessageModal,
         handleOpenLikesModal,
         handleSubmitPubkeyModal,
@@ -96,7 +97,7 @@ function ConversationComponent(props: ConversationComponentProps) {
     const setDiscussReplyToPostIdHandler = (conversationKey: string, discussReplyToPostId?: string) => {
         setPostDomSettings(conversationKey, { discussReplyToPostId }, true);
 
-        if (inputPostDisabled || submitting || messageSettingsInvalid) {
+        if (inputPostDisabled || submitting || messagingDisabled) {
             return;
         }
 
@@ -113,12 +114,8 @@ function ConversationComponent(props: ConversationComponentProps) {
         forceUpdate();
     };
 
-    const localCopyMessageTxHandler = async (location: string, recipients: string[], replyToMessageId?: string) => {
-        copyMessageTxHandler(location, recipients, replyToMessageId);
-    };
-
     const localSubmitMessageHandler = async (location: string, recipients: string[], replyToMessageId?: string) => {
-        if (inputPostDisabled || submitting || messageSettingsInvalid) {
+        if (inputPostDisabled || submitting || messagingDisabled) {
             return;
         }
 
@@ -127,7 +124,7 @@ function ConversationComponent(props: ConversationComponentProps) {
             return;
         }
 
-        makePostsWith === 'rpc' ? handleOpenRpcSendMessageModal(location, recipients, replyToMessageId) : submitMessageHandler(location, recipients, replyToMessageId);
+        loginMethod === 'rpc' ? handleOpenRpcSendMessageModal(location, recipients, replyToMessageId) : submitMessageHandler(location, recipients, replyToMessageId);
 
         const conversation = conversationsRef.current[location];
         if (conversation) {
@@ -136,7 +133,7 @@ function ConversationComponent(props: ConversationComponentProps) {
     };
 
     const localSubmitLikeHandler = async (location: string, recipients: string[], replyToMessageId: string) => {
-        if (inputPostDisabled || submitting || messageSettingsInvalid) {
+        if (inputPostDisabled || submitting || messagingDisabled) {
             return;
         }
 
@@ -151,8 +148,8 @@ function ConversationComponent(props: ConversationComponentProps) {
 
         if (!newRepliesHidden) {
             setTimeout(() => {
-                const messageInputTextareaElement = document.getElementById(`message-input-${conversationKey}`) as HTMLTextAreaElement;
-                messageInputTextareaElement.focus();
+                const messageInputTextareaElement = document.getElementById(`message-input-${conversationKey}`) as HTMLTextAreaElement | null;
+                messageInputTextareaElement?.focus();
             }, SET_NEW_POSTS_ADDED_DELAY);
         }
     };
@@ -285,31 +282,31 @@ function ConversationComponent(props: ConversationComponentProps) {
                         <CloseIcon className="size-3.5" />
                     </button>
                 </div>}
-                <textarea
-                    id={`message-input-${conversationKey}`}
-                    rows={2}
-                    className="field-sizing-content max-h-[312px] min-h-[44px] w-full resize-none rounded-2xl bg-field px-4 py-2.5 text-[15px]/5 outline-none scrollbar-thin placeholder:text-ink-muted focus:ring-1 focus:ring-accent"
-                    placeholder="Start a new message"
-                    disabled={inputPostDisabled || submitting || messageSettingsInvalid}
-                />
-                {postMediaAttachment && <div className="relative w-fit max-w-full">
-                    <MediaComponent className="max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line" file={postMediaAttachment.file} />
-                    {getMediaKind(postMediaAttachment.file.type) !== 'audio' && <button type="button" aria-label="Remove media" title="Remove media" className="absolute top-1 left-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-black/75 text-white backdrop-blur-sm hover:bg-black/60" onClick={(e) => removeMediaHandler(e, conversationKey)}>
-                        <CloseIcon className="size-[18px]" />
-                    </button>}
-                </div>}
-                <ComposerToolbarComponent
-                    compact
-                    attachmentCount={postMediaAttachment ? 1 : 0}
-                    maxAttachments={1}
-                    onAddImage={(e) => handleOpenAddMediaModal(e, conversationKey, 'message')}
-                    onRemoveImage={(e) => removeMediaHandler(e, conversationKey)}
-                    copyTxId={`message-copytx-${conversationKey}`}
-                    onCopyTx={() => localCopyMessageTxHandler(conversationKey, participantsExcludingSelf, discussReplyToPostId)}
-                    submitText={submittingMessage === conversationKey ? '...' : 'Send'}
-                    onSubmit={() => localSubmitMessageHandler(conversationKey, participantsExcludingSelf, discussReplyToPostId)}
-                    submitDisabled={inputPostDisabled || submitting || messageSettingsInvalid}
-                />
+                {!sessionVerified ? <LoginPromptComponent action="reply" className="py-0" /> : <>
+                    <textarea
+                        id={`message-input-${conversationKey}`}
+                        rows={2}
+                        className="field-sizing-content max-h-[312px] min-h-[44px] w-full resize-none rounded-2xl bg-field px-4 py-2.5 text-[15px]/5 outline-none scrollbar-thin placeholder:text-ink-muted focus:ring-1 focus:ring-accent"
+                        placeholder="Start a new message"
+                        disabled={inputPostDisabled || submitting || messagingDisabled}
+                    />
+                    {postMediaAttachment && <div className="relative w-fit max-w-full">
+                        <MediaComponent className="max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line" file={postMediaAttachment.file} />
+                        {getMediaKind(postMediaAttachment.file.type) !== 'audio' && <button type="button" aria-label="Remove media" title="Remove media" className="absolute top-1 left-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-black/75 text-white backdrop-blur-sm hover:bg-black/60" onClick={(e) => removeMediaHandler(e, conversationKey)}>
+                            <CloseIcon className="size-[18px]" />
+                        </button>}
+                    </div>}
+                    <ComposerToolbarComponent
+                        compact
+                        attachmentCount={postMediaAttachment ? 1 : 0}
+                        maxAttachments={1}
+                        onAddImage={(e) => handleOpenAddMediaModal(e, conversationKey, 'message')}
+                        onRemoveImage={(e) => removeMediaHandler(e, conversationKey)}
+                        submitText={submittingMessage === conversationKey ? '...' : 'Send'}
+                        onSubmit={() => localSubmitMessageHandler(conversationKey, participantsExcludingSelf, discussReplyToPostId)}
+                        submitDisabled={inputPostDisabled || submitting || messagingDisabled}
+                    />
+                </>}
             </div>
         </div>}
     </>;

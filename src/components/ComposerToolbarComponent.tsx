@@ -1,5 +1,5 @@
 import type { MouseEventLocal } from '../App.exports';
-import { CloseIcon, CopyIcon, ImageIcon } from './icons';
+import { CloseIcon, ImageIcon } from './icons';
 
 type ComposerToolbarComponentProps = {
     attachmentCount: number,
@@ -7,8 +7,6 @@ type ComposerToolbarComponentProps = {
     maxAttachments: number,
     onAddImage: (e: MouseEventLocal) => void,
     onRemoveImage: (e: MouseEventLocal) => void,
-    copyTxId: string,
-    onCopyTx: (e: MouseEventLocal) => void,
     submitText: string,
     onSubmit: (e: MouseEventLocal) => void,
     submitDisabled?: boolean,
@@ -23,8 +21,6 @@ function ComposerToolbarComponent(props: ComposerToolbarComponentProps) {
         maxAttachments,
         onAddImage,
         onRemoveImage,
-        copyTxId,
-        onCopyTx,
         submitText,
         onSubmit,
         submitDisabled,
@@ -45,10 +41,6 @@ function ComposerToolbarComponent(props: ComposerToolbarComponentProps) {
                         <ImageIcon className={compact ? 'size-[18px]' : 'size-5'} />
                     </button>
                 }
-                <button type="button" title="Copy the transaction to sign it elsewhere" className="h-8 px-2 inline-flex items-center gap-1 whitespace-nowrap rounded-full text-[13px] font-bold cursor-pointer hover:bg-ink/10" onClick={onCopyTx}>
-                    <CopyIcon className="size-4" />
-                    <span id={copyTxId}>Copy tx</span>
-                </button>
             </div>
             {hint && <p className="hidden sm:block max-w-56 text-right text-[13px]/4 text-ink-muted">{hint}</p>}
             <button type="button" className={`btn-primary ${compact ? 'h-8 px-4 text-[14px]' : 'h-9 px-4 text-[15px]'}`} disabled={submitDisabled} onClick={onSubmit}>{submitText}</button>

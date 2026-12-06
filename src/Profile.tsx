@@ -158,6 +158,8 @@ function Profile() {
         handleOpenEditProfileModal,
         moderatorRole,
         handleOpenModerationSheet,
+        loginMethod,
+        openLogin,
     } = useAppContext();
 
     const profilePath = `/profile/${encodeURIComponent(address!.toLowerCase())}`;
@@ -209,6 +211,11 @@ function Profile() {
     };
 
     const openConversationWith = (otherAddress: string) => {
+        if (loginMethod === 'none') {
+            openLogin();
+            return;
+        }
+
         const participants = [postersAddress, otherAddress].map((item: string) => item.toLowerCase()).sort();
         const conversationKey = keccak256(participants.join('-'));
         const conversation = conversationsRef.current[conversationKey];

@@ -3,6 +3,7 @@ import { useAppContext } from "./AppContext";
 import ConversationComponent from "./components/ConversationComponent";
 import PageHeaderComponent from "./components/PageHeaderComponent";
 import LdsSpinnerComponent from "./components/LdsSpinnerComponent";
+import LoginPromptComponent from "./components/LoginPromptComponent";
 
 function ConversationOutlet() {
     const { conversationKey } = useParams();
@@ -10,7 +11,8 @@ function ConversationOutlet() {
 
     const {
         conversationsRef,
-        messageSettingsInvalid,
+        sessionVerified,
+        messagingDisabled,
         noMorePastBlocks,
     } = useAppContext();
 
@@ -20,14 +22,16 @@ function ConversationOutlet() {
 
     const conversation = conversationsRef.current[conversationKey!];
 
-    const conversationUnavailable = messageSettingsInvalid
-        ? <p className="px-8 py-6 text-center text-[15px] text-danger">Messaging is disabled because there is a problem with your settings. Please adjust your settings and return to this page.</p>
-        : noMorePastBlocks
-            ? <p className="px-8 py-6 text-center text-[15px] text-ink-muted">No messages found for this conversation yet.</p>
-            : <>
-                <LdsSpinnerComponent />
-                <p className="px-8 pb-6 text-center text-[15px] text-ink-muted">This conversation hasn't loaded yet. It will appear here once its messages have been scanned. Use “Scan more past blocks” below to search further back.</p>
-            </>;
+    const conversationUnavailable = !sessionVerified
+        ? <LoginPromptComponent action="read your messages" className="px-4" />
+        : messagingDisabled
+            ? <p className="px-8 py-6 text-center text-[15px] text-danger">Messaging is unavailable while the node isn't answering. Please try again later.</p>
+            : noMorePastBlocks
+                ? <p className="px-8 py-6 text-center text-[15px] text-ink-muted">No messages found for this conversation yet.</p>
+                : <>
+                    <LdsSpinnerComponent />
+                    <p className="px-8 pb-6 text-center text-[15px] text-ink-muted">This conversation hasn't loaded yet. It will appear here once its messages have been scanned. Use “Scan more past blocks” below to search further back.</p>
+                </>;
 
     return (<>
         <PageHeaderComponent title="Conversation" onBack={handleGoBack} />

@@ -1,4 +1,4 @@
-import { getDb, MESSAGE_READ_STATUS_STORE } from './db';
+import { deleteByOwner, getDb, MESSAGE_READ_STATUS_STORE } from './db';
 
 export type StoredMessageReadStatus = { messageId: string; owner: string; read: boolean };
 
@@ -44,3 +44,5 @@ export const clearMessageReadStatusCache = async () => {
         console.warn('could not clear content caches', error);
     }
 };
+
+export const clearMessageReadStatusCacheForOwner = (owner: string) => deleteByOwner(MESSAGE_READ_STATUS_STORE, [owner.toLowerCase()]);

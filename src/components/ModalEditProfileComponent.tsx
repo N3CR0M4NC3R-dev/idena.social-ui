@@ -2,12 +2,13 @@ import Decimal from 'decimal.js';
 import { useEffect, useState } from 'react';
 import { getProfilePictureWithRpc, storeFileToIpfs, type RpcClient } from '../logic/asyncUtils';
 import { getEditStanding, getVouchedPaymentWithRpc, makeProfilePicture, prepareProfileCall, PROFILE_BIO_MAX, PROFILE_NAME_RULE, readProfileWithRpc, waitForProfileCall, type PreparedProfileCall, type ProfileCall, type ProfileFields } from '../logic/profileEdit';
+import type { LoginMethod } from '../logic/session';
 import ObjectUrlImageComponent from './ObjectUrlImageComponent';
 
 type ModalEditProfileComponentProps = {
     rpcClient: RpcClient,
     postersAddress: string,
-    makePostsWith: string,
+    loginMethod: LoginMethod,
     sendProfileCallHandler: (prepared: PreparedProfileCall) => Promise<{ error?: string }>,
     profileUpdatedHandler: () => Promise<void>,
 };
@@ -23,13 +24,14 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
     const {
         rpcClient,
         postersAddress,
-        makePostsWith,
+        loginMethod,
         sendProfileCallHandler,
         profileUpdatedHandler,
     } = props;
 
     const address = postersAddress.toLowerCase();
-    const canUpload = makePostsWith === 'rpc';
+    // Storing the picture on IPFS needs ipfs_add, which only your own node offers.
+    const canUpload = loginMethod === 'rpc';
 
     const [saved, setSaved] = useState<ProfileFields>();
     const [name, setName] = useState('');
@@ -78,10 +80,10 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
             return false;
         }
 
-        setStatus(section, { text: canUpload ? 'Sent. Waiting for the next block…' : 'Sign the transaction in the Idena app tab. Waiting for it to reach a block…' });
+        setStatus(section, { text: 'Sent. Waiting for the next block…' });
 
         if (!await waitForProfileCall(rpcClient, address, prepared.call)) {
-            setStatus(section, { text: 'Not confirmed after 5 minutes. If you signed it, check it in the explorer: the contract may have refused it.', error: true });
+            setStatus(section, { text: 'Not confirmed after 5 minutes. Check it in the explorer: the contract may have refused it.', error: true });
             return false;
         }
 
@@ -227,7 +229,7 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
                     {!isHuman && <p className="mt-3 rounded-lg bg-surface px-3 py-2 text-[13px] text-ink">You are not Human yet, so your picture will only be visible once you reach Human status.</p>}
                     <p className="mt-2 text-[13px] text-ink-muted">
                         Shown while you are Human, and on posts you made as a Human.
-                        {canUpload ? ' Your image is cropped to a 256×256 WebP of at most 32 KB and stored on IPFS.' : ' Uploading needs Make posts with: RPC (the public node cannot store files). Here you can use an image already on IPFS: a still WebP, 256×256 or smaller, of at most 32 KB.'}
+                        {canUpload ? ' Your image is cropped to a 256×256 WebP of at most 32 KB and stored on IPFS.' : ' Uploading needs logging in with your own node (the public node cannot store files). Here you can use an image already on IPFS: a still WebP, 256×256 or smaller, of at most 32 KB.'}
                     </p>
                     <label className="mt-4 block">
                         <span className="block font-bold">Bio</span>

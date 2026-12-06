@@ -1,7 +1,8 @@
 import { createContext, useContext, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import type { MediaItem, Message, Post, Poster, PostTips, RpcClient, Tip } from './logic/asyncUtils';
-import type { BrowserStateHistorySettings, Conversation, ModerationRequest, MouseEventLocal, PostActivityItem, PostMediaAttachment, ProfileActivity } from './App.exports';
+import type { BrowserStateHistorySettings, Conversation, ModerationRequest, MouseEventLocal, NotificationItem, PostMediaAttachment, ProfileActivity } from './App.exports';
 import type { ModeratorRole } from './logic/moderation';
+import type { LoginMethod, NodeAccess } from './logic/session';
 
 type SetState<T> = Dispatch<SetStateAction<T>>;
 
@@ -10,20 +11,11 @@ type SetState<T> = Dispatch<SetStateAction<T>>;
 // don't memoize the value, or ref reads during render go stale.
 export type AppContextValue = {
     // settings
+    // The node you browse with (see logic/session.ts); logged in with your node, the app uses that one instead.
     nodeUrl: string,
-    setNodeUrl: SetState<string>,
-    nodeAvailable: boolean,
     nodeKey: string,
-    setNodeKey: SetState<string>,
-    makePostsWith: string,
-    setMakePostsWith: SetState<string>,
-    handleMakePostsWithToggle: (value: string) => void,
-    webAppUrl: string,
-    setWebAppUrl: SetState<string>,
-    viewOnlyNode: boolean,
+    nodeAccess: NodeAccess,
     postersAddress: string,
-    postersAddressInvalid: boolean,
-    validatePostersAddress: (postersAddress: string) => void,
     findPostsWith: string,
     findPostsWithRef: RefObject<string>,
     handleInputFindPostsWithToggle: (value: string) => void,
@@ -32,23 +24,25 @@ export type AppContextValue = {
     setIndexerApiUrl: SetState<string>,
     indexerApiUrlInvalid: boolean,
     applyIndexerApiUrl: (indexerApiUrl: string) => void,
-    encryptedPrivateKey: string,
-    setEncryptedPrivateKey: SetState<string>,
-    password: string,
-    setPassword: SetState<string>,
-    credentialsInvalid: string,
-    validateCredentials: (encryptedPrivateKey?: string, password?: string) => void,
-    saveEncryptedKey: boolean,
-    setSaveEncryptedKey: SetState<boolean>,
-    savePassword: boolean,
-    setSavePassword: SetState<boolean>,
-    messageSettingsInvalid: boolean,
+    messagingDisabled: boolean,
     rpcClientRef: RefObject<RpcClient | undefined>,
     noMorePastBlocks: boolean,
+
+    // session
+    loginMethod: LoginMethod,
+    // Logged in, and the login checked: you can post, message and moderate.
+    sessionVerified: boolean,
+    // Why you were logged out, if the app did it.
+    loginNotice: string,
+    logoutHandler: () => void,
+    // Opens the login page, which comes back here once you've logged in.
+    openLogin: () => void,
 
     // posts
     latestPosts: string[],
     latestActivity: string[],
+    // Every post, reply, comment, like and tip, newest first, by activity key (logic/activityFeed.ts).
+    activityFeed: string[],
     postLatestActivityRef: RefObject<Record<string, number>>,
     postsRef: RefObject<Record<string, Post>>,
     postersRef: RefObject<Record<string, Poster>>,
@@ -58,8 +52,9 @@ export type AppContextValue = {
     postTipsRef: RefObject<Record<string, PostTips>>,
     postMediaAttachmentsRef: RefObject<Record<string, PostMediaAttachment[] | undefined>>,
     profileActivityRef: RefObject<Record<string, ProfileActivity>>,
-    postActivityRef: RefObject<Map<string, PostActivityItem>>,
-    unreadPostActivityThisVisitRef: RefObject<Set<string>>,
+    notificationsRef: RefObject<Map<string, NotificationItem>>,
+    unreadNotificationsThisVisitRef: RefObject<Set<string>>,
+    markAllNotificationsRead: () => void,
     browserStateHistoryRef: RefObject<Record<string, BrowserStateHistorySettings>>,
     setBrowserStateHistorySettings: (pageDomSetting: Partial<BrowserStateHistorySettings>, rerender?: boolean) => void,
 
@@ -69,6 +64,7 @@ export type AppContextValue = {
     messagesRef: RefObject<Record<string, Message>>,
     messageReadStatusRef: RefObject<Map<string, boolean>>,
     unreadMessagesThisVisitRef: RefObject<Map<string, string>>,
+    markAllMessagesRead: () => void,
 
     // submitting
     inputPostDisabled: boolean,
@@ -77,10 +73,8 @@ export type AppContextValue = {
     submittingLike: string,
     submittingTip: string,
     submittingMessage: string,
-    copyPostTxHandler: (location: string, replyToPostId?: string, channelId?: string) => Promise<void>,
     submitPostHandler: (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     submitLikeHandler: (emoji: string, location: string, replyToPostId?: string, channelId?: string) => Promise<void>,
-    copyMessageTxHandler: (location: string, recipients: string[], replyToMessageId?: string) => Promise<void>,
     submitMessageHandler: (location: string, recipients: string[], replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     submitMessageLikeHandler: (emoji: string, location: string, recipients: string[], replyToMessageId: string) => Promise<void>,
     retryPostMediaHandler: (postId: string) => Promise<boolean>,
@@ -100,9 +94,7 @@ export type AppContextValue = {
 
     // moderation
     moderatorRole: ModeratorRole | undefined,
-    moderatorVerified: boolean,
     handleOpenModerationSheet: (e: MouseEventLocal | undefined, request: ModerationRequest) => void,
-    handleOpenVerifyModal: () => void,
     revealedPostIdsRef: RefObject<Set<string>>,
     revealPostHandler: (postId: string) => Promise<void>,
     concealPostHandler: (postId: string) => void,

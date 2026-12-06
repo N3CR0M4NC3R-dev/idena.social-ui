@@ -1,27 +1,28 @@
 import { Link, useLocation } from 'react-router';
 import { useAppContext } from './AppContext';
-import { type PostActivityItem } from './App.exports';
+import { type NotificationItem } from './App.exports';
 import PostComponent from './components/PostComponent';
 import ObjectUrlImageComponent from './components/ObjectUrlImageComponent';
 import PageHeaderComponent from './components/PageHeaderComponent';
 import { BellIcon, HeartIcon, ReplyIcon, TipIcon } from './components/icons';
-import { getPostActivityKey, getProfilePic, getSpotlightPostDetails } from './logic/utils';
-import { cachePostActivity } from './logic/postActivityStore';
+import { getNotificationKey, getProfilePic, getSpotlightPostDetails } from './logic/utils';
+import { cacheNotification } from './logic/notificationsStore';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { createPostDisplayResolverFromRefs, isSpotlightShown } from './logic/postDisplay';
 import { getPostHiddenStatus } from './logic/moderation';
 
-const sortFn = (a: PostActivityItem, b: PostActivityItem) => b.timestamp - a.timestamp;
+const sortFn = (a: NotificationItem, b: NotificationItem) => b.timestamp - a.timestamp;
 
-function PostActivity() {
+function Notifications() {
 
     const {
         postsRef,
         replyPostsTreeRef,
         deOrphanedReplyPostsTreeRef,
         postersRef,
-        postActivityRef,
-        unreadPostActivityThisVisitRef,
+        notificationsRef,
+        unreadNotificationsThisVisitRef,
+        markAllNotificationsRead,
         tipsRef,
         postersAddress,
     } = useAppContext();
@@ -32,40 +33,46 @@ function PostActivity() {
 
     // No activity for hidden replies and comments, even ones shown as placeholders, or for posts in removed threads.
     // Likes and tips still count, but what they're on can be removed.
-    const isPostActivityShown = (postActivity: PostActivityItem) => {
-        const post = postsRef.current[postActivity.postId];
+    const isNotificationShown = (notification: NotificationItem) => {
+        const post = postsRef.current[notification.postId];
         if (!post) return true;
         const spotlightPost = post.isLike ? postsRef.current[post.replyToPostId] : post;
-        const activityPostShown = post.isLike || postActivity.type === 'tip' || !getPostHiddenStatus(post);
+        const activityPostShown = post.isLike || notification.type === 'tip' || !getPostHiddenStatus(post);
         return activityPostShown && isSpotlightShown(resolveDisplay, spotlightPost, postsRef);
     };
 
-    const shownPostActivityKeys = [...postActivityRef.current.values()].sort(sortFn).filter((postActivity) => {
-        if (isPostActivityShown(postActivity)) return true;
+    // checked before the list below marks the shown ones read and highlights them for this visit
+    const hasUnread = unreadNotificationsThisVisitRef.current.size > 0 || [...notificationsRef.current.values()].some((notification) => notification.read === false);
+
+    const shownNotificationKeys = [...notificationsRef.current.values()].sort(sortFn).filter((notification) => {
+        if (isNotificationShown(notification)) return true;
 
         // Unread activity that isn't listed counts as read on this visit, so the unread badge doesn't stay up for it.
-        if (postActivity.read === false) {
-            const postActivityKey = getPostActivityKey(postActivity);
-            unreadPostActivityThisVisitRef.current.add(postActivityKey);
-            const newPostActivity = { ...postActivity, read: true };
-            postActivityRef.current.set(postActivityKey, newPostActivity);
-            cachePostActivity(newPostActivity, postersAddress);
+        if (notification.read === false) {
+            const notificationKey = getNotificationKey(notification);
+            unreadNotificationsThisVisitRef.current.add(notificationKey);
+            const newNotification = { ...notification, read: true };
+            notificationsRef.current.set(notificationKey, newNotification);
+            cacheNotification(newNotification, postersAddress);
         }
         return false;
-    }).map(getPostActivityKey);
+    }).map(getNotificationKey);
 
-    const { visibleItems: visiblePostActivityKeys, hasMore, sentinelRef } = useInfiniteScroll(
-        shownPostActivityKeys,
+    const { visibleItems: visibleNotificationKeys, hasMore, sentinelRef } = useInfiniteScroll(
+        shownNotificationKeys,
         locationKey,
     );
 
     return (<>
-        <PageHeaderComponent title="Post Activity" />
+        <PageHeaderComponent
+            title="Notifications"
+            action={<button type="button" className="btn-outline h-8 px-4 text-sm" disabled={!hasUnread} onClick={markAllNotificationsRead}>Mark All Read</button>}
+        />
         <ul>
             {
-                visiblePostActivityKeys.map((postActivityKey: string) => {
-                    const postActivity = postActivityRef.current.get(postActivityKey)!;
-                    const { postId, type: postType, tipTxHash } = postActivity;
+                visibleNotificationKeys.map((notificationKey: string) => {
+                    const notification = notificationsRef.current.get(notificationKey)!;
+                    const { postId, type: postType, tipTxHash } = notification;
                     const post = postsRef.current[postId];
                     const spotlightPost = post?.isLike ? postsRef.current[post.replyToPostId] : post;
                     const tip = tipsRef.current[tipTxHash!];
@@ -115,17 +122,17 @@ function PostActivity() {
                         return null;
                     }
 
-                    if (postActivity.read === false) {
-                        unreadPostActivityThisVisitRef.current.add(postActivityKey);
-                        const newPostActivity = { ...postActivity, read: true };
-                        postActivityRef.current.set(postActivityKey, newPostActivity);
-                        cachePostActivity(newPostActivity, postersAddress);
+                    if (notification.read === false) {
+                        unreadNotificationsThisVisitRef.current.add(notificationKey);
+                        const newNotification = { ...notification, read: true };
+                        notificationsRef.current.set(notificationKey, newNotification);
+                        cacheNotification(newNotification, postersAddress);
                     }
 
                     const addedUniquity = postType === 'tip' ? `-${tipTxHash}` : post.isLike ? `-${post.postId}` : '';
                     const postItemKeyUnique = postItemKey + addedUniquity;
 
-                    return <li key={postItemKeyUnique} className={unreadPostActivityThisVisitRef.current.has(postActivityKey) ? 'bg-btn/50' : ''}>
+                    return <li key={postItemKeyUnique} className={unreadNotificationsThisVisitRef.current.has(notificationKey) ? 'bg-btn/50' : ''}>
                         <div className="flex gap-3 px-4 pt-3">
                             <div className="w-10 flex-none flex justify-end">
                                 {notificationIcon}
@@ -145,4 +152,4 @@ function PostActivity() {
     </>);
 }
 
-export default PostActivity;
+export default Notifications;

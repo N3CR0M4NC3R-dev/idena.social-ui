@@ -152,19 +152,19 @@ describe('estimateContractCall', () => {
 
 describe('makeCallTransaction with RPC', () => {
     const { txAmount, args, payload } = getMakePostTransactionPayload('makePost', 'hello', null, null, [], []);
-    const send = (estimate: unknown) => {
+    const send = (estimate: unknown, sent: unknown = { result: '0xhash' }) => {
         const calls: { method: string, params: Record<string, unknown>[] }[] = [];
         const rpcClient = (async (method: string, params: Record<string, unknown>[]) => {
             calls.push({ method, params });
-            return method === 'contract_estimateCall' ? estimate : { result: '0xhash' };
+            return method === 'contract_estimateCall' ? estimate : sent;
         }) as unknown as RpcClient;
-        return { calls, result: makeCallTransaction('0x1111111111111111111111111111111111111111', '0x2222222222222222222222222222222222222222', 'makePost', 'rpc', rpcClient, '', '', txAmount, args, payload, 5) };
+        return { calls, result: makeCallTransaction('0x1111111111111111111111111111111111111111', '0x2222222222222222222222222222222222222222', 'makePost', { loginMethod: 'rpc' }, rpcClient, txAmount, args, payload, 5) };
     };
 
     it('sends the call with the dry run\'s max fee', async () => {
         const { calls, result } = send({ result: { success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 } });
 
-        expect(await result).toEqual({});
+        expect(await result).toEqual({ txHash: '0xhash' });
         expect(calls.map((call) => call.method)).toEqual(['contract_estimateCall', 'contract_call']);
         expect(calls[1].params[0]).toMatchObject({ method: 'makePost', amount: 0.00001, args, maxFee: '0.001' });
     });
@@ -174,5 +174,11 @@ describe('makeCallTransaction with RPC', () => {
 
         expect(await result).toEqual({ error: 'some refusal' });
         expect(calls.map((call) => call.method)).toEqual(['contract_estimateCall']);
+    });
+
+    it('says why when the node refuses to send it', async () => {
+        const { result } = send({ result: { success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 } }, { error: { message: 'insufficient funds' } });
+
+        expect(await result).toEqual({ error: 'insufficient funds' });
     });
 });
