@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import { privateKeyToAddress, Transaction, transactionType } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
-import { forgetSentNonces, getMaxFeeFromRawTxReceipt, sendSignedCall, sendSignedTx, type TxFields } from './signedTx';
+import { findBuiltTx, forgetSentNonces, getMaxFeeFromRawTxReceipt, sendSignedCall, sendSignedTx, sendViaIdenaApp, WEB_APP_TAB_BLOCKED, type BuiltTx, type TxFields } from './signedTx';
 import { getMakePostTransactionPayload } from './utils';
 
 const privateKey = `0x${'11'.repeat(32)}`;
@@ -166,5 +166,135 @@ describe('getMaxFeeFromRawTxReceipt', () => {
 
         // fee 4.6237…, plus the 20200 gas reserved of the 38274 used at 4.4505 iDNA (2.3488…), twice
         expect(getMaxFeeFromRawTxReceipt(receipt).toString()).toBe('13.945117');
+    });
+});
+
+describe('sendViaIdenaApp', () => {
+    const opened: string[] = [];
+    let blocked = false;
+
+    beforeEach(() => {
+        opened.length = 0;
+        blocked = false;
+        vi.stubGlobal('window', {
+            location: { origin: 'https://idena.social' },
+            open: (url: string) => {
+                opened.push(url);
+                return blocked ? null : { opener: {} };
+            },
+        });
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    const lastBlock = { bcn_lastBlock: () => ({ result: { height: 500 } }) };
+
+    it('opens the transaction unsigned in the Web App, with the callback page, and gives what finds it once mined', async () => {
+        const { rpcClient, calls, state } = fakeNode(lastBlock);
+        state.mempoolNonce = 4;
+
+        const result = await sendViaIdenaApp(rpcClient, from, 'https://web.example.com', fields, new Decimal('5.6'));
+
+        expect(calls.map((call) => call.method)).not.toContain('bcn_sendRawTx');
+        expect(opened).toHaveLength(1);
+
+        const url = new URL(opened[0]);
+        expect(`${url.origin}${url.pathname}`).toBe('https://web.example.com/dna/raw');
+        expect(url.searchParams.get('callback_format')).toBe('html');
+        expect(url.searchParams.get('callback_url')).toBe('https://idena.social/confirm-tx.html');
+
+        const tx = Transaction.fromHex(url.searchParams.get('tx')!);
+        expect(tx.signature ?? new Uint8Array()).toHaveLength(0);
+        expect(tx.sender).toBeNull();
+        expect(tx.nonce).toBe(5);
+        expect(tx.epoch).toBe(243);
+        expect(tx.to?.toLowerCase()).toBe(contract.toLowerCase());
+        expect(tx.maxFee?.toString()).toBe('5600000000000000000');
+        expect(tx.amount?.toString()).toBe('10000000000000');
+
+        expect(result).toEqual({ built: { from: from.toLowerCase(), epoch: 243, nonce: 5, to: contract.toLowerCase(), payload: `0x${Buffer.from(fields.payload).toString('hex')}`, fromHeight: 500 } });
+    });
+
+    it('doesn\'t remember the nonce: a transaction never signed would hold up the next', async () => {
+        const { rpcClient } = fakeNode(lastBlock);
+
+        await sendViaIdenaApp(rpcClient, from, 'https://web.example.com', fields, new Decimal(1));
+        await sendViaIdenaApp(rpcClient, from, 'https://web.example.com', fields, new Decimal(1));
+
+        expect(opened.map((url) => Transaction.fromHex(new URL(url).searchParams.get('tx')!).nonce)).toEqual([1, 1]);
+    });
+
+    it('says so when the browser blocks the tab, or the node doesn\'t answer', async () => {
+        blocked = true;
+        expect(await sendViaIdenaApp(fakeNode(lastBlock).rpcClient, from, 'https://web.example.com', fields, new Decimal(1))).toEqual({ error: WEB_APP_TAB_BLOCKED });
+
+        blocked = false;
+        expect(await sendViaIdenaApp(fakeNode().rpcClient, from, 'https://web.example.com', fields, new Decimal(1))).toEqual({ error: 'The node did not answer. Please try again.' });
+        expect(opened).toHaveLength(1);
+    });
+});
+
+describe('findBuiltTx', () => {
+    const built: BuiltTx = { from: '0xaaa', epoch: 243, nonce: 5, to: '0xbbb', payload: '0x0a01', fromHeight: 100 };
+    const ours = { hash: '0xours', from: '0xAAA', to: '0xBBB', epoch: 243, nonce: 5, payload: '0x0A01' };
+    const other = { hash: '0xother', from: '0xccc', to: '0xbbb', epoch: 243, nonce: 5, payload: '0x0a01' };
+
+    // A chain whose head is given for each look in turn, with blocks of transaction hashes.
+    const fakeChain = (heads: number[], blocks: Record<number, string[]>, txs: Record<string, object>) => {
+        let look = 0;
+        const reads: number[] = [];
+
+        const rpcClient = (async (method: string, params: unknown[]) => {
+            if (method === 'bcn_lastBlock') return { result: { height: heads[Math.min(look++, heads.length - 1)] } };
+            if (method === 'bcn_blockAt') {
+                reads.push(params[0] as number);
+                return { result: { transactions: blocks[params[0] as number] ?? null } };
+            }
+            if (method === 'bcn_transaction') return { result: txs[params[0] as string] ?? null };
+            return { error: { message: `unexpected ${method}` } };
+        }) as unknown as RpcClient;
+
+        return { rpcClient, reads };
+    };
+
+    const options = () => ({ deadline: Date.now() + 1000, pollMs: 0 });
+
+    it('finds it by its sender, epoch and nonce, reading each block once', async () => {
+        const { rpcClient, reads } = fakeChain([100, 101, 102], { 101: ['0xother'], 102: ['0xours'] }, { '0xother': other, '0xours': ours });
+
+        expect(await findBuiltTx(rpcClient, built, options())).toEqual({ txHash: '0xours' });
+        expect(reads).toEqual([100, 101, 102]);
+    });
+
+    it('says when another transaction took its nonce', async () => {
+        const { rpcClient } = fakeChain([101], { 101: ['0xtaken'] }, { '0xtaken': { ...ours, hash: '0xtaken', payload: '0x0a02' } });
+
+        expect(await findBuiltTx(rpcClient, built, options())).toEqual({ taken: true });
+    });
+
+    it('reads a block again when one of its transactions couldn\'t be read', async () => {
+        let failed = false;
+        const chain = fakeChain([101], { 101: ['0xours'] }, { '0xours': ours });
+        const rpcClient = (async (method: string, params: unknown[]) => {
+            if (method === 'bcn_transaction' && !failed) {
+                failed = true;
+                return { error: { message: 'busy' } };
+            }
+            return chain.rpcClient(method, params);
+        }) as unknown as RpcClient;
+
+        expect(await findBuiltTx(rpcClient, built, options())).toEqual({ txHash: '0xours' });
+        expect(chain.reads).toEqual([100, 101, 101]);
+    });
+
+    it('gives up at the deadline, or once stopped', async () => {
+        const { rpcClient } = fakeChain([100], {}, {});
+        const controller = new AbortController();
+        controller.abort();
+
+        expect(await findBuiltTx(rpcClient, built, { deadline: Date.now() + 30, pollMs: 5 })).toBeUndefined();
+        expect(await findBuiltTx(rpcClient, built, { deadline: Date.now() + 60_000, signal: controller.signal })).toBeUndefined();
     });
 });

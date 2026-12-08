@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 import { CallContractAttachment, contractArgumentFormat, transactionType } from 'idena-sdk-js-lite';
 import { identityStateConversion, PROFILE_CONTRACT_ADDRESS, readProfileMapWithRpc, type RpcClient } from './asyncUtils';
 import { dnaBase } from './utils';
-import { sendSignedTx, type SentTx, type TxSigner } from './signedTx';
+import { sendSignedTx, sendViaIdenaApp, WEB_APP_CONFIRM_TIMEOUT_MS, type SentTx, type TxSigner } from './signedTx';
 
 // Editing your own idena-profile (github.com/truongfelix/idena-profile, rules in assembly/index.ts): the name with
 // claimName and dropName, the bio and picture together with setProfile. The rules are checked here before anyone pays
@@ -187,7 +187,7 @@ export const prepareProfileCall = async (rpcClient: RpcClient, address: string, 
 };
 
 // Sends a prepared call: signed by your node (logged in with your node), or by this browser with the key you logged in
-// with.
+// with, or opened in the Idena Web App for you to sign (logged in with your address).
 export const sendProfileCall = async (
     rpcClient: RpcClient,
     from: string,
@@ -201,7 +201,11 @@ export const sendProfileCall = async (
         return error ? { error: (error.message as string | undefined) ?? 'The node refused the transaction.' } : { txHash: result as string };
     }
 
-    return sendSignedTx(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to: PROFILE_CONTRACT_ADDRESS, amount, payload: getProfilePayload(call).toBytes() }, maxFee);
+    const fields = { type: transactionType.CallContractTx, to: PROFILE_CONTRACT_ADDRESS, amount, payload: getProfilePayload(call).toBytes() };
+
+    return signer.loginMethod === 'address'
+        ? sendViaIdenaApp(rpcClient, from, signer.webAppUrl, fields, maxFee)
+        : sendSignedTx(rpcClient, from, signer.unlockKey, fields, maxFee);
 };
 
 const isApplied = (call: ProfileCall, profile: ProfileFields) => {
@@ -211,9 +215,12 @@ const isApplied = (call: ProfileCall, profile: ProfileFields) => {
 };
 
 // Waits until the contract shows the change. A transaction can be mined and still change nothing, when its callback
-// fails (the name was taken meanwhile, for example), so the contract's state is what counts.
-export const waitForProfileCall = async (rpcClient: RpcClient, address: string, call: ProfileCall) => {
-    const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
+// fails (the name was taken meanwhile, for example), so the contract's state is what counts. One opened in the Idena
+// Web App (signedInWebApp) gets longer, as it has to be signed there first.
+export const getProfileConfirmMinutes = (signedInWebApp: boolean) => (signedInWebApp ? WEB_APP_CONFIRM_TIMEOUT_MS : CONFIRM_TIMEOUT_MS) / 60_000;
+
+export const waitForProfileCall = async (rpcClient: RpcClient, address: string, call: ProfileCall, signedInWebApp = false) => {
+    const deadline = Date.now() + getProfileConfirmMinutes(signedInWebApp) * 60_000;
 
     while (Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));

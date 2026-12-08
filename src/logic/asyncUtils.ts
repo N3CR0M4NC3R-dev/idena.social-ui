@@ -4,7 +4,8 @@ import isSvg from 'is-svg';
 import { decrypt, encrypt } from "eciesjs";
 import { calculateMaxFee, cleanDisplayText, dna2num, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, hexToDecimal, isValidLowerCaseAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey, likeEmoji } from "./utils";
 import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
-import ErrorLoadingMedia from '../assets/error-loading-media.png';
+// Inlined as a data URL: it stands in for media that failed to load, often because the network is down, so it must load without it.
+import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
 import type { EventTransaction } from "../App.exports";
 import { keccak256, sha3_256 } from "js-sha3";
 import { cacheTip } from "./tipsStore";
@@ -13,7 +14,7 @@ import { cachePost } from "./postsStore";
 import { cacheMessage } from "./messagesStore";
 import { getTopicFromChannelId } from "./topics";
 import { isAddressBanned } from "./moderation";
-import { getMaxFeeFromReceipt, sendSignedCall, type CallContractArg, type CallReceipt, type SentTx, type TxSigner } from "./signedTx";
+import { getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner } from "./signedTx";
 import { ERROR_LOADING_MEDIA_FILE_NAME, getAvMediaType, getMediaKind, sniffMediaFormat, splitPostMedia, withoutMediaDetails } from "./media";
 
 export const breakingChanges = {
@@ -1390,7 +1391,8 @@ export const estimateContractCall = async (rpcClient: RpcClient, params: { from:
 };
 
 // Sends a contract call: signed by your node (logged in with your node), or by this browser with the key you logged in
-// with, sent through the node. An error is why it wasn't sent: the node's dry run refused it, or the node did.
+// with, sent through the node, or opened in the Idena Web App for you to sign (logged in with your address). An error is
+// why it wasn't sent: the node's dry run refused it, or the node did, or the Web App's tab was blocked.
 export const makeCallTransaction = async (
     from: string,
     to: string,
@@ -1430,7 +1432,8 @@ export const makeCallTransaction = async (
         return { txHash: result };
     }
 
-    // Used only when the node's dry run of the signed call fails: the restricted node has no contract_estimateCall.
+    // Used only when the node's dry run of the signed call fails, and always for the Web App, which signs it as it is:
+    // the restricted node has no contract_estimateCall, and runs an unsigned call as the zero address.
     const maxFeeResult = await getMaxFee(rpcClient, {
         from,
         to,
@@ -1444,8 +1447,13 @@ export const makeCallTransaction = async (
     }
 
     const fallbackMaxFee = new Decimal(calculateMaxFee(maxFeeResult, inputPostLength).maxFeeDecimal);
+    const fields = { type: transactionType.CallContractTx, to, amount: txAmount, payload: payload.toBytes() };
 
-    return sendSignedCall(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to, amount: txAmount, payload: payload.toBytes() }, fallbackMaxFee);
+    if (signer.loginMethod === 'address') {
+        return sendViaIdenaApp(rpcClient, from, signer.webAppUrl, fields, fallbackMaxFee);
+    }
+
+    return sendSignedCall(rpcClient, from, signer.unlockKey, fields, fallbackMaxFee);
 };
 
 export const getNonceAndEpoch = async (rpcClient: RpcClient, address: string) => {
@@ -1567,6 +1575,8 @@ export const resolveNewTextForMessages = async (
     const texts = await Promise.all(textPromises);
     for (let index = 0; index < texts.length; index++) {
         const { id, ...messagesPropsWithoutId } = texts[index];
+        // Dropped meanwhile (a like of a like, see deOrphanReplyPosts): not brought back as a record holding only its text.
+        if (!messagesRef!.current[id]) continue;
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, messageResolved: true };
         await cacheMessage(updatedMessage, postersAddress, encryptedPrivateKey, password);
         messagesRef!.current[id] = updatedMessage;
@@ -1594,9 +1604,13 @@ export const resolveNewMediaForMessages = async (
     password: string,
     messagesRef: React.RefObject<Record<string, Message>>,
 ) => {
-    const media = await Promise.all(mediaPromises);
+    // One message's media failing must not throw: the scan step would then leave all its messages out of their conversations.
+    const settledMedia = await Promise.allSettled(mediaPromises);
+    const media = settledMedia.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
     for (let index = 0; index < media.length; index++) {
         const { id, ...messagesPropsWithoutId } = media[index];
+        // Dropped meanwhile (a like of a like, see deOrphanReplyPosts): not brought back as a record holding only its media.
+        if (!messagesRef!.current[id]) continue;
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, mediaResolved: true };
         await cacheMessage(updatedMessage, postersAddress, encryptedPrivateKey, password);
         messagesRef!.current[id] = updatedMessage;

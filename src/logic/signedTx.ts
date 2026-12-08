@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { sha3_256 } from 'js-sha3';
-import { Transaction, type ContractArgumentFormatValue, type TransactionTypeValue } from 'idena-sdk-js-lite';
+import { toHexString, Transaction, type ContractArgumentFormatValue, type TransactionTypeValue } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
 import { decryptAESGCM, dnaBase } from './utils';
 
@@ -62,10 +62,16 @@ export type SessionKey = { encryptedPrivateKey: string, password: string };
 // Gives the plain private key for one transaction; nothing keeps it after.
 export type UnlockKey = () => Promise<string>;
 
-// Who signs: the node, with its own key (logged in with your node), or this browser, with the key you logged in with.
-export type TxSigner = { loginMethod: 'rpc' } | { loginMethod: 'key', unlockKey: UnlockKey };
+// Who signs: the node, with its own key (logged in with your node), this browser, with the key you logged in with, or
+// you, in the Idena Web App (logged in with your address).
+export type TxSigner = { loginMethod: 'rpc' } | { loginMethod: 'key', unlockKey: UnlockKey } | { loginMethod: 'address', webAppUrl: string };
 
-export type SentTx = { error?: string, txHash?: string };
+// A transaction opened in the Idena Web App to be signed. Its hash is only known once it's signed, so this is what finds
+// it once mined (findBuiltTx): its sender, epoch and nonce, then its recipient and payload, all lowercase. fromHeight is
+// the last block when it was built.
+export type BuiltTx = { from: string, epoch: number, nonce: number, to: string, payload: string, fromHeight: number };
+
+export type SentTx = { error?: string, txHash?: string, built?: BuiltTx };
 
 export const unlockSessionKey = (sessionKey: SessionKey) =>
     decryptAESGCM(sessionKey.encryptedPrivateKey, new Uint8Array(sha3_256.array(sessionKey.password)));
@@ -110,7 +116,7 @@ const enqueue = <T>(task: () => Promise<T>) => {
     return run;
 };
 
-const signTransaction = (key: string, fields: TxFields, nonce: number, epoch: number, maxFee: Decimal) => {
+const buildTransaction = (fields: TxFields, nonce: number, epoch: number, maxFee: Decimal) => {
     const tx = new Transaction();
     tx.type = fields.type;
     tx.to = fields.to;
@@ -120,10 +126,12 @@ const signTransaction = (key: string, fields: TxFields, nonce: number, epoch: nu
     tx.epoch = epoch;
     tx.maxFee = maxFee.mul(dnaBase).toFixed(0, Decimal.ROUND_UP);
     tx.payload = fields.payload;
-    tx.sign(key);
 
-    return tx.toHex(true);
+    return tx;
 };
+
+const signTransaction = (key: string, fields: TxFields, nonce: number, epoch: number, maxFee: Decimal) =>
+    buildTransaction(fields, nonce, epoch, maxFee).sign(key).toHex(true);
 
 const getErrorMessage = (error: unknown, fallback: string) => {
     const message = (error as { message?: unknown } | undefined)?.message;
@@ -202,3 +210,118 @@ export const sendSignedCall = (rpcClient: RpcClient, from: string, unlockKey: Un
 
     return sendRaw(rpcClient, from, key, fields, next.nonce, next.epoch, maxFee);
 });
+
+// How long the app waits for a transaction opened in the Idena Web App: it has to be signed in that tab, then mined.
+export const WEB_APP_CONFIRM_TIMEOUT_MS = 10 * 60 * 1000;
+
+const WEB_APP_POLL_MS = 10_000;
+const TXS_AT_ONCE = 10;
+
+export const WEB_APP_TAB_BLOCKED = 'Your browser blocked the Idena Web App tab. Allow pop-ups for this site, then try again.';
+
+// Opens a transaction, unsigned, in the Idena Web App (logged in with your address). Its /dna/raw page signs it as it
+// is, nonce, epoch and max fee included, and sends it. The callback URL is needed for the Web App to show its success
+// page, whose Continue button opens it. Nothing comes back to this tab, so the transaction is found once mined by its
+// nonce (findBuiltTx). The nonce is one past the node's mempool: a second transaction built before the first one
+// reaches it gets the same nonce, and fails in the Web App. Built nonces aren't remembered, as one never signed would
+// hold up every later transaction. An error is why the tab didn't open.
+export const sendViaIdenaApp = async (rpcClient: RpcClient, from: string, webAppUrl: string, fields: TxFields, maxFee: Decimal): Promise<SentTx> => {
+    const [ next, { result: head } ] = await Promise.all([
+        getNextNonce(rpcClient, from),
+        rpcClient('bcn_lastBlock', [], true),
+    ]);
+
+    if (!next || typeof head?.height !== 'number') {
+        return { error: NODE_NO_ANSWER };
+    }
+
+    const txHex = buildTransaction(fields, next.nonce, next.epoch, maxFee).toHex(true);
+    const callbackUrl = `${window.location.origin}/confirm-tx.html`;
+
+    // Not opened with noopener, which always returns null: a blocked tab couldn't be told apart.
+    const tab = window.open(`${webAppUrl}/dna/raw?tx=${txHex}&callback_format=html&callback_url=${encodeURIComponent(callbackUrl)}`, '_blank');
+
+    if (!tab) {
+        return { error: WEB_APP_TAB_BLOCKED };
+    }
+
+    tab.opener = null;
+
+    return {
+        built: {
+            from: from.toLowerCase(),
+            epoch: next.epoch,
+            nonce: next.nonce,
+            to: fields.to.toLowerCase(),
+            payload: toHexString(fields.payload, true).toLowerCase(),
+            fromHeight: head.height,
+        },
+    };
+};
+
+// Resolves after ms, or as soon as the signal aborts.
+export const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+        clearTimeout(timer);
+        resolve();
+    }, { once: true });
+});
+
+type NodeTransaction = { hash?: string, from?: string, to?: string, nonce?: number, epoch?: number, payload?: string };
+
+export type FoundTx = { txHash: string } | { taken: true };
+
+// Finds a transaction opened in the Idena Web App once it's mined, without its hash: the restricted node has no list of
+// an address's transactions, so it reads each block from the one the transaction was built at, for the transaction from
+// its address with its epoch and nonce (each used once). If that one has another recipient or payload, it took the
+// built one's place, which can never be mined now. Looks again every pollMs; undefined at the deadline, or once aborted.
+export const findBuiltTx = async (
+    rpcClient: RpcClient,
+    built: BuiltTx,
+    { deadline, signal, pollMs = WEB_APP_POLL_MS }: { deadline: number, signal?: AbortSignal, pollMs?: number },
+): Promise<FoundTx | undefined> => {
+    let height = built.fromHeight;
+
+    while (Date.now() < deadline && !signal?.aborted) {
+        await wait(pollMs, signal);
+
+        if (signal?.aborted) {
+            break;
+        }
+
+        const { result: head } = await rpcClient('bcn_lastBlock', [], true);
+
+        if (typeof head?.height !== 'number') {
+            continue;
+        }
+
+        // A block that can't be read is read again at the next look.
+        blocks: for (; height <= head.height; height++) {
+            const { result: block, error } = await rpcClient('bcn_blockAt', [height], true);
+
+            if (error || !block) {
+                break;
+            }
+
+            const hashes: string[] = block.transactions ?? [];
+
+            for (let start = 0; start < hashes.length; start += TXS_AT_ONCE) {
+                const answers = await Promise.all(hashes.slice(start, start + TXS_AT_ONCE).map((hash) => rpcClient('bcn_transaction', [hash], true)));
+                const txs = answers.map(({ result }) => result as NodeTransaction | null | undefined);
+
+                if (txs.some((tx) => !tx)) {
+                    break blocks;
+                }
+
+                const tx = (txs as NodeTransaction[]).find((tx) => tx.from?.toLowerCase() === built.from && tx.epoch === built.epoch && tx.nonce === built.nonce);
+
+                if (tx) {
+                    return tx.to?.toLowerCase() === built.to && tx.payload?.toLowerCase() === built.payload && tx.hash ? { txHash: tx.hash } : { taken: true };
+                }
+            }
+        }
+    }
+
+    return undefined;
+};

@@ -18,7 +18,7 @@ type AccountComponentProps = {
 function AccountComponent({ address, poster, loginMethod, onLogout, variant }: AccountComponentProps) {
 
     const name = getDisplayAddress(address, poster);
-    const how = loginMethod === 'key' ? 'Logged in with your private key' : 'Logged in with your node';
+    const how = loginMethod === 'key' ? 'Logged in with your private key' : loginMethod === 'address' ? 'Logged in with your address' : 'Logged in with your node';
     const picture = poster && getProfilePic(poster);
     const profilePath = `/profile/${address.toLowerCase()}`;
 

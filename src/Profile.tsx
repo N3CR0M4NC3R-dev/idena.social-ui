@@ -15,7 +15,8 @@ import { describeAddressBanEnd, getAddressBan, isAddressBanned, moderationConfig
 type ProfileIdentityComponentProps = {
     poster: Poster,
     posterDisplayAddress: string,
-    handleConversationClick: () => void,
+    // Undefined logged in with your address: there's no key for messages.
+    handleConversationClick?: () => void,
     handleOpenEditProfileModal?: (e: MouseEventLocal) => void,
     editProfileLoading: boolean,
     handleModerateClick?: (e: MouseEventLocal) => void,
@@ -48,9 +49,9 @@ function ProfileIdentityComponent(props: ProfileIdentityComponentProps) {
                 {handleReportClick && <button type="button" aria-label="Report account" title="Report account" className="size-9 flex flex-none items-center justify-center rounded-full border border-line-strong cursor-pointer hover:bg-ink/10" onClick={handleReportClick}>
                     <FlagIcon className="size-5" />
                 </button>}
-                <button type="button" aria-label="Message" title="Message" className="size-9 flex flex-none items-center justify-center rounded-full border border-line-strong cursor-pointer hover:bg-ink/10" onClick={handleConversationClick}>
+                {handleConversationClick && <button type="button" aria-label="Message" title="Message" className="size-9 flex flex-none items-center justify-center rounded-full border border-line-strong cursor-pointer hover:bg-ink/10" onClick={handleConversationClick}>
                     <MessagesIcon className="size-5" />
-                </button>
+                </button>}
                 <a className="btn-outline h-9 px-4 text-[15px]" href={`https://scan.idena.io/address/${poster.address}`} target="_blank" rel="noopener noreferrer">
                     Explorer
                     <ExternalLinkIcon className="size-4" />
@@ -79,7 +80,8 @@ type ProfileBanBannerComponentProps = {
     address: string,
     postersAddress: string,
     postersRef: React.RefObject<Record<string, Poster>>,
-    handleMessageModerator: (moderator: string) => void,
+    // Undefined logged in with your address: there's no key for messages.
+    handleMessageModerator?: (moderator: string) => void,
 };
 
 function ProfileBanBannerComponent(props: ProfileBanBannerComponentProps) {
@@ -104,7 +106,7 @@ function ProfileBanBannerComponent(props: ProfileBanBannerComponentProps) {
         );
     }
 
-    const canMessageModerator = ban.moderator !== postersAddress.toLowerCase();
+    const canMessageModerator = !!handleMessageModerator && ban.moderator !== postersAddress.toLowerCase();
 
     return (
         <div className="mx-4 mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-2xl border border-line px-4 py-3">
@@ -112,7 +114,7 @@ function ProfileBanBannerComponent(props: ProfileBanBannerComponentProps) {
                 <p className="text-[15px]/5 font-bold text-ink [word-break:break-word]">{`Banned ${describeAddressBanEnd(ban)}${ban.reason ? ` · ${ban.reason}` : ''}`}</p>
                 <p className="text-[13px] text-ink-muted">by <Link to={`/profile/${ban.moderator}`} className="hover:underline">{getDisplayAddress(ban.moderator, postersRef.current[ban.moderator])}</Link></p>
             </div>
-            {canMessageModerator && <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" onClick={() => handleMessageModerator(ban.moderator)}>Message moderator</button>}
+            {canMessageModerator && <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" onClick={() => handleMessageModerator!(ban.moderator)}>Message moderator</button>}
         </div>
     );
 }
@@ -159,6 +161,7 @@ function Profile() {
         moderatorRole,
         handleOpenModerationSheet,
         loginMethod,
+        canUseMessages,
         openLogin,
     } = useAppContext();
 
@@ -241,8 +244,8 @@ function Profile() {
         <PageHeaderComponent title={posterDisplayAddress || 'Profile'} subtitle={poster.address ? getIdentityStatus(poster.state) : undefined} onBack={handleGoBack} />
         {!poster.address && <LdsSpinnerComponent />}
         {poster.address && <>
-            <ProfileIdentityComponent poster={poster} posterDisplayAddress={posterDisplayAddress} handleConversationClick={() => openConversationWith(poster.address)} handleOpenEditProfileModal={canEditProfile ? handleEditProfileClick : undefined} editProfileLoading={editProfileLoading} handleModerateClick={moderatorRole && !isOwnProfile ? (e) => handleOpenModerationSheet(e, { kind: 'moderate', address: poster.address }) : undefined} handleReportClick={canReport ? (e) => handleOpenModerationSheet(e, { kind: 'reportAccount', address: poster.address }) : undefined} ownModeratorRole={isOwnProfile ? moderatorRole : undefined} />
-            <ProfileBanBannerComponent address={poster.address} postersAddress={postersAddress} postersRef={postersRef} handleMessageModerator={openConversationWith} />
+            <ProfileIdentityComponent poster={poster} posterDisplayAddress={posterDisplayAddress} handleConversationClick={loginMethod === 'none' || canUseMessages ? () => openConversationWith(poster.address) : undefined} handleOpenEditProfileModal={canEditProfile ? handleEditProfileClick : undefined} editProfileLoading={editProfileLoading} handleModerateClick={moderatorRole && !isOwnProfile ? (e) => handleOpenModerationSheet(e, { kind: 'moderate', address: poster.address }) : undefined} handleReportClick={canReport ? (e) => handleOpenModerationSheet(e, { kind: 'reportAccount', address: poster.address }) : undefined} ownModeratorRole={isOwnProfile ? moderatorRole : undefined} />
+            <ProfileBanBannerComponent address={poster.address} postersAddress={postersAddress} postersRef={postersRef} handleMessageModerator={loginMethod === 'none' || canUseMessages ? openConversationWith : undefined} />
             <div className="flex flex-row px-2 sm:px-0 border-b border-line overflow-x-auto no-scrollbar" role="tablist">
                 <ProfileTabComponent label="Posts" isActive={location.pathname === profilePath} onClick={(e) => handleClickAddress(e, profilePath)} />
                 <ProfileTabComponent label="Replies" isActive={location.pathname === `${profilePath}/replies`} onClick={(e) => handleClickAddress(e, `${profilePath}/replies`)} />

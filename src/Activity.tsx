@@ -68,13 +68,13 @@ function Activity() {
                         </div>
                         <div className="min-w-0 flex-1 pt-1 text-[15px]/5">
                             <p className="text-ink [word-break:break-word]">
-                                {`${message} from `}
                                 {/* the avatar, name and label wrap together */}
                                 <span className="inline-flex max-w-full items-center gap-1 align-top">
                                     <Link to={`/profile/${actor}`} className="flex-none hover:opacity-85"><ObjectUrlImageComponent file={actorPic} className="size-5 rounded-full bg-surface object-cover" /></Link>
                                     <AddressLinkComponent address={actor} className="min-w-0 truncate" />
                                     <BannedLabelComponent address={actor} />
                                 </span>
+                                {` ${message}`}
                                 <span className="text-[13px] text-ink-muted" title={`${displayDate} ${displayTime}`}>{` · ${getDisplayTimeAgo(timestamp)}`}</span>
                             </p>
                             <Link to={`/post/${targetPost.postId}`} className="mt-1 inline-block text-[13px] text-link hover:underline">{`View ${targetPost.postLevel.toLowerCase()}`}</Link>

@@ -1,6 +1,7 @@
 import type { RpcClient } from './asyncUtils';
 import { moderationConfig } from './moderation';
-import { parseStakeEpoch, prepareModerationCall, readModerationStanding } from './moderationActions';
+import { parseStakeEpoch, prepareModerationCall, readModerationStanding, waitForModerationCall, type ModerationCall } from './moderationActions';
+import type { BuiltTx } from './signedTx';
 
 const alice = '0x' + 'a1'.repeat(20);
 const bob = '0x' + 'b2'.repeat(20);
@@ -144,5 +145,62 @@ describe('prepareModerationCall with confirmed stakers', () => {
     it('stops when the ban target\'s s: read fails', async () => {
         const { rpcClient } = fakeNode({ [alice]: { maps: { 'm:': vouchedBy(carol) } }, [bob]: { failing: ['s:'] } });
         expect((await prepareModerationCall(rpcClient, alice, ban)).error).toBe(NODE_FAILED);
+    });
+});
+
+describe('waitForModerationCall, signed in the Idena Web App', () => {
+    const contract = moderationConfig!.contractAddress.toLowerCase();
+    const call: ModerationCall = { method: 'report', args: { address: bob, reason: 'Spam' } };
+    const built: BuiltTx = { from: alice, epoch: EPOCH, nonce: 7, to: contract, payload: '0x0a06', fromHeight: 100 };
+    const reportEvent = { contract, event: 'report', args: [bob] };
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    // A chain where the transaction from alice with nonce 7 is mined in block 101, as `mined`.
+    const fakeChain = (mined: object) => {
+        const rpcClient = (async (method: string, params: unknown[]) => {
+            if (method === 'bcn_lastBlock') return { result: { height: 101 } };
+            if (method === 'bcn_blockAt') return { result: { transactions: params[0] === 101 ? ['0xmined'] : null } };
+            if (method === 'bcn_transaction') return { result: { hash: '0xmined', from: alice, to: contract, epoch: EPOCH, nonce: 7, payload: '0x0a06', ...mined } };
+            if (method === 'bcn_txReceipt') return { result: { success: true, events: [reportEvent] } };
+            return { error: { message: `unexpected ${method}` } };
+        }) as unknown as RpcClient;
+        return rpcClient;
+    };
+
+    it('finds the transaction by its nonce, then decides from its receipt', async () => {
+        const result = waitForModerationCall(fakeChain({}), call, { built });
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await result).toEqual({ applied: true, txHash: '0xmined', events: [reportEvent] });
+    });
+
+    it('says when another transaction took its place', async () => {
+        const result = waitForModerationCall(fakeChain({ payload: '0x0a07' }), call, { built });
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(await result).toMatchObject({ applied: false, error: expect.stringContaining('took this one\'s place') });
+    });
+
+    it('stops waiting when asked', async () => {
+        const controller = new AbortController();
+        const result = waitForModerationCall(fakeChain({ nonce: 8 }), call, { built }, controller.signal);
+        await vi.advanceTimersByTimeAsync(30_000);
+        controller.abort();
+
+        expect(await result).toEqual({ applied: false, stopped: true });
+    });
+
+    it('gives up after 10 minutes', async () => {
+        const result = waitForModerationCall(fakeChain({ nonce: 8 }), call, { built });
+        await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 10_000);
+
+        expect(await result).toMatchObject({ applied: false, error: expect.stringContaining('Not confirmed after 10 minutes. If you signed it') });
     });
 });

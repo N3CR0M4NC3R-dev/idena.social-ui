@@ -42,17 +42,17 @@ describe('getActivityDetails', () => {
     const details = (key: string) => getActivityDetails(key, posts, tips);
 
     it('describes each kind of activity and what it links to', () => {
-        expect(details(getPostActivityKey('p'))).toMatchObject({ kind: 'post', actor: 'poster-p', message: 'A new post', targetPost: posts.p, activityPost: posts.p });
-        expect(details(getPostActivityKey('r'))).toMatchObject({ kind: 'reply', message: 'A post has received a reply', targetPost: posts.r });
-        expect(details(getPostActivityKey('c'))).toMatchObject({ kind: 'comment', message: 'A reply has received a comment', targetPost: posts.c });
-        expect(details(getPostActivityKey('cr'))).toMatchObject({ kind: 'commentReply', message: 'A comment has received a reply comment', targetPost: posts.cr });
-        expect(details(getPostActivityKey('likeP'))).toMatchObject({ kind: 'like', message: 'A post has received a like', targetPost: posts.p, activityPost: posts.likeP });
-        expect(details(getPostActivityKey('likeR'))).toMatchObject({ kind: 'like', message: 'A reply has received a like', targetPost: posts.r });
+        expect(details(getPostActivityKey('p'))).toMatchObject({ kind: 'post', actor: 'poster-p', message: 'made a post', targetPost: posts.p, activityPost: posts.p });
+        expect(details(getPostActivityKey('r'))).toMatchObject({ kind: 'reply', message: 'replied to a post', targetPost: posts.r });
+        expect(details(getPostActivityKey('c'))).toMatchObject({ kind: 'comment', message: 'commented on a reply', targetPost: posts.c });
+        expect(details(getPostActivityKey('cr'))).toMatchObject({ kind: 'commentReply', message: 'replied to a comment', targetPost: posts.cr });
+        expect(details(getPostActivityKey('likeP'))).toMatchObject({ kind: 'like', message: 'liked a post', targetPost: posts.p, activityPost: posts.likeP });
+        expect(details(getPostActivityKey('likeR'))).toMatchObject({ kind: 'like', message: 'liked a reply', targetPost: posts.r });
     });
 
     it('names the tipper and what was tipped', () => {
         const tipDetails = details(getTipActivityKey('t1'));
-        expect(tipDetails).toMatchObject({ kind: 'tip', actor: 'tipper-t1', actorState: 'Verified', timestamp: 200, message: 'A comment has received a tip', targetPost: posts.c });
+        expect(tipDetails).toMatchObject({ kind: 'tip', actor: 'tipper-t1', actorState: 'Verified', timestamp: 200, message: 'tipped a comment', targetPost: posts.c });
         expect(tipDetails?.activityPost).toBeUndefined();
     });
 

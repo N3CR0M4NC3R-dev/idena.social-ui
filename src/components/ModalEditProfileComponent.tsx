@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import { useEffect, useState } from 'react';
 import { getProfilePictureWithRpc, storeFileToIpfs, type RpcClient } from '../logic/asyncUtils';
-import { getEditStanding, getVouchedPaymentWithRpc, makeProfilePicture, prepareProfileCall, PROFILE_BIO_MAX, PROFILE_NAME_RULE, readProfileWithRpc, waitForProfileCall, type PreparedProfileCall, type ProfileCall, type ProfileFields } from '../logic/profileEdit';
+import { getEditStanding, getProfileConfirmMinutes, getVouchedPaymentWithRpc, makeProfilePicture, prepareProfileCall, PROFILE_BIO_MAX, PROFILE_NAME_RULE, readProfileWithRpc, waitForProfileCall, type PreparedProfileCall, type ProfileCall, type ProfileFields } from '../logic/profileEdit';
 import type { LoginMethod } from '../logic/session';
 import ObjectUrlImageComponent from './ObjectUrlImageComponent';
 
@@ -80,10 +80,11 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
             return false;
         }
 
-        setStatus(section, { text: 'Sent. Waiting for the next block…' });
+        const signedInWebApp = loginMethod === 'address';
+        setStatus(section, { text: signedInWebApp ? 'Sign the transaction in the Idena Web App tab. Waiting for it to reach a block…' : 'Sent. Waiting for the next block…' });
 
-        if (!await waitForProfileCall(rpcClient, address, prepared.call)) {
-            setStatus(section, { text: 'Not confirmed after 5 minutes. Check it in the explorer: the contract may have refused it.', error: true });
+        if (!await waitForProfileCall(rpcClient, address, prepared.call, signedInWebApp)) {
+            setStatus(section, { text: `Not confirmed after ${getProfileConfirmMinutes(signedInWebApp)} minutes. ${signedInWebApp ? 'If you signed it, check' : 'Check'} it in the explorer: the contract may have refused it.`, error: true });
             return false;
         }
 

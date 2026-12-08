@@ -4,7 +4,7 @@ import { type RpcClient } from './asyncUtils';
 import { isAddressHex, isHashHex, moderationConfig, normalizeHex, type ModeratorRole } from './moderation';
 import { zeroAddress } from '../App.exports';
 import { dnaBase } from './utils';
-import { sendSignedTx, type SentTx, type TxSigner } from './signedTx';
+import { findBuiltTx, sendSignedTx, sendViaIdenaApp, wait, WEB_APP_CONFIRM_TIMEOUT_MS, type SentTx, type TxSigner } from './signedTx';
 
 // Actions on the idena.social-mod contract (rules in its README and assembly/index.ts): moderators' bans and hides,
 // stakers' vouches, and everyone's reports. As with idena-profile, the rules are checked here, from the contract's maps,
@@ -325,7 +325,8 @@ const inFlightTargets = new Set<string>();
 const getTargetKey = (call: ModerationCall) => isReport(call) ? `report:${getCallTarget(call)}` : getCallTarget(call);
 
 // Sends a prepared call: signed by your node (logged in with your node), or by this browser with the key you logged in
-// with. Either way the node gives the transaction's hash.
+// with, and the node gives the transaction's hash. Logged in with your address, it opens in the Idena Web App for you
+// to sign, and what was built is what finds it once mined.
 export const sendModerationCall = async (
     rpcClient: RpcClient,
     from: string,
@@ -341,7 +342,10 @@ export const sendModerationCall = async (
         return { txHash: result as string };
     }
 
-    const sent = await sendSignedTx(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to: contractAddress(), amount: new Decimal(0), payload: getPayload(call, role, existingVouchers).toBytes() }, maxFee);
+    const fields = { type: transactionType.CallContractTx, to: contractAddress(), amount: new Decimal(0), payload: getPayload(call, role, existingVouchers).toBytes() };
+    const sent = signer.loginMethod === 'address'
+        ? await sendViaIdenaApp(rpcClient, from, signer.webAppUrl, fields, maxFee)
+        : await sendSignedTx(rpcClient, from, signer.unlockKey, fields, maxFee);
     if (!sent.error) inFlightTargets.add(getTargetKey(call));
 
     return sent;
@@ -381,7 +385,7 @@ const getAppliedEvents = (call: ModerationCall, events: ReceiptEvent[]) => {
     return events.filter((event) => event.contract?.toLowerCase() === contractAddress() && event.event === EXPECTED_EVENTS[call.method] && targets.has(normalizeHex(event.args?.[0] ?? '')));
 };
 
-export type ModerationCallResult = { applied: boolean, error?: string, txHash?: string, events?: ReceiptEvent[] };
+export type ModerationCallResult = { applied: boolean, stopped?: boolean, error?: string, txHash?: string, events?: ReceiptEvent[] };
 
 // Waits for the call's receipt and decides from it. A rejected action is charged either way, but shows in one of two
 // ways. The checks that follow an identity lookup run in a callback: a ban's, which always looks up its target, and
@@ -389,16 +393,34 @@ export type ModerationCallResult = { applied: boolean, error?: string, txHash?: 
 // without the action's event. Every other check runs inside the call and fails the transaction, with the reason in
 // receipt.error: that covers reports, withdrawals, and actions other than a ban by a vouched moderator or by a staker
 // the contract has confirmed this epoch. So the events are what count, not the contract's state (which another
-// moderator can change meanwhile). The hash is the one the node gave when the call was sent.
-export const waitForModerationCall = async (rpcClient: RpcClient, call: ModerationCall, sent: SentTx): Promise<ModerationCallResult> => {
-    const deadline = Date.now() + CONFIRM_TIMEOUT_MS;
-    const txHash = sent.txHash;
+// moderator can change meanwhile). The hash is the one the node gave when the call was sent, or, for a call opened in
+// the Idena Web App, the one found once it's mined. The signal stops the wait (stopped: true).
+export const waitForModerationCall = async (rpcClient: RpcClient, call: ModerationCall, sent: SentTx, signal?: AbortSignal): Promise<ModerationCallResult> => {
+    const timeoutMs = sent.built ? WEB_APP_CONFIRM_TIMEOUT_MS : CONFIRM_TIMEOUT_MS;
+    const deadline = Date.now() + timeoutMs;
+    const notConfirmed = `Not confirmed after ${timeoutMs / 60_000} minutes. ${sent.built ? 'If you signed it, check' : 'Check'} it in the explorer: the contract may have refused it.`;
+    let txHash = sent.txHash;
 
     try {
+        if (!txHash && sent.built) {
+            const found = await findBuiltTx(rpcClient, sent.built, { deadline, signal });
+
+            if (signal?.aborted) return { applied: false, stopped: true };
+            if (!found) return { applied: false, error: notConfirmed };
+            if ('taken' in found) return { applied: false, error: 'Another transaction from your account took this one\'s place, so it was never sent. Nothing was charged for it.' };
+
+            txHash = found.txHash;
+        }
+
         if (!txHash) return { applied: false, error: 'The node gave no transaction hash, so it can\'t be followed. Check your account in the explorer.' };
 
-        while (Date.now() < deadline) {
-            await new Promise((resolve) => setTimeout(resolve, CONFIRM_POLL_MS));
+        // A transaction found in a block is mined already: its receipt is read at once.
+        let readNow = !!sent.built;
+
+        while (Date.now() < deadline && !signal?.aborted) {
+            if (!readNow) await wait(CONFIRM_POLL_MS, signal);
+            readNow = false;
+            if (signal?.aborted) break;
 
             const { result: receipt } = await rpcClient('bcn_txReceipt', [txHash], true);
             if (!receipt) continue;
@@ -411,7 +433,9 @@ export const waitForModerationCall = async (rpcClient: RpcClient, call: Moderati
             return { applied: false, txHash, error: `Rejected: ${error ?? 'the contract changed nothing'}. The fee was still charged.` };
         }
 
-        return { applied: false, error: 'Not confirmed after 5 minutes. Check it in the explorer: the contract may have refused it.' };
+        if (signal?.aborted) return { applied: false, stopped: true };
+
+        return { applied: false, error: notConfirmed };
     } finally {
         inFlightTargets.delete(getTargetKey(call));
     }

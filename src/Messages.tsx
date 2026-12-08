@@ -2,7 +2,7 @@ import { useReducer, useState } from "react";
 import { useLocation } from "react-router";
 import { useAppContext } from "./AppContext";
 import { getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, getPosterPromise } from "./logic/asyncUtils";
-import { zeroAddress, type MouseEventLocal } from "./App.exports";
+import { messagesNeedKeyNotice, zeroAddress, type MouseEventLocal } from "./App.exports";
 import ConversationComponent from "./components/ConversationComponent";
 import MediaComponent from "./components/MediaComponent";
 import PageHeaderComponent from "./components/PageHeaderComponent";
@@ -18,6 +18,7 @@ function Messages() {
         submitMessageHandler,
         loginMethod,
         sessionVerified,
+        canUseMessages,
         postersRef,
         rpcClientRef,
         latestConversationActivity,
@@ -126,6 +127,13 @@ function Messages() {
     const removeRecipient = (recipient: string) => {
         setRecipients(recipients.filter((item) => item !== recipient));
     };
+
+    if (sessionVerified && !canUseMessages) {
+        return (<>
+            <PageHeaderComponent title="Messages" />
+            <p className="border-b border-line px-4 py-3 text-[15px]/5 text-ink-muted">{messagesNeedKeyNotice}</p>
+        </>);
+    }
 
     // checked before the conversations below mark their shown messages read and highlight them for this visit
     const hasUnread = unreadMessagesThisVisitRef.current.size > 0 || [...messageReadStatusRef.current.values()].some((read) => read === false);

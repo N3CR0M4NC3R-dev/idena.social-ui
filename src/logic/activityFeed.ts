@@ -23,7 +23,7 @@ export type ActivityDetails = {
     activityPost?: Post,
     // What the row links to: the item itself, or what was liked or tipped.
     targetPost: Post,
-    // Completed with "from <actor>".
+    // Follows the actor's name: "<actor> liked a post".
     message: string,
 };
 
@@ -58,7 +58,7 @@ export const getActivityDetails = (key: string, posts: Record<string, Post>, tip
             actorState: tip.tipperDetails_atTimeOfTip.state,
             timestamp: tip.timestamp,
             targetPost: tippedPost,
-            message: `A ${tippedPost.postLevel.toLowerCase()} has received a tip`,
+            message: `tipped a ${tippedPost.postLevel.toLowerCase()}`,
         };
     }
 
@@ -76,21 +76,21 @@ export const getActivityDetails = (key: string, posts: Record<string, Post>, tip
         const likedPost = getLoadedPost(posts, post.replyToPostId);
         if (!likedPost) return;
 
-        return { ...actorDetails, kind: 'like', targetPost: likedPost, message: `A ${likedPost.postLevel.toLowerCase()} has received a like` };
+        return { ...actorDetails, kind: 'like', targetPost: likedPost, message: `liked a ${likedPost.postLevel.toLowerCase()}` };
     }
 
     if (post.postLevel === 'Post') {
-        return { ...actorDetails, kind: 'post', targetPost: post, message: 'A new post' };
+        return { ...actorDetails, kind: 'post', targetPost: post, message: 'made a post' };
     }
 
     if (post.postLevel === 'Reply') {
-        return { ...actorDetails, kind: 'reply', targetPost: post, message: 'A post has received a reply' };
+        return { ...actorDetails, kind: 'reply', targetPost: post, message: 'replied to a post' };
     }
 
     // A comment answering another comment names it; one on the reply itself doesn't.
     if (post.replyToPostId && getLoadedPost(posts, post.replyToPostId)?.postLevel !== 'Reply') {
-        return { ...actorDetails, kind: 'commentReply', targetPost: post, message: 'A comment has received a reply comment' };
+        return { ...actorDetails, kind: 'commentReply', targetPost: post, message: 'replied to a comment' };
     }
 
-    return { ...actorDetails, kind: 'comment', targetPost: post, message: 'A reply has received a comment' };
+    return { ...actorDetails, kind: 'comment', targetPost: post, message: 'commented on a reply' };
 };

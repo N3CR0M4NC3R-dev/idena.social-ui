@@ -1,7 +1,7 @@
 import { sha3_256 } from 'js-sha3';
 import { privateKeyToAddress, toHexString } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
-import { announceLogout, checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, endSession, normalizeNodeUrl, onLogoutElsewhere, persistKeySession, persistNodeSession, readBrowsingNode, readLoginPrefill, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress } from './session';
+import { announceLogout, checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, endSession, isLoginAddress, normalizeUrl, persistAddressSession, onLogoutElsewhere, persistKeySession, persistNodeSession, readBrowsingNode, readLoginPrefill, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress } from './session';
 import { encryptAESGCM } from './utils';
 
 const fakeStorage = (init: Record<string, string> = {}) => {
@@ -154,12 +154,62 @@ describe('the node you browse with', () => {
     });
 });
 
-describe('normalizeNodeUrl', () => {
+describe('logging in with your address', () => {
+    const defaultNode = { nodeUrl: defaultNodeUrl, nodeKey: defaultNodeApiKey };
+    const addressSession = { loginMethod: 'address', loginAddress: address };
+
+    it('takes an address, but not the zero address or anything else', () => {
+        expect(isLoginAddress(address)).toBe(true);
+        expect(isLoginAddress(address.toLowerCase())).toBe(true);
+        expect(isLoginAddress('0x0000000000000000000000000000000000000000')).toBe(false);
+        expect(isLoginAddress(address.slice(0, -1))).toBe(false);
+        expect(isLoginAddress(address.slice(2))).toBe(false);
+    });
+
+    it('keeps the address as typed, and stores neither the default node nor the default Web App', () => {
+        const local = fakeStorage();
+        const tab = fakeStorage();
+
+        persistAddressSession({ address, node: defaultNode, webAppUrl: defaultWebAppUrl, stayLoggedIn: false }, local.storage, tab.storage);
+
+        expect(local.entries()).toEqual({});
+        expect(tab.entries()).toEqual(addressSession);
+        expect(readSession(local.storage, tab.storage)).toEqual({ loginMethod: 'address', address, webAppUrl: defaultWebAppUrl });
+        expect(readBrowsingNode(local.storage, tab.storage)).toEqual(defaultNode);
+    });
+
+    it('stores the node and Web App you chose, browses with that node, and removes both when you log out', () => {
+        const local = fakeStorage({ theme: 'dark' });
+        const tab = fakeStorage();
+
+        persistAddressSession({ address, node: customNode, webAppUrl: 'https://web.example.com', stayLoggedIn: true }, local.storage, tab.storage);
+
+        expect(local.entries()).toEqual({ ...addressSession, ...customNode, loginWebAppUrl: 'https://web.example.com', theme: 'dark' });
+        expect(readSession(local.storage, tab.storage)).toEqual({ loginMethod: 'address', address, webAppUrl: 'https://web.example.com' });
+        expect(readBrowsingNode(local.storage, tab.storage)).toEqual(customNode);
+
+        // Kept at startup: the legacy webAppUrl key is another one.
+        removeStaleSessionData(local.storage);
+        expect(readSession(local.storage, tab.storage)).toMatchObject({ webAppUrl: 'https://web.example.com' });
+
+        endSession({ manual: true }, local.storage, tab.storage);
+
+        expect(local.entries()).toEqual({ theme: 'dark' });
+        expect(readBrowsingNode(local.storage, tab.storage)).toEqual(defaultNode);
+    });
+
+    it('is logged out with an address that isn\'t one', () => {
+        expect(readSession(fakeStorage({ loginMethod: 'address', loginAddress: '0x123' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
+        expect(readSession(fakeStorage({ loginMethod: 'address' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
+    });
+});
+
+describe('normalizeUrl', () => {
     it('keeps an http(s) URL\'s origin and path, without trailing slashes', () => {
-        expect(normalizeNodeUrl(' http://localhost:9009/ ')).toBe('http://localhost:9009');
-        expect(normalizeNodeUrl('https://node.example.com/rpc/?x=1#y')).toBe('https://node.example.com/rpc');
-        expect(normalizeNodeUrl('ftp://node.example.com')).toBeNull();
-        expect(normalizeNodeUrl('localhost:9009')).toBeNull();
+        expect(normalizeUrl(' http://localhost:9009/ ')).toBe('http://localhost:9009');
+        expect(normalizeUrl('https://node.example.com/rpc/?x=1#y')).toBe('https://node.example.com/rpc');
+        expect(normalizeUrl('ftp://node.example.com')).toBeNull();
+        expect(normalizeUrl('localhost:9009')).toBeNull();
     });
 });
 

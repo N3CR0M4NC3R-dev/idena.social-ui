@@ -76,7 +76,7 @@ const MODERATION_STARTUP_WAIT_MS = 5000;
 // then the indexer has listed the transactions mined before the block scanner started reading their receipts.
 const MODERATION_RPC_HANDOVER_MS = 2 * 60 * 1000;
 const MAX_POST_MEDIA_BYTES = 900_000;
-// Media stored in the post itself, when logged in with a private key: the restricted node can't store files on IPFS.
+// Media stored in the post itself, when logged in with a private key or address: the restricted node can't store files on IPFS.
 const MAX_POST_MEDIA_BYTES_INLINE = 1024 * 5;
 const MAX_PICKED_MEDIA_BYTES = 10_000_000;
 
@@ -97,7 +97,7 @@ removeStaleSessionData();
 const initSession = readSession();
 const initLoginNotice = takeLoginNotice();
 
-// The node you browse with: the default logged out, or the one you logged in with your private key through.
+// The node you browse with: the default logged out, or the one you chose when you logged in with your private key or address.
 const browsingNode = readBrowsingNode();
 
 const initSettings = {
@@ -147,8 +147,12 @@ function App() {
 
     // session: who you're logged in as (see logic/session.ts)
     const loginMethod = initSession.loginMethod;
-    // Logged in and checked: the key unlocks to your address, or your node proved it owns its address.
-    const [sessionVerified, setSessionVerified] = useState<boolean>(false);
+    // Logged in and checked: the key unlocks to your address, or your node proved it owns its address. Logged in with
+    // your address, there's nothing to check, and nothing is proven.
+    const [sessionVerified, setSessionVerified] = useState<boolean>(initSession.loginMethod === 'address');
+    // Messages are encrypted and decrypted with your key: logged in with your address, there's none.
+    const canUseMessages = loginMethod === 'key' || loginMethod === 'rpc';
+    const webAppUrl = initSession.loginMethod === 'address' ? initSession.webAppUrl : '';
     // The key messages are encrypted and decrypted with, and transactions signed with when logged in with a key.
     const sessionKeyRef = useRef<SessionKey>(emptySessionKey);
     const inputPostDisabled = !sessionVerified;
@@ -332,7 +336,7 @@ function App() {
                     return;
                 }
 
-                const changeIt = loginMethod === 'key' ? 'To use another node, log out and log in again with it.' : 'To use another node, log in with it on the login page.';
+                const changeIt = loginMethod === 'key' || loginMethod === 'address' ? 'To use another node, log out and log in again with it.' : 'To use another node, log in with it on the login page.';
                 alert(syncingResult ? `The node at ${idenaNodeUrl} is still syncing. Please try again once it has finished. ${changeIt}` : `The node at ${idenaNodeUrl} isn't answering. ${changeIt}`);
                 return;
             }
@@ -366,8 +370,8 @@ function App() {
                 setSessionVerified(true);
             }
 
-            if (loginMethod === 'key' && getCoinbaseAddrResult) {
-                endSessionAndReload(`Logging in with a private key needs a restricted node, such as ${defaultNodeUrl}, and the node you browse with (${idenaNodeUrl}) has full access. Log in again with a restricted node, or log in with this one on the "With your own node" tab.`);
+            if ((loginMethod === 'key' || loginMethod === 'address') && getCoinbaseAddrResult) {
+                endSessionAndReload(`Logging in with a private key or address needs a restricted node, such as ${defaultNodeUrl}, and the node you browse with (${idenaNodeUrl}) has full access. Log in again with a restricted node, or log in with this one on the "Own node" tab.`);
                 return;
             }
 
@@ -431,10 +435,13 @@ function App() {
 
     const getSessionKey = () => sessionKeyRef.current;
 
-    // Who signs what you send: your node, or this browser with your key, unlocked for each transaction.
+    // Who signs what you send: your node, or this browser with your key, unlocked for each transaction, or you, in the
+    // Idena Web App.
     const getSigner = (): TxSigner => loginMethod === 'rpc'
         ? { loginMethod: 'rpc' }
-        : { loginMethod: 'key', unlockKey: () => unlockSessionKey(getSessionKey()) };
+        : loginMethod === 'address'
+            ? { loginMethod: 'address', webAppUrl }
+            : { loginMethod: 'key', unlockKey: () => unlockSessionKey(getSessionKey()) };
 
     useEffect(() => {
         setRpcClient(activeNode.url, activeNode.key, setNodeAvailable);
@@ -547,13 +554,13 @@ function App() {
     }, [pathname]);
 
     useEffect(() => {
-        if (nodeAvailable && sessionVerified) {
+        if (nodeAvailable && sessionVerified && canUseMessages) {
             const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
             loadMessagesCache(postersAddress, encryptedPrivateKeyActual, passwordyActual).then((cachedMessages) => {
                 cachedMessagesRef.current = { ...cachedMessagesRef.current, ...cachedMessages };
             });
         }
-    }, [postersAddress, nodeAvailable, sessionVerified]);
+    }, [postersAddress, nodeAvailable, sessionVerified, canUseMessages]);
 
     useEffect(() => {
         if (findPostsWith === 'indexer-api') {
@@ -1475,8 +1482,9 @@ function App() {
                     setActivityFeed(activityFeedUpdated);
                 }
 
-                // After the step's posts show, before its blocks count as scanned. Logged out, there's no key to decode them with.
-                if (loginMethod !== 'none' && messageTransactions.length) {
+                // After the step's posts show, before its blocks count as scanned. Logged out or logged in with your
+                // address, there's no key to decode them with.
+                if (canUseMessages && messageTransactions.length) {
                     await processMessages(messageTransactions, isRecurseForward, address);
                 }
 
@@ -1815,7 +1823,7 @@ function App() {
         }
 
         if (loginMethod !== 'rpc' && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > MAX_POST_MEDIA_BYTES_INLINE) {
-            alert(`5KB${attachments.length ? ' in total' : ''} is the maximum media size when logged in with a private key. Log in with your own node for media of up to 900 KB each.`);
+            alert(`5KB${attachments.length ? ' in total' : ''} is the maximum media size unless you log in with your own node, for media of up to 900 KB each.`);
             return;
         }
 
@@ -2222,7 +2230,7 @@ function App() {
     };
 
     const revealPostHandler = async (postId: string) => {
-        if (!moderatorRole) {
+        if (!canRevealHidden) {
             return;
         }
 
@@ -2335,9 +2343,11 @@ function App() {
     const isConversationPage = pathname.startsWith('/conversation/');
 
     const moderatorAddress = postersAddress.toLowerCase();
-    // Logging in proves you own the address (docs/moderation.md, "Verifying that you own your address").
+    // Logging in with a key or node proves you own the address (docs/moderation.md, "Verifying that you own your
+    // address"). Logging in with an address doesn't: moderator actions still work, as you sign them, but not Show.
     const moderatorRole = sessionVerified ? getModeratorRole(moderatorAddress, postersRef.current[moderatorAddress]?.stake) : undefined;
-    const messagingDisabled = !nodeAvailable || !sessionVerified;
+    const canRevealHidden = !!moderatorRole && loginMethod !== 'address';
+    const messagingDisabled = !nodeAvailable || !sessionVerified || !canUseMessages;
 
     useEffect(() => {
         moderatorRoleRef.current = moderatorRole;
@@ -2367,6 +2377,8 @@ function App() {
         // session
         loginMethod,
         sessionVerified,
+        canUseMessages,
+        webAppUrl,
         loginNotice: initLoginNotice,
         logoutHandler,
         openLogin,
@@ -2426,6 +2438,7 @@ function App() {
 
         // moderation
         moderatorRole,
+        canRevealHidden,
         handleOpenModerationSheet,
         revealedPostIdsRef,
         revealPostHandler,
@@ -2444,7 +2457,7 @@ function App() {
                             <span className="hidden text-[26px]/8 font-extrabold xl:inline">Idena Social</span>
                         </span>
                     </Link>
-                    <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
+                    <MenuComponent loggedIn={loginMethod !== 'none'} showMessages={canUseMessages} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
                     <section className="mt-14 hidden flex-none xl:block" aria-label="Blockchain">
                         <ScanBlocksComponent
                             currentBlockCaptured={currentBlockCaptured}
@@ -2552,7 +2565,7 @@ function App() {
                 </div>
             </aside>
             <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-                <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
+                <MenuComponent loggedIn={loginMethod !== 'none'} showMessages={canUseMessages} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
             </div>
             <ScrollToTopButtonComponent variant="fab" className="fixed right-4 bottom-[calc(69px+env(safe-area-inset-bottom))] z-30 sm:bottom-6 lg:hidden" />
             <div onClick={(e) => e.stopPropagation()}>
@@ -2583,6 +2596,7 @@ function App() {
                         postsRef={postsRef}
                         profileActivityPostIds={getProfileActivityPostIds}
                         moderatorRole={moderatorRole}
+                        signsInWebApp={loginMethod === 'address'}
                         sendModerationCallHandler={sendModerationCallHandler}
                         moderationChangedHandler={moderationChangedHandler}
                         closeModal={closeModal}

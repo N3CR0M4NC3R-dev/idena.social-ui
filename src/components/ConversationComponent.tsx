@@ -162,7 +162,7 @@ function ConversationComponent(props: ConversationComponentProps) {
     };
 
     const conversation = conversationsRef.current[conversationKey];
-    const messages = conversation.messages.map((messageId) => messagesRef.current[messageId]).filter(message => !message.isLike);
+    const messages = conversation.messages.map((messageId) => messagesRef.current[messageId]).filter(message => message && !message.isLike);
     const participants = conversation.participants;
 
     const newMessagesCount = messages.filter(message => messageReadStatusRef.current.get(message.messageId) === false || unreadMessagesThisVisitRef.current.get(message.messageId) === location.pathname).length;

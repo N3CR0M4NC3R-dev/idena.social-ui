@@ -1,5 +1,6 @@
 import { Link } from 'react-router';
 import { useAppContext } from '../AppContext';
+import { showNeedsProofNotice } from '../App.exports';
 import { getPostMediaItems } from '../logic/asyncUtils';
 import { getDisplayAddressShort, getDisplayTimeAgo, getMessageLines } from '../logic/utils';
 import MediaGalleryComponent from './MediaGalleryComponent';
@@ -10,7 +11,7 @@ type HiddenPostPreviewComponentProps = {
 };
 
 // A hidden post on the Moderation page: who posted it and when, with Show to reveal its text and media on this
-// screen only (verified moderators).
+// screen only (moderators whose login proves they own their address: canRevealHidden).
 function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
 
     const {
@@ -24,6 +25,7 @@ function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
         revealedPostIdsRef,
         revealPostHandler,
         concealPostHandler,
+        canRevealHidden,
     } = useAppContext();
 
     const post = postsRef.current[postId];
@@ -42,7 +44,9 @@ function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
                 {level}
                 {showAuthor && <> by <Link to={`/profile/${post.poster}`} className="hover:underline">{getDisplayAddressShort(post.poster, postersRef.current[post.poster])}</Link></>}
                 {` · ${getDisplayTimeAgo(post.timestamp)} · `}
-                <button type="button" className="cursor-pointer text-link hover:underline" onClick={() => revealed ? concealPostHandler(postId) : revealPostHandler(postId)}>{revealed ? 'Hide' : 'Show'}</button>
+                {canRevealHidden || revealed
+                    ? <button type="button" className="cursor-pointer text-link hover:underline" onClick={() => revealed ? concealPostHandler(postId) : revealPostHandler(postId)}>{revealed ? 'Hide' : 'Show'}</button>
+                    : showNeedsProofNotice}
             </p>
             {revealed && <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
                 {loading ? <p className="text-[13px] text-ink-muted">Loading…</p> : <p className="text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(post.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}

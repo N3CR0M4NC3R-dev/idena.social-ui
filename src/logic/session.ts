@@ -1,13 +1,16 @@
 import { sha3_256 } from 'js-sha3';
+import { zeroAddress } from '../App.exports';
 import type { RpcClient } from './asyncUtils';
 import type { SessionKey } from './signedTx';
-import { decryptAESGCM, extractPubkeyAddressFromPrivateKey } from './utils';
+import { decryptAESGCM, extractPubkeyAddressFromPrivateKey, isValidAddress } from './utils';
 
 // Who you're logged in as, and how your transactions are signed:
 // - 'key': with your encrypted private key and password. This browser signs, and sends through a restricted node.
 // - 'rpc': with your own node, which signs with its key (its coinbase address). The node needs full access.
+// - 'address': with your address only. Each transaction opens unsigned in the Idena Web App, where you sign and send it.
+//   Nothing proves you own the address, and there's no key to encrypt or decrypt messages with.
 // - 'none': logged out, browsing only.
-export type LoginMethod = 'none' | 'key' | 'rpc';
+export type LoginMethod = 'none' | 'key' | 'rpc' | 'address';
 
 // What the node in use allows: 'full' signs transactions itself (dna_getCoinbaseAddr answers), 'restricted' doesn't.
 export type NodeAccess = 'checking' | 'restricted' | 'full' | 'unavailable';
@@ -15,10 +18,12 @@ export type NodeAccess = 'checking' | 'restricted' | 'full' | 'unavailable';
 export type Session =
     | { loginMethod: 'none' }
     | { loginMethod: 'key', address: string, key: SessionKey }
-    | { loginMethod: 'rpc', address: string, nodeUrl: string, nodeKey: string };
+    | { loginMethod: 'rpc', address: string, nodeUrl: string, nodeKey: string }
+    | { loginMethod: 'address', address: string, webAppUrl: string };
 
 export const defaultNodeUrl = 'https://restricted.idena.io';
 export const defaultNodeApiKey = 'idena-restricted-node-key';
+export const defaultWebAppUrl = 'https://app.idena.io';
 
 // Where the session is kept: in localStorage when you chose to stay logged in, otherwise in sessionStorage (this tab
 // only, so the app's own reloads keep you logged in). The same keys in either.
@@ -28,10 +33,13 @@ const ENCRYPTED_KEY = 'encryptedPrivateKey';
 const PASSWORD = 'password';
 const LOGIN_NODE_URL = 'loginNodeUrl';
 const LOGIN_NODE_KEY = 'loginNodeKey';
-// The node the app browses with, logged in with a private key (which sends through it). Logged out, it's the default.
+// The node the app browses with, logged in with a private key (which sends through it) or with your address. Logged
+// out, it's the default.
 const NODE_URL = 'nodeUrl';
 const NODE_KEY = 'nodeKey';
-const SESSION_KEYS = [LOGIN_METHOD, LOGIN_ADDRESS, ENCRYPTED_KEY, PASSWORD, LOGIN_NODE_URL, LOGIN_NODE_KEY, NODE_URL, NODE_KEY];
+// The Idena Web App that signs, logged in with your address. Not 'webAppUrl': that's a legacy key, removed at startup.
+const WEB_APP_URL = 'loginWebAppUrl';
+const SESSION_KEYS = [LOGIN_METHOD, LOGIN_ADDRESS, ENCRYPTED_KEY, PASSWORD, LOGIN_NODE_URL, LOGIN_NODE_KEY, NODE_URL, NODE_KEY, WEB_APP_URL];
 
 // sessionStorage only.
 const LOGIN_NOTICE = 'loginNotice';
@@ -62,13 +70,17 @@ export const removeStaleSessionData = (local: Storage = localStorage) => {
 
 export const readBrowsingNode = (local: Storage = localStorage, tab: Storage = sessionStorage) => {
     const store = getSessionStore(local, tab);
-    const loggedInWithKey = store.getItem(LOGIN_METHOD) === 'key';
+    const loginMethod = store.getItem(LOGIN_METHOD);
+    const choseNode = loginMethod === 'key' || loginMethod === 'address';
 
     return {
-        nodeUrl: (loggedInWithKey && store.getItem(NODE_URL)) || defaultNodeUrl,
-        nodeKey: (loggedInWithKey && store.getItem(NODE_KEY)) || defaultNodeApiKey,
+        nodeUrl: (choseNode && store.getItem(NODE_URL)) || defaultNodeUrl,
+        nodeKey: (choseNode && store.getItem(NODE_KEY)) || defaultNodeApiKey,
     };
 };
+
+// An address you can log in with: 0x and 40 hex digits, and not the zero address.
+export const isLoginAddress = (address: string) => isValidAddress(address) && address.toLowerCase() !== zeroAddress;
 
 export const readSession = (local: Storage = localStorage, tab: Storage = sessionStorage): Session => {
     const store = getSessionStore(local, tab);
@@ -89,6 +101,10 @@ export const readSession = (local: Storage = localStorage, tab: Storage = sessio
         if (address && key.encryptedPrivateKey && key.password) {
             return { loginMethod, address, key };
         }
+    }
+
+    if (loginMethod === 'address' && isLoginAddress(address)) {
+        return { loginMethod, address, webAppUrl: store.getItem(WEB_APP_URL) || defaultWebAppUrl };
     }
 
     return { loginMethod: 'none' };
@@ -120,8 +136,18 @@ const startSession = (stayLoggedIn: boolean, local: Storage, tab: Storage) => {
     return stayLoggedIn ? local : tab;
 };
 
+type BrowsingNode = { nodeUrl: string, nodeKey: string };
+
+// The default node isn't stored, so a change of default reaches everyone who didn't choose another.
+const storeBrowsingNode = (store: Storage, node: BrowsingNode) => {
+    if (node.nodeUrl !== defaultNodeUrl || node.nodeKey !== defaultNodeApiKey) {
+        store.setItem(NODE_URL, node.nodeUrl);
+        store.setItem(NODE_KEY, node.nodeKey);
+    }
+};
+
 export const persistKeySession = (
-    { address, key, node, stayLoggedIn }: { address: string, key: SessionKey, node: { nodeUrl: string, nodeKey: string }, stayLoggedIn: boolean },
+    { address, key, node, stayLoggedIn }: { address: string, key: SessionKey, node: BrowsingNode, stayLoggedIn: boolean },
     local: Storage = localStorage,
     tab: Storage = sessionStorage,
 ) => {
@@ -131,11 +157,23 @@ export const persistKeySession = (
     store.setItem(LOGIN_ADDRESS, address);
     store.setItem(ENCRYPTED_KEY, key.encryptedPrivateKey);
     store.setItem(PASSWORD, key.password);
+    storeBrowsingNode(store, node);
+};
 
-    // The default node isn't stored, so a change of default reaches everyone who didn't choose another.
-    if (node.nodeUrl !== defaultNodeUrl || node.nodeKey !== defaultNodeApiKey) {
-        store.setItem(NODE_URL, node.nodeUrl);
-        store.setItem(NODE_KEY, node.nodeKey);
+// The address is kept as typed. Like the default node, the default Web App isn't stored.
+export const persistAddressSession = (
+    { address, node, webAppUrl, stayLoggedIn }: { address: string, node: BrowsingNode, webAppUrl: string, stayLoggedIn: boolean },
+    local: Storage = localStorage,
+    tab: Storage = sessionStorage,
+) => {
+    const store = startSession(stayLoggedIn, local, tab);
+
+    store.setItem(LOGIN_METHOD, 'address');
+    store.setItem(LOGIN_ADDRESS, address);
+    storeBrowsingNode(store, node);
+
+    if (webAppUrl !== defaultWebAppUrl) {
+        store.setItem(WEB_APP_URL, webAppUrl);
     }
 };
 
@@ -157,7 +195,7 @@ export const updateSessionAddress = (address: string, local: Storage = localStor
     getSessionStore(local, tab).setItem(LOGIN_ADDRESS, address);
 };
 
-// Logs out: the session is removed, with its key, password and nodes. When the app logged you out (manual false),
+// Logs out: the session is removed, with its key, password, nodes and Web App. When the app logged you out (manual false),
 // your node's URL and API key, and whether you stayed logged in, are kept for this tab only, to fill in the login page.
 // A session of another account kept in the other store stays: other tabs may be using it.
 export const endSession = ({ manual }: { manual: boolean }, local: Storage = localStorage, tab: Storage = sessionStorage) => {
@@ -222,7 +260,7 @@ export const takeLoginNotice = (tab: Storage = sessionStorage) => {
 };
 
 // An http(s) URL without its query, hash or trailing slashes; null when it isn't one.
-export const normalizeNodeUrl = (value: string) => {
+export const normalizeUrl = (value: string) => {
     try {
         const url = new URL(value.trim());
         if (url.protocol !== 'https:' && url.protocol !== 'http:') {
@@ -267,8 +305,8 @@ export const checkNodeAnswers = async (rpcClient: RpcClient): Promise<{ error?: 
     return {};
 };
 
-// Checks a node can carry transactions signed with a private key: it answers, isn't syncing, and is restricted (it has
-// no coinbase address of its own to sign with).
+// Checks a node can carry a login with a private key or an address: it answers, isn't syncing, and is restricted (it
+// has no coinbase address of its own to sign with). A node with full access is for logging in with it.
 export const checkRestrictedNode = async (rpcClient: RpcClient): Promise<{ error?: string }> => {
     const answers = await checkNodeAnswers(rpcClient);
 
@@ -279,7 +317,7 @@ export const checkRestrictedNode = async (rpcClient: RpcClient): Promise<{ error
     const { result: coinbase } = await rpcClient('dna_getCoinbaseAddr', [], true);
 
     if (coinbase) {
-        return { error: `This node has full access, and logging in with a private key needs a restricted node, such as ${defaultNodeUrl}. To use this node, log in with it on the "With your own node" tab.` };
+        return { error: `This node has full access, and logging in with a private key or address needs a restricted node, such as ${defaultNodeUrl}. To use this node, log in with it on the "Own node" tab.` };
     }
 
     return {};

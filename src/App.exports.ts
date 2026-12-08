@@ -27,6 +27,10 @@ export const discussPrefix = 'discuss:';
 export const messagePrefix = 'message:';
 export const zeroAddress = '0x0000000000000000000000000000000000000000';
 export const termsOfServiceUrl = '/terms-of-service.html';
+// Shown on the message pages when you're logged in with your address.
+// In place of Show on hidden posts, for a moderator logged in with their address: that login doesn't prove they own it.
+export const showNeedsProofNotice = 'Log in with your private key or node to show it.';
+export const messagesNeedKeyNotice = 'Messages need your private key, to encrypt and decrypt them. Log in with your private key or your own node to use them.';
 export const SET_NEW_POSTS_ADDED_DELAY = 20;
 
 export const initDomSettings = { textOverflowHidden: true, repliesHidden: true, replyInputHidden: true, showMaxReplies: 5 };

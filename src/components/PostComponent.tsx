@@ -4,7 +4,7 @@ import MediaGalleryComponent from './MediaGalleryComponent';
 import MediaRetryButtonComponent from './MediaRetryButtonComponent';
 import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMessageLines, getProfilePic, getShortDisplayTipAmount, likeEmoji, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
 import { countPostMediaNotShown, MAX_POST_MEDIA_ITEMS } from '../logic/media';
-import { discussPrefix, initDomSettings, initPostOutletDomSettings, initProfileRepliesDomSettings, SET_NEW_POSTS_ADDED_DELAY, type MouseEventLocal, type PostDomSettings } from '../App.exports';
+import { discussPrefix, initDomSettings, initPostOutletDomSettings, initProfileRepliesDomSettings, SET_NEW_POSTS_ADDED_DELAY, showNeedsProofNotice, type MouseEventLocal, type PostDomSettings } from '../App.exports';
 import { useAppContext } from '../AppContext';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useInfiniteScroll } from '../logic/useInfiniteScroll';
@@ -76,6 +76,7 @@ function PostComponent(props: PostComponentProps) {
         postersRef,
         postersAddress,
         moderatorRole,
+        canRevealHidden,
         revealedPostIdsRef,
         revealPostHandler,
         concealPostHandler,
@@ -151,13 +152,13 @@ function PostComponent(props: PostComponentProps) {
     const showAsPlaceholder = isPlaceholder && !isRevealed;
     const placeholderText = (hiddenPost: Post) => getPlaceholderText(getPostHiddenStatus(hiddenPost));
 
-    // A moderator's Show link on a placeholder.
+    // A moderator's Show link on a placeholder; logged in with their address, what Show needs instead.
     const renderShowLink = (hiddenPost: Post) => moderatorRole && <>
         {' · '}
-        <button type="button" className="cursor-pointer text-link hover:underline" onClick={(e) => {
+        {canRevealHidden ? <button type="button" className="cursor-pointer text-link hover:underline" onClick={(e) => {
             e.stopPropagation();
             revealPostHandler(hiddenPost.postId);
-        }}>Show</button>
+        }}>Show</button> : showNeedsProofNotice}
     </>;
 
     // What a revealed hidden post shows in place of its actions: it's hidden from others, and what can be done.

@@ -20,6 +20,8 @@ type ModalModerationComponentProps = {
     profileActivityPostIds: (address: string) => string[],
     // Yours: stakers vouch and revoke from the Moderate panel.
     moderatorRole?: ModeratorRole,
+    // Logged in with your address: each transaction opens in the Idena Web App, to be signed there.
+    signsInWebApp: boolean,
     sendModerationCallHandler: (prepared: PreparedModerationCall) => Promise<SentTx>,
     moderationChangedHandler: () => void,
     closeModal: () => void,
@@ -69,6 +71,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         postsRef,
         profileActivityPostIds,
         moderatorRole,
+        signsInWebApp,
         sendModerationCallHandler,
         moderationChangedHandler,
         closeModal,
@@ -84,6 +87,12 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
     const [status, setStatus] = useState<Status>();
     const [busy, setBusy] = useState(false);
     const [done, setDone] = useState(false);
+    // Signing in the Web App, a batch's next transaction waits for a click (see submit).
+    const [nextChunk, setNextChunk] = useState<number>();
+    // Stops waiting for a transaction opened in the Web App, which may never be signed.
+    const stopWaitingRef = useRef<AbortController>(undefined);
+    // Nothing in the sheet changes while it acts, or between a batch's transactions.
+    const locked = busy || done || nextChunk !== undefined;
     const [otherReason, setOtherReason] = useState(false);
     const reasonInputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -164,6 +173,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         setDone(false);
         setPreview(undefined);
         setStatus(undefined);
+        setNextChunk(undefined);
     };
 
     // Checks, sends and waits for one call; returns whether the contract shows it.
@@ -185,11 +195,18 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
 
         setStatus({
             text: `${prefix}Waiting for confirmation…`,
-            detail: 'Sent. It confirms when it reaches a block, usually within a minute. This window unlocks then.',
+            detail: signsInWebApp
+                ? 'Sign the transaction in the Idena Web App tab. It confirms when it reaches a block, and this window unlocks then.'
+                : 'Sent. It confirms when it reaches a block, usually within a minute. This window unlocks then.',
             pending: true,
         });
 
-        const result = await waitForModerationCall(rpcClient, call, sent);
+        stopWaitingRef.current = new AbortController();
+        const result = await waitForModerationCall(rpcClient, call, sent, stopWaitingRef.current.signal);
+        if (result.stopped) {
+            setStatus({ text: `${prefix}Stopped waiting. If you signed it, it still goes through, and shows once it's in a block.` });
+            return false;
+        }
         if (!result.applied) {
             setStatus({ text: `${prefix}${result.error ?? 'Not confirmed.'}`, error: true });
             return false;
@@ -200,11 +217,21 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         return true;
     };
 
-    const submit = async () => {
+    const submit = async (fromChunk = 0) => {
         setBusy(true);
+        setNextChunk(undefined);
 
         const chunks = current.kind === 'batchHide' ? batchChunks.length : 1;
-        for (let chunk = 0; chunk < chunks; chunk++) {
+        for (let chunk = fromChunk; chunk < chunks; chunk++) {
+            // The Web App opens in a tab, which browsers only allow right after a click: the next transaction waits
+            // for one.
+            if (signsInWebApp && chunk > fromChunk) {
+                setStatus({ text: `Transaction ${chunk} of ${chunks} done.` });
+                setNextChunk(chunk);
+                setBusy(false);
+                return;
+            }
+
             const call = getCall(reason.trim(), chunk);
             if (!call || !await runCall(call, chunks > 1 ? `Transaction ${chunk + 1} of ${chunks}: ` : '')) {
                 setBusy(false);
@@ -285,7 +312,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         <span className="block font-bold">{kind === 'unban' || kind === 'restore' || kind === 'batchHide' ? 'Reason (optional)' : isReport ? 'Why?' : 'Reason'}</span>
         <div className="mt-2 flex flex-wrap gap-2">
             {reasonPresets.map((preset) => (
-                <button key={preset} type="button" className={`btn-outline h-8 px-3 text-[13px] ${isPicked(preset) ? 'bg-ink/10' : ''}`} disabled={busy || done} onClick={() => pickReason(preset)}>{preset}</button>
+                <button key={preset} type="button" className={`btn-outline h-8 px-3 text-[13px] ${isPicked(preset) ? 'bg-ink/10' : ''}`} disabled={locked} onClick={() => pickReason(preset)}>{preset}</button>
             ))}
         </div>
         <textarea
@@ -293,7 +320,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
             className="form-field mt-2 block min-h-20 resize-y text-[15px]"
             placeholder={otherReason ? 'What\'s wrong with it?' : undefined}
             value={reason}
-            disabled={busy || done}
+            disabled={locked}
             onChange={(e) => setReason(e.target.value)}
         />
         <p className={`mt-1 text-right text-[13px] ${reasonBytes > maxReasonBytes ? 'text-danger' : 'text-ink-muted'}`}>{reasonBytes} / {maxReasonBytes} bytes</p>
@@ -301,7 +328,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
 
     const feeLine = preview && !preview.error && <p className="text-[13px] text-ink-muted">{`Max fee ${preview.maxFee.toDecimalPlaces(2, 0)} iDNA: only the gas used is charged.`}</p>;
 
-    const actionDisabled = busy || done || !preview || !!preview.error || reasonBytes > maxReasonBytes || (kind === 'ban' && !epochsValid) || (isReport && !reason.trim());
+    const actionDisabled = nextChunk !== undefined ? busy : busy || done || !preview || !!preview.error || reasonBytes > maxReasonBytes || (kind === 'ban' && !epochsValid) || (isReport && !reason.trim());
 
     const actionRow = (label: string) => <div className="mt-4 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
         {status?.pending ? <div role="status" className="flex w-full items-center gap-3 rounded-2xl bg-surface px-4 py-3">
@@ -312,8 +339,9 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
             </div>
         </div> : status ? <p className={`mr-auto text-[13px] ${status.error ? 'text-danger' : 'text-ink-muted'}`}>{status.text}</p> : preview?.error ? <p className="mr-auto text-[13px] text-danger">{preview.error}</p> : null}
         {!preview && !status && <p className="mr-auto text-[13px] text-ink-muted">Checking…</p>}
+        {status?.pending && signsInWebApp && <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={() => stopWaitingRef.current?.abort()}>Stop waiting</button>}
         <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={busy} onClick={closeModal}>{done ? 'Close' : 'Cancel'}</button>
-        {!done && <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={actionDisabled} onClick={submit}>{label}</button>}
+        {!done && <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={actionDisabled} onClick={() => submit(nextChunk)}>{nextChunk !== undefined ? `Sign transaction ${nextChunk + 1} of ${batchChunks.length}` : label}</button>}
     </div>;
 
     const renderModerate = () => {
@@ -403,13 +431,13 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
                 {DURATIONS.map((option) => (
                     <div key={option.key} className="flex flex-row items-center gap-3 py-1">
                         <div className="group grid size-5 flex-none grid-cols-1">
-                            <input id={`ban-duration-${option.key}`} type="radio" name="banDuration" checked={durationKey === option.key} disabled={busy || done} onChange={() => setDurationKey(option.key)} className={radioClassName} />
+                            <input id={`ban-duration-${option.key}`} type="radio" name="banDuration" checked={durationKey === option.key} disabled={locked} onChange={() => setDurationKey(option.key)} className={radioClassName} />
                             <RadioCheckMark />
                         </div>
                         <label htmlFor={`ban-duration-${option.key}`} className="cursor-pointer text-[15px]/5">
                             {option.key === 'next' ? `Until the next validation${nextValidation && epoch !== undefined ? ` (${new Date(nextValidation).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })})` : ''}` : option.label}
                         </label>
-                        {option.key === 'custom' && durationKey === 'custom' && <input className="form-field h-9 w-28 text-[15px]" inputMode="numeric" placeholder="epochs" value={customEpochs} disabled={busy || done} onChange={(e) => setCustomEpochs(e.target.value.replace(/\D/g, ''))} />}
+                        {option.key === 'custom' && durationKey === 'custom' && <input className="form-field h-9 w-28 text-[15px]" inputMode="numeric" placeholder="epochs" value={customEpochs} disabled={locked} onChange={(e) => setCustomEpochs(e.target.value.replace(/\D/g, ''))} />}
                     </div>
                 ))}
             </div>
@@ -489,7 +517,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
             {reasonField}
             <p className="mt-2 text-[13px] text-ink-muted">These posts stay hidden after the account is unbanned. The reason is stored with every post, so a shorter one costs less: the account's ban already says why.</p>
             {feeLine}
-            {batchChunks.length > 1 && <p className="text-[13px] text-ink-muted">That's for the first transaction: each is checked and signed in turn.</p>}
+            {batchChunks.length > 1 && <p className="text-[13px] text-ink-muted">{signsInWebApp ? 'That\'s for the first transaction: each is checked and signed in turn, with a click to open the next in the Idena Web App.' : 'That\'s for the first transaction: each is checked and signed in turn.'}</p>}
             {actionRow(`Hide ${plural(count, 'post')}`)}
         </>);
     };

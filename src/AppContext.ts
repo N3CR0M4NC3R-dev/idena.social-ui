@@ -30,8 +30,13 @@ export type AppContextValue = {
 
     // session
     loginMethod: LoginMethod,
-    // Logged in, and the login checked: you can post, message and moderate.
+    // Logged in, and the login checked: you can post, message and moderate. Logged in with your address, there's
+    // nothing to check: it's true at once, but proves nothing, and there's no key for messages (canUseMessages).
     sessionVerified: boolean,
+    // Logged in with a key, yours or your node's, that messages are encrypted and decrypted with.
+    canUseMessages: boolean,
+    // Logged in with your address: the Idena Web App your transactions open in, to be signed.
+    webAppUrl: string,
     // Why you were logged out, if the app did it.
     loginNotice: string,
     logoutHandler: () => void,
@@ -94,6 +99,8 @@ export type AppContextValue = {
 
     // moderation
     moderatorRole: ModeratorRole | undefined,
+    // A moderator whose login proves they own the address can show hidden posts: not one logged in with an address.
+    canRevealHidden: boolean,
     handleOpenModerationSheet: (e: MouseEventLocal | undefined, request: ModerationRequest) => void,
     revealedPostIdsRef: RefObject<Set<string>>,
     revealPostHandler: (postId: string) => Promise<void>,

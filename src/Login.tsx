@@ -5,7 +5,7 @@ import PageHeaderComponent from './components/PageHeaderComponent';
 import AccountComponent from './components/AccountComponent';
 import { getRpcClient } from './logic/asyncUtils';
 import { clearBlocksCapturedRange } from './logic/blocksCapturedStore';
-import { checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, normalizeNodeUrl, persistKeySession, persistNodeSession, readLoginPrefill } from './logic/session';
+import { checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, isLoginAddress, normalizeUrl, persistAddressSession, persistKeySession, persistNodeSession, readLoginPrefill } from './logic/session';
 
 const checkboxClassName = 'col-start-1 row-start-1 cursor-pointer appearance-none rounded border-2 border-line-strong bg-transparent checked:bg-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:border-line disabled:bg-surface disabled:checked:bg-surface forced-colors:appearance-auto';
 
@@ -23,20 +23,35 @@ function CheckboxRow({ id, label, checked, disabled, onChange, describedBy }: { 
     );
 }
 
+// A section a tab's form keeps closed until you open it: the node, and for an address login the Web App too.
+function AdvancedSettings({ id, open, onToggle, children }: { id: string, open: boolean, onToggle: () => void, children: React.ReactNode }) {
+    return (<>
+        <button type="button" aria-expanded={open} aria-controls={id} className="flex cursor-pointer flex-row items-center gap-1 self-start text-[15px]/5 font-bold" onClick={onToggle}>
+            Advanced Settings
+            <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className={`size-5 text-ink-muted ${open ? 'rotate-180' : ''}`}>
+                <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
+            </svg>
+        </button>
+        {open && <div id={id} className="flex flex-col gap-3">{children}</div>}
+    </>);
+}
+
 // Where to go once logged in: the page that sent you here, if it's one of this app's.
 const getReturnPath = (state: unknown) => {
     const from = (state as { from?: unknown } | null)?.from;
     return typeof from === 'string' && from.startsWith('/') && !from.startsWith('//') && !from.startsWith('/login') ? from : '/';
 };
 
-type LoginTab = 'key' | 'node';
+type LoginTab = 'key' | 'node' | 'address';
 
 const LOGIN_TABS: { id: LoginTab, label: string }[] = [
-    { id: 'key', label: 'With your private key' },
-    { id: 'node', label: 'With your own node' },
+    { id: 'key', label: 'Private key' },
+    { id: 'node', label: 'Own node' },
+    { id: 'address', label: 'Address' },
 ];
 
 const NODE_URL_ERROR = 'Enter the node\'s URL, starting with https:// or http://.';
+const WEB_APP_URL_ERROR = 'Enter the Web App\'s URL, starting with https:// or http://.';
 
 // A client for checking a node before the app switches to it.
 const getCheckingRpcClient = ({ nodeUrl, nodeKey }: { nodeUrl: string, nodeKey: string }) => getRpcClient({ idenaNodeUrl: nodeUrl, idenaNodeApiKey: nodeKey }, () => undefined);
@@ -52,6 +67,7 @@ function Login() {
         nodeAccess,
         nodeUrl,
         nodeKey,
+        webAppUrl,
         postersAddress,
         postersRef,
     } = useAppContext();
@@ -66,7 +82,8 @@ function Login() {
     const [password, setPassword] = useState('');
     const [keyError, setKeyError] = useState('');
 
-    // The node you browse with, which also carries what you sign with your key: the default restricted node unless changed.
+    // The node you browse with, which also carries what you sign with your key: the default restricted node unless
+    // changed. One choice for the key and address tabs.
     const [inputBrowseUrl, setInputBrowseUrl] = useState(defaultNodeUrl);
     const [inputBrowseKey, setInputBrowseKey] = useState(defaultNodeApiKey);
     const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -75,11 +92,17 @@ function Login() {
     const [inputNodeKey, setInputNodeKey] = useState(prefill.nodeKey);
     const [nodeError, setNodeError] = useState('');
 
-    const [busy, setBusy] = useState<'' | 'key' | 'node'>('');
+    const [inputAddress, setInputAddress] = useState('');
+    // The Idena Web App you sign with, logged in with your address.
+    const [inputWebAppUrl, setInputWebAppUrl] = useState(defaultWebAppUrl);
+    const [addressAdvancedOpen, setAddressAdvancedOpen] = useState(false);
+    const [addressError, setAddressError] = useState('');
 
-    const browseUrl = normalizeNodeUrl(inputBrowseUrl);
+    const [busy, setBusy] = useState<'' | 'key' | 'node' | 'address'>('');
+
+    const browseUrl = normalizeUrl(inputBrowseUrl);
     const browseNode = browseUrl ? { nodeUrl: browseUrl, nodeKey: inputBrowseKey.trim() } : undefined;
-    const browseNodeChanged = (browseUrl ?? inputBrowseUrl.trim()) !== (normalizeNodeUrl(nodeUrl) ?? nodeUrl) || inputBrowseKey.trim() !== nodeKey;
+    const browseNodeChanged = (browseUrl ?? inputBrowseUrl.trim()) !== (normalizeUrl(nodeUrl) ?? nodeUrl) || inputBrowseKey.trim() !== nodeKey;
     const browseNodeIsDefault = browseUrl === defaultNodeUrl && inputBrowseKey.trim() === defaultNodeApiKey;
 
     // The app starts again logged in, on the page that sent you here.
@@ -124,8 +147,42 @@ function Login() {
         setInputBrowseKey(defaultNodeApiKey);
     };
 
+    const submitAddress = async () => {
+        const address = inputAddress.trim();
+
+        if (!isLoginAddress(address)) {
+            setAddressError('Enter your address: 0x and 40 hex characters.');
+            return;
+        }
+
+        const signWith = normalizeUrl(inputWebAppUrl);
+
+        if (!browseNode || !signWith) {
+            setAddressError(browseNode ? WEB_APP_URL_ERROR : NODE_URL_ERROR);
+            setAddressAdvancedOpen(true);
+            return;
+        }
+
+        setBusy('address');
+        setAddressError('');
+
+        // The app reads through the node, and builds what you sign in the Web App with it: it must answer, and, as for
+        // a private key, be restricted.
+        const nodeChecked = await checkRestrictedNode(getCheckingRpcClient(browseNode));
+
+        if (nodeChecked.error) {
+            setAddressError(nodeChecked.error);
+            setAddressAdvancedOpen(true);
+            setBusy('');
+            return;
+        }
+
+        persistAddressSession({ address, node: browseNode, webAppUrl: signWith, stayLoggedIn });
+        finishLogin();
+    };
+
     const submitNode = async () => {
-        const url = normalizeNodeUrl(inputNodeUrl);
+        const url = normalizeUrl(inputNodeUrl);
 
         if (!url) {
             setNodeError(NODE_URL_ERROR);
@@ -150,9 +207,28 @@ function Login() {
 
     // The node in use, while it's still the one typed in, if it can't carry a key login: said before you try.
     const browseNodeHint = browseNodeChanged ? ''
-        : nodeAccess === 'full' ? `This node has full access, so it can't carry a private key login. Enter a restricted node, such as ${defaultNodeUrl}, or log in with this one on the "With your own node" tab.`
+        : nodeAccess === 'full' ? `This node has full access, so it can't carry a private key or address login. Enter a restricted node, such as ${defaultNodeUrl}, or log in with this one on the "Own node" tab.`
             : nodeAccess === 'unavailable' ? `This node isn't answering. Enter another, such as ${defaultNodeUrl}.`
                 : '';
+
+    // The node you browse with, on the key and address tabs (one of them shows at a time).
+    const browseNodeFields = (<>
+        <div className="flex flex-row items-baseline justify-between gap-3">
+            <span className="text-[15px]/5 font-bold">Node</span>
+            {!browseNodeIsDefault && <button type="button" className="cursor-pointer text-[13px] text-link hover:underline disabled:cursor-default disabled:no-underline" disabled={!!busy} onClick={fillDefaultBrowseNode}>Use the default node</button>}
+        </div>
+        <p className="-mt-2 text-[13px] text-ink-muted">{`A restricted node, such as ${defaultNodeUrl}.`}</p>
+        <label className="flex flex-col gap-1">
+            <span className="text-[13px] text-ink-muted">RPC URL</span>
+            <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputBrowseUrl} onChange={(e) => setInputBrowseUrl(e.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1">
+            <span className="text-[13px] text-ink-muted">API key</span>
+            <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputBrowseKey} onChange={(e) => setInputBrowseKey(e.target.value)} />
+        </label>
+    </>);
+
+    const webAppIsDefault = normalizeUrl(inputWebAppUrl) === defaultWebAppUrl;
 
     if (loginMethod !== 'none') {
         return (<>
@@ -162,6 +238,7 @@ function Login() {
                     ? <AccountComponent address={postersAddress} poster={postersRef.current[postersAddress.toLowerCase()]} loginMethod={loginMethod} onLogout={logoutHandler} variant="card" />
                     : <p className="text-[15px] text-ink-muted">Checking your login…</p>}
                 {loginMethod === 'key' && <p className="text-[13px] text-ink-muted">{`Your transactions go through ${nodeUrl}, which the app also browses with. To use another node, log out and log in again with it.`}</p>}
+                {loginMethod === 'address' && <p className="text-[13px] text-ink-muted">{`The app browses with ${nodeUrl}, and your transactions open in ${webAppUrl}, where you sign them. To use others, log out and log in again with them.`}</p>}
             </section>
         </>);
     }
@@ -199,27 +276,9 @@ function Login() {
                     <p id="stayLoggedInKeyNote" className="pl-8 text-[13px] text-ink-muted">Saves your encrypted key and password in this browser until you log out. Only do this on your own device, with an account holding small amounts of iDNA. Otherwise, you're logged out when you close this tab.</p>
                 </div>
                 <div className="flex flex-col gap-3">
-                    <button type="button" aria-expanded={advancedOpen} aria-controls="login-advanced" className="flex cursor-pointer flex-row items-center gap-1 self-start text-[15px]/5 font-bold" onClick={() => setAdvancedOpen(!advancedOpen)}>
-                        Advanced Settings
-                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className={`size-5 text-ink-muted ${advancedOpen ? 'rotate-180' : ''}`}>
-                            <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-                        </svg>
-                    </button>
-                    {advancedOpen && <div id="login-advanced" className="flex flex-col gap-3">
-                        <div className="flex flex-row items-baseline justify-between gap-3">
-                            <span className="text-[15px]/5 font-bold">Node</span>
-                            {!browseNodeIsDefault && <button type="button" className="cursor-pointer text-[13px] text-link hover:underline disabled:cursor-default disabled:no-underline" disabled={!!busy} onClick={fillDefaultBrowseNode}>Use the default node</button>}
-                        </div>
-                        <p className="-mt-2 text-[13px] text-ink-muted">{`A restricted node, such as ${defaultNodeUrl}.`}</p>
-                        <label className="flex flex-col gap-1">
-                            <span className="text-[13px] text-ink-muted">RPC URL</span>
-                            <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputBrowseUrl} onChange={(e) => setInputBrowseUrl(e.target.value)} />
-                        </label>
-                        <label className="flex flex-col gap-1">
-                            <span className="text-[13px] text-ink-muted">API key</span>
-                            <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputBrowseKey} onChange={(e) => setInputBrowseKey(e.target.value)} />
-                        </label>
-                    </div>}
+                    <AdvancedSettings id="login-advanced" open={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>
+                        {browseNodeFields}
+                    </AdvancedSettings>
                     {browseNodeHint && <p className="text-[13px] text-danger">{browseNodeHint}</p>}
                 </div>
                 {keyError && <p className="text-[13px] text-danger">{keyError}</p>}
@@ -227,7 +286,8 @@ function Login() {
                     <button type="submit" className="btn-primary h-9 px-4 text-[15px]" disabled={!!busy}>{busy === 'key' ? 'Logging in…' : 'Log in'}</button>
                 </div>
             </form>
-        </section> : <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-node" className="flex flex-col gap-3 border-b border-line px-4 py-4">
+        </section> : tab === 'node' ? <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-node" className="flex flex-col gap-3 border-b border-line px-4 py-4">
+            <p className="text-[15px]/5">No node? Download at <a className="text-link hover:underline" href="https://idena.io/download" target="_blank" rel="noopener noreferrer">idena.io/download</a></p>
             <p className="text-[13px] text-ink-muted">{`A node you run, with its API key. It signs your transactions with its own address, and stores media of up to 900 KB on IPFS. When you log out, the app goes back to browsing with ${defaultNodeUrl}.`}</p>
             <form className="flex flex-col gap-3" onSubmit={(e) => {
                 e.preventDefault();
@@ -248,6 +308,41 @@ function Login() {
                 {nodeError && <p className="text-[13px] text-danger">{nodeError}</p>}
                 <div>
                     <button type="submit" className="btn-primary h-9 px-4 text-[15px]" disabled={!!busy}>{busy === 'node' ? 'Logging in…' : 'Log in'}</button>
+                </div>
+            </form>
+        </section> : <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-address" className="flex flex-col gap-3 border-b border-line px-4 py-4">
+            <p className="text-[15px]/5">No account? Get one at <a className="text-link hover:underline" href="https://app.idena.io" target="_blank" rel="noopener noreferrer">app.idena.io</a></p>
+            <p className="text-[13px] text-ink-muted">Your address, without your key. The app browses with the node set under Advanced Settings, and each transaction opens in a new tab in the Idena Web App set there, for you to sign. Allow pop-ups for this site. Messages aren't available, as they need your private key, and media in posts are limited to 5 KB.</p>
+            <form className="flex flex-col gap-3" onSubmit={(e) => {
+                e.preventDefault();
+                submitAddress();
+            }}>
+                <label className="flex flex-col gap-1">
+                    <span className="text-[13px] text-ink-muted">Address</span>
+                    <input className="form-field text-[15px]" placeholder="0x…" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputAddress} onChange={(e) => setInputAddress(e.target.value)} />
+                </label>
+                <div className="flex flex-col gap-1">
+                    <CheckboxRow id="stayLoggedInAddress" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInAddressNote" />
+                    <p id="stayLoggedInAddressNote" className="pl-8 text-[13px] text-ink-muted">Saves your address and settings in this browser until you log out. Otherwise, you're logged out when you close this tab.</p>
+                </div>
+                <div className="flex flex-col gap-3">
+                    <AdvancedSettings id="login-advanced-address" open={addressAdvancedOpen} onToggle={() => setAddressAdvancedOpen(!addressAdvancedOpen)}>
+                        {browseNodeFields}
+                        <div className="flex flex-row items-baseline justify-between gap-3">
+                            <span className="text-[15px]/5 font-bold">Web App</span>
+                            {!webAppIsDefault && <button type="button" className="cursor-pointer text-[13px] text-link hover:underline disabled:cursor-default disabled:no-underline" disabled={!!busy} onClick={() => setInputWebAppUrl(defaultWebAppUrl)}>Use the default Web App</button>}
+                        </div>
+                        <p className="-mt-2 text-[13px] text-ink-muted">{`The Idena Web App you sign with, such as ${defaultWebAppUrl}.`}</p>
+                        <label className="flex flex-col gap-1">
+                            <span className="text-[13px] text-ink-muted">URL</span>
+                            <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputWebAppUrl} onChange={(e) => setInputWebAppUrl(e.target.value)} />
+                        </label>
+                    </AdvancedSettings>
+                    {browseNodeHint && <p className="text-[13px] text-danger">{browseNodeHint}</p>}
+                </div>
+                {addressError && <p className="text-[13px] text-danger">{addressError}</p>}
+                <div className="mt-3 flex flex-row flex-wrap items-center gap-3">
+                    <button type="submit" className="btn-primary h-9 px-4 text-[15px]" disabled={!!busy}>{busy === 'address' ? 'Logging in…' : 'Log in'}</button>
                 </div>
             </form>
         </section>}
