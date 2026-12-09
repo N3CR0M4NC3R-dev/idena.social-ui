@@ -9,7 +9,7 @@ import ObjectUrlImageComponent from "./components/ObjectUrlImageComponent";
 import PageHeaderComponent from "./components/PageHeaderComponent";
 import { ExternalLinkIcon, FlagIcon, MessagesIcon, SpinnerIcon } from "./components/icons";
 import { keccak256 } from "js-sha3";
-import { useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { describeAddressBanEnd, getAddressBan, isAddressBanned, moderationConfig, type ModeratorRole } from "./logic/moderation";
 
 type ProfileIdentityComponentProps = {
@@ -148,6 +148,7 @@ function Profile() {
     const location = useLocation();
     const subTab = useMatch('/profile/:address/:subTab')?.params.subTab;
     const [editProfileLoading, setEditProfileLoading] = useState(false);
+    const [, forceUpdate] = useReducer((x: number) => x + 1, 0);
 
     const {
         postersRef,
@@ -167,19 +168,37 @@ function Profile() {
 
     const profilePath = `/profile/${encodeURIComponent(address!.toLowerCase())}`;
     const canonicalPath = subTab ? `${profilePath}/${subTab.toLowerCase()}` : profilePath;
-    if (location.pathname !== canonicalPath) {
-        return <Navigate to={canonicalPath} replace />;
-    }
+    const isCanonicalPath = location.pathname === canonicalPath;
 
-    const poster = postersRef.current[address!] ?? {};
-
-    getPosterPromise(
+    const shownPoster = isCanonicalPath ? postersRef.current[address!] : undefined;
+    // Asked on every render: App creates the RPC client after its first one, and a stale poster is fetched again.
+    const posterPromise = isCanonicalPath ? getPosterPromise(
         address!,
         postersRef,
         findPostsWithRef.current === 'indexer-api',
         rpcClientRef.current!,
         indexerApiUrlRef,
-    );
+    ) : undefined;
+
+    // Shows the poster as soon as it's fetched. A failed fetch leaves it as it was, and the next render tries again.
+    useEffect(() => {
+        if (!(posterPromise instanceof Promise)) return;
+
+        let ignore = false;
+        posterPromise.then((fetchedPoster) => {
+            if (!ignore && fetchedPoster !== shownPoster) forceUpdate();
+        }, () => {});
+
+        return () => {
+            ignore = true;
+        };
+    }, [posterPromise]);
+
+    if (!isCanonicalPath) {
+        return <Navigate to={canonicalPath} replace />;
+    }
+
+    const poster = shownPoster ?? {} as Poster;
 
     const posterDisplayAddress = poster.address ? getDisplayAddress(poster.address, poster) : '';
     const isOwnProfile = !!poster.address && poster.address === postersAddress.toLowerCase() && postersAddress !== zeroAddress;

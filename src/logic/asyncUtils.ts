@@ -2,7 +2,7 @@ import Decimal from "decimal.js";
 import imageType from 'image-type';
 import isSvg from 'is-svg';
 import { decrypt, encrypt } from "eciesjs";
-import { calculateMaxFee, cleanDisplayText, dna2num, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, hexToDecimal, isValidLowerCaseAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey, likeEmoji } from "./utils";
+import { calculateMaxFee, cleanDisplayText, dna2num, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, hexToDecimal, isValidAddress, isValidLowerCaseAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey, likeEmoji } from "./utils";
 import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
 // Inlined as a data URL: it stands in for media that failed to load, often because the network is down, so it must load without it.
 import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
@@ -336,6 +336,10 @@ export const getTxWithIdenaIndexerApi = async (indexerApiUrl: string, txHash: st
         return { error };
     }
 };
+
+// An error the indexer answered with, rather than a failed request (thrown, so an Error).
+const isIndexerNoDataFound = (error: unknown) =>
+    !!error && !(error instanceof Error) && (error as { message?: unknown }).message === 'no data found';
 
 export const getAddressWithIndexerApi = async (indexerApiUrl: string, posterAddress: string) => {
     try {
@@ -928,7 +932,14 @@ export const getPosterWithIndexerApi = async (indexerApiUrl: string, posterAddre
         return;
     }
 
-    if (resolvedPromises[0].error) {
+    // The indexer answers "no data found" for an address without a transaction yet, as a new account's: it gets a poster
+    // with no stake, as dna_identity gives one. A malformed address gets the same answer, so its format is checked too.
+    // On a failed request, skip the poster so it is fetched again on its next sighting.
+    const addressNotFound = isIndexerNoDataFound(resolvedPromises[0].error) && isValidAddress(posterAddress);
+
+    if (addressNotFound) {
+        resolvedPromises[0] = { result: { address: posterAddress, stake: '0' } };
+    } else if (resolvedPromises[0].error) {
         return;
     }
 
@@ -946,7 +957,8 @@ export const getPosterWithIndexerApi = async (indexerApiUrl: string, posterAddre
 
     const address = addressRaw.toLowerCase();
 
-    const pubkey = await getPubkeyWithIdenaIndexerApi(indexerApiUrl, posterAddress) ?? '';
+    // Without a transaction, there's none to read the pubkey from.
+    const pubkey = addressNotFound ? '' : await getPubkeyWithIdenaIndexerApi(indexerApiUrl, posterAddress) ?? '';
 
     const [ robohash1, robohash5, { name, bio, picture } ] = await Promise.all([getRobohash(address, '1'), getRobohash(address, '5'), getProfileWithRpc(rpcClient, address)]);
 
