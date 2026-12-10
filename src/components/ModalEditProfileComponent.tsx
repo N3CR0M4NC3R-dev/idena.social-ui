@@ -62,7 +62,7 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
             setName(profile.name);
             setBio(profile.bio);
             setPictureUrl(profile.picture);
-            setPicturePreview(picture);
+            setPicturePreview(picture ?? null);
         })();
 
         return () => {

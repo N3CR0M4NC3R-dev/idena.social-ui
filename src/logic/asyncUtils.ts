@@ -9,7 +9,7 @@ import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
 import type { EventTransaction } from "../App.exports";
 import { keccak256, sha3_256 } from "js-sha3";
 import { cacheTip } from "./tipsStore";
-import { cachePoster, isPosterMissingOrStale } from "./postersStore";
+import { cachePoster, completePoster, isPosterMissingOrStale } from "./postersStore";
 import { cachePost } from "./postsStore";
 import { cacheMessage } from "./messagesStore";
 import { getTopicFromChannelId } from "./topics";
@@ -95,7 +95,10 @@ export type Message = {
     orphaned: boolean,
 };
 
-export type Poster = { address: string, stake: string, age: number, pubkey: string, state: string, name?: string, bio?: string, picture?: File | null, robohash1?: File, robohash5?: File, fetchedAt: number };
+// incomplete: part of the last lookup failed, so it's looked up again sooner (isPosterMissingOrStale).
+export type Poster = { address: string, stake: string, age: number, pubkey: string, state: string, name?: string, bio?: string, picture?: File | null, robohash1?: File, robohash5?: File, fetchedAt: number, incomplete?: boolean };
+// A poster as looked up: a part that failed to load is undefined.
+export type FetchedPoster = Omit<Poster, 'state' | 'age' | 'incomplete'> & { state?: string, age?: number };
 export type Tip = { postId: string, txHash: string, timestamp: number, tipper: string, tipperDetails_atTimeOfTip: { stake: number, state: string, age: number }, amount: number, burnAmount: number };
 export type PostTips = { postId: string, totalAmount: number, tips: string[] };
 
@@ -887,9 +890,10 @@ export const getPosterPromise = (
     const poster = postersRef.current[address];
     // Both fetchers read the profile with the RPC client, which App creates after its first render: fetch on a later one.
     if (rpcClient && isPosterMissingOrStale(poster)) {
-        const posterPromise = ((useIndexer ? getPosterWithIndexerApi(indexerApiUrlRef!.current, address, rpcClient!) : getPosterWithRpc(rpcClient!, address)) as Promise<Poster | undefined>)
-            .then((newPoster) => {
-                if (!newPoster) return postersRef.current[address];
+        const posterPromise = ((useIndexer ? getPosterWithIndexerApi(indexerApiUrlRef!.current, address, rpcClient!) : getPosterWithRpc(rpcClient!, address)) as Promise<FetchedPoster | undefined>)
+            .then((fetchedPoster) => {
+                if (!fetchedPoster) return postersRef.current[address];
+                const newPoster = completePoster(fetchedPoster, postersRef.current[address]);
                 postersRef.current[address] = newPoster;
                 cachePoster(newPoster);
                 return newPoster;
@@ -926,8 +930,8 @@ export const getPosterWithIndexerApi = async (indexerApiUrl: string, posterAddre
 
     const resolvedPromises = await Promise.all([getAddressPromise, getIdentityPromise, getIdentityAgePromise]);
 
-    // Errors below fall back to "Not validated" / age 0, which would get cached: when rate limited, skip the poster so it is
-    // fetched again on its next sighting.
+    // When rate limited, skip the poster, so it is fetched again on its next sighting, rather than looking up all its other
+    // parts for nothing.
     if (resolvedPromises.some(({ error }) => error instanceof IndexerRateLimitedError)) {
         return;
     }
@@ -943,12 +947,14 @@ export const getPosterWithIndexerApi = async (indexerApiUrl: string, posterAddre
         return;
     }
 
+    // The indexer answers "no data found" for an address that has no identity. Another error leaves the state, or the
+    // age (0 for no identity), unknown: undefined, which keeps what was known before (completePoster).
     if (resolvedPromises[1].error) {
-        resolvedPromises[1] = { result: { state: 'Not validated' } };
+        resolvedPromises[1] = { result: { state: isIndexerNoDataFound(resolvedPromises[1].error) ? 'Not validated' : undefined } };
     }
 
     if (resolvedPromises[2].error) {
-        resolvedPromises[2] = { result: 0 };
+        resolvedPromises[2] = { result: undefined };
     }
 
     const { result: { address: addressRaw, stake } } = resolvedPromises[0];
@@ -974,33 +980,48 @@ const PROFILE_BIO_MAX_LINE_BREAKS = 4;
 const PROFILE_PICTURE_MAX_BYTES = 32 * 1024;
 const PROFILE_PICTURE_MAX_SIDE = 256;
 
-// Returns '' when unset ("data is nil") and on a failed read; the poster TTL retries it later.
-export const readProfileMapWithRpc = async (rpcClient: RpcClient, map: string, address: string) => {
+// Returns '' when unset (the node answers "data is nil"), and undefined when the read failed.
+const tryReadProfileMapWithRpc = async (rpcClient: RpcClient, map: string, address: string) => {
     const key = toHexString(new TextEncoder().encode(address.toLowerCase()), true);
-    const { result } = await rpcClient('contract_readMap', [PROFILE_CONTRACT_ADDRESS, map, key, 'string'], true);
+    const { result, error } = await rpcClient('contract_readMap', [PROFILE_CONTRACT_ADDRESS, map, key, 'string'], true);
 
-    return typeof result === 'string' ? result : '';
+    if (typeof result === 'string') return result;
+    return error?.message === 'data is nil' ? '' : undefined;
 };
 
+// Returns '' when unset and on a failed read.
+export const readProfileMapWithRpc = async (rpcClient: RpcClient, map: string, address: string) =>
+    (await tryReadProfileMapWithRpc(rpcClient, map, address)) ?? '';
+
+// A part that couldn't be read is undefined, so that the poster lookup keeps what it knew before (completePoster).
 export const getProfileWithRpc = async (rpcClient: RpcClient, address: string) => {
     const [ name, bio, pictureUrl ] = await Promise.all([
-        readProfileMapWithRpc(rpcClient, 'a:', address),
-        readProfileMapWithRpc(rpcClient, 'b:', address),
-        readProfileMapWithRpc(rpcClient, 'p:', address),
+        tryReadProfileMapWithRpc(rpcClient, 'a:', address),
+        tryReadProfileMapWithRpc(rpcClient, 'b:', address),
+        tryReadProfileMapWithRpc(rpcClient, 'p:', address),
     ]);
     // A banned account's picture isn't downloaded: null, as for no picture. After the ban, the poster TTL fetches it.
-    const picture = isAddressBanned(address) ? null : await getProfilePictureWithRpc(rpcClient, pictureUrl, address);
+    const picture = isAddressBanned(address) ? null
+        : pictureUrl === undefined ? undefined
+            : await getProfilePictureWithRpc(rpcClient, pictureUrl, address);
 
-    return { name: PROFILE_NAME_REGEX.test(name) ? name : '', bio: cleanBio(bio), picture };
+    return {
+        // Tested apart: the regex would accept the string "undefined".
+        name: name === undefined ? undefined : PROFILE_NAME_REGEX.test(name) ? name : '',
+        bio: bio === undefined ? undefined : cleanBio(bio),
+        picture,
+    };
 };
 
 // The idena-profile apps store a still WebP of 256x256 at most 32 KB and refuse to show a larger one. Returns null
-// for no picture, a failed fetch, or one that breaks those rules; the poster TTL retries it later.
-export const getProfilePictureWithRpc = async (rpcClient: RpcClient, pictureUrl: string, address: string) => {
+// for no picture or one that breaks those rules, and undefined when it couldn't be fetched: the node answers "timeout
+// while reading data from ipfs" after about 30 s when it can't find the file, which can be passing.
+export const getProfilePictureWithRpc = async (rpcClient: RpcClient, pictureUrl: string, address: string): Promise<File | null | undefined> => {
     if (!pictureUrl.startsWith('ipfs://')) return null;
 
     const { result } = await rpcClient('ipfs_get', [pictureUrl.slice('ipfs://'.length)], true);
-    if (typeof result !== 'string' || result.length > 2 + 2 * PROFILE_PICTURE_MAX_BYTES) return null;
+    if (typeof result !== 'string') return undefined;
+    if (result.length > 2 + 2 * PROFILE_PICTURE_MAX_BYTES) return null;
 
     const bytes = hexToUint8Array(result);
     const size = getStillWebpSize(bytes);

@@ -161,3 +161,11 @@
         display: none;
     }
 }
+
+/* Safari has no `field-sizing: content`: start auto-growing textareas at their min-height instead of
+   their `rows` height; logic/fieldSizing.ts grows them as the user types. */
+@supports not (field-sizing: content) {
+    textarea.field-sizing-content {
+        height: 0;
+    }
+}
