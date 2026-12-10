@@ -1,6 +1,6 @@
 {
 	"name": "idena.social-ui",
-	"version": "16.1.3",
+	"version": "16.2.0",
 	"type": "module",
 	"scripts": {
 		"dev": "vite",

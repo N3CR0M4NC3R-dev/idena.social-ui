@@ -1,11 +1,12 @@
 import { decryptTextWithPrivateKey, encryptTextWithPrivateKey, type Message } from './asyncUtils';
 import { deleteByOwner, getDb, MESSAGES_STORE } from './db';
+import type { UnlockKey } from './signedTx';
 
 export type StoredMessage = { txHash: string; owner: string; encryptedMessage: string };
 
 let loadedMessagesOwner = '';
 
-export const loadMessagesCache = async (owner: string, encryptedPrivateKey: string, password: string) => {
+export const loadMessagesCache = async (owner: string, unlockKey: UnlockKey) => {
     const messagesOwner = owner.toLowerCase();
 
     if (loadedMessagesOwner === messagesOwner) return;
@@ -22,7 +23,7 @@ export const loadMessagesCache = async (owner: string, encryptedPrivateKey: stri
 
         for (let index = 0; index < records.length; index++) {
             const record = records[index];
-            const stringifiedMessage = await decryptTextWithPrivateKey(record.encryptedMessage, encryptedPrivateKey, password);
+            const stringifiedMessage = await decryptTextWithPrivateKey(record.encryptedMessage, unlockKey);
             const message = JSON.parse(stringifiedMessage);
             // A media file does not survive JSON (it comes back as {}), so the media is fetched again.
             delete message.image;
@@ -40,13 +41,13 @@ export const loadMessagesCache = async (owner: string, encryptedPrivateKey: stri
     return storedMessages;
 };
 
-export const cacheMessage = async (newMessage: Message, owner: string, encryptedPrivateKey: string, password: string) => {
+export const cacheMessage = async (newMessage: Message, owner: string, unlockKey: UnlockKey) => {
     try {
         const db = await getDb();
         if (!db) return;
 
         const stringifiedMessage = JSON.stringify(newMessage);
-        const { encryptedMessage } = await encryptTextWithPrivateKey(stringifiedMessage, encryptedPrivateKey, password);
+        const { encryptedMessage } = await encryptTextWithPrivateKey(stringifiedMessage, unlockKey);
 
         await db.put(MESSAGES_STORE, { txHash: newMessage.txHash, owner, encryptedMessage });
     } catch (error) {

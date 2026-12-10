@@ -7,14 +7,14 @@ import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Ar
 // Inlined as a data URL: it stands in for media that failed to load, often because the network is down, so it must load without it.
 import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
 import type { EventTransaction } from "../App.exports";
-import { keccak256, sha3_256 } from "js-sha3";
+import { keccak256 } from "js-sha3";
 import { cacheTip } from "./tipsStore";
 import { cachePoster, completePoster, isPosterMissingOrStale } from "./postersStore";
 import { cachePost } from "./postsStore";
 import { cacheMessage } from "./messagesStore";
 import { getTopicFromChannelId } from "./topics";
 import { isAddressBanned } from "./moderation";
-import { getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner } from "./signedTx";
+import { getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
 import { ERROR_LOADING_MEDIA_FILE_NAME, getAvMediaType, getMediaKind, sniffMediaFormat, splitPostMedia, withoutMediaDetails } from "./media";
 
 export const breakingChanges = {
@@ -1077,8 +1077,7 @@ export const getRobohash = async (address: string, setNumber: string) => {
 
 export const processMessage = async (
     message: EventTransaction,
-    encryptedPrivateKey: string,
-    password: string,
+    unlockKey: UnlockKey,
     postersAddress: string,
     messagesRef: React.RefObject<Record<string, Message>>,
     thisChannelId: string,
@@ -1120,9 +1119,7 @@ export const processMessage = async (
         return { continued: true };
     }
 
-    const keyData = new Uint8Array(sha3_256.array(password));
-    const myPrivateKey = await decryptAESGCM(encryptedPrivateKey, keyData);
-    const myPrivateKeyBytes = hexToUint8Array(myPrivateKey);
+    const myPrivateKeyBytes = hexToUint8Array(await unlockKey());
 
     const iAmSender = sender === postersAddress.toLowerCase();
 
@@ -1256,7 +1253,7 @@ export const processMessage = async (
         isLike,
     } as Message;
 
-    await cacheMessage(newMessage, postersAddress, encryptedPrivateKey, password);
+    await cacheMessage(newMessage, postersAddress, unlockKey);
 
     return { newMessage };
 };
@@ -1601,8 +1598,7 @@ export const resolveNewTextForPosts = async (
 export const resolveNewTextForMessages = async (
     textPromises: MessagePromise[],
     postersAddress: string,
-    encryptedPrivateKey: string,
-    password: string,
+    unlockKey: UnlockKey,
     messagesRef: React.RefObject<Record<string, Message>>,
 ) => {
     const texts = await Promise.all(textPromises);
@@ -1611,7 +1607,7 @@ export const resolveNewTextForMessages = async (
         // Dropped meanwhile (a like of a like, see deOrphanReplyPosts): not brought back as a record holding only its text.
         if (!messagesRef!.current[id]) continue;
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, messageResolved: true };
-        await cacheMessage(updatedMessage, postersAddress, encryptedPrivateKey, password);
+        await cacheMessage(updatedMessage, postersAddress, unlockKey);
         messagesRef!.current[id] = updatedMessage;
     }
 };
@@ -1633,8 +1629,7 @@ export const resolveNewMediaForPosts = async (
 export const resolveNewMediaForMessages = async (
     mediaPromises: MediaPromise[],
     postersAddress: string,
-    encryptedPrivateKey: string,
-    password: string,
+    unlockKey: UnlockKey,
     messagesRef: React.RefObject<Record<string, Message>>,
 ) => {
     // One message's media failing must not throw: the scan step would then leave all its messages out of their conversations.
@@ -1645,7 +1640,7 @@ export const resolveNewMediaForMessages = async (
         // Dropped meanwhile (a like of a like, see deOrphanReplyPosts): not brought back as a record holding only its media.
         if (!messagesRef!.current[id]) continue;
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, mediaResolved: true };
-        await cacheMessage(updatedMessage, postersAddress, encryptedPrivateKey, password);
+        await cacheMessage(updatedMessage, postersAddress, unlockKey);
         messagesRef!.current[id] = updatedMessage;
     }
 };
@@ -1751,8 +1746,7 @@ export const encryptRecipientsMessage = async (
     media: string[],
     mediaType: string[],
     mediaPassword: string,
-    encryptedPrivateKey: string,
-    password: string,
+    unlockKey: UnlockKey,
     postersRef: React.RefObject<Record<string, Poster>>,
     replyToMessageId?: string,
 ) => {
@@ -1760,7 +1754,7 @@ export const encryptRecipientsMessage = async (
     const rawMessage = JSON.stringify([[postersAddress.toLowerCase(), ...recipients], '', inputText, textPassword, replyToMessageId ?? '', media, mediaType, mediaPassword, []]);
     const rawMessageHash = keccak256(rawMessage);
 
-    const { encryptedMessage, encodedMessage } = await encryptTextWithPrivateKey(rawMessage, encryptedPrivateKey, password);
+    const { encryptedMessage, encodedMessage } = await encryptTextWithPrivateKey(rawMessage, unlockKey);
 
     const message = [encryptedMessage];
 
@@ -1778,19 +1772,17 @@ export const encryptRecipientsMessage = async (
     return { message, rawMessageHash };
 };
 
-export const encryptTextWithPrivateKey = async (text: string, encryptedPrivateKey: string, password: string) => {
+export const encryptTextWithPrivateKey = async (text: string, unlockKey: UnlockKey) => {
     const encodedMessage = new TextEncoder().encode(text);
-    const keyData = new Uint8Array(sha3_256.array(password));
-    const myPrivateKey = await decryptAESGCM(encryptedPrivateKey, keyData);
+    const myPrivateKey = await unlockKey();
     const { pubkey: myPubkey } = extractPubkeyAddressFromPrivateKey(myPrivateKey);
     const myEncryptedMessage = await encrypt(hexToUint8Array(myPubkey), encodedMessage);
     // @ts-ignore: Uint8Array.toBase64 not recognized yet
     return { encryptedMessage: myEncryptedMessage.toBase64(), encodedMessage };
 };
 
-export const decryptTextWithPrivateKey = async (text: string, encryptedPrivateKey: string, password: string) => {
-    const keyData = new Uint8Array(sha3_256.array(password));
-    const myPrivateKey = await decryptAESGCM(encryptedPrivateKey, keyData);
+export const decryptTextWithPrivateKey = async (text: string, unlockKey: UnlockKey) => {
+    const myPrivateKey = await unlockKey();
     const myPrivateKeyBytes = hexToUint8Array(myPrivateKey);
     // @ts-ignore: Uint8Array.fromBase64 not recognized yet
     const encryptedMessage = Uint8Array.fromBase64(text);

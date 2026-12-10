@@ -4,8 +4,6 @@ import { ActivityIcon, BellIcon, HomeIcon, LogInIcon, MessagesIcon, ProfileIcon,
 type MenuComponentProps = {
     // Logged out, the menu has only what you can see without an account, and Log in.
     loggedIn: boolean,
-    // Logged in with your address, there's no key for messages, so no Messages item.
-    showMessages: boolean,
     postersAddress: string,
     unreadNotifications: number,
     unreadMessages: number,
@@ -18,7 +16,6 @@ function MenuComponent(props: MenuComponentProps) {
 
     const {
         loggedIn,
-        showMessages,
         postersAddress,
         unreadNotifications,
         unreadMessages,
@@ -42,7 +39,7 @@ function MenuComponent(props: MenuComponentProps) {
         { to: '/activity', label: 'Activity', Icon: ActivityIcon, active: pathname === '/activity' },
         { to: '/topics', label: 'Topics', Icon: TopicsIcon, active: pathname === '/topics' || pathname.startsWith('/topics/') },
         { to: profilePath, label: 'Profile', Icon: ProfileIcon, active: !!postersAddress && pathname.toLowerCase().startsWith(profilePath.toLowerCase()) },
-        ...(showMessages ? [{ to: '/messages', label: 'Messages', Icon: MessagesIcon, active: pathname === '/messages' || pathname.startsWith('/conversation/'), badgeCount: unreadMessages }] : []),
+        { to: '/messages', label: 'Messages', Icon: MessagesIcon, active: pathname === '/messages' || pathname.startsWith('/conversation/'), badgeCount: unreadMessages },
         { to: '/notifications', label: 'Notifications', Icon: BellIcon, active: pathname === '/notifications', badgeCount: unreadNotifications },
         ...(showModeration ? [{ to: '/moderation', label: 'Moderation', Icon: ShieldIcon, active: pathname === '/moderation' || pathname.startsWith('/moderation/'), badgeCount: newReportGroups }] : []),
         { to: '/settings', label: 'Settings', Icon: SettingsIcon, active: pathname === '/settings' },

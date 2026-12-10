@@ -5,6 +5,7 @@ import PageHeaderComponent from './components/PageHeaderComponent';
 import AccountComponent from './components/AccountComponent';
 import { getRpcClient } from './logic/asyncUtils';
 import { clearBlocksCapturedRange } from './logic/blocksCapturedStore';
+import { setUnlockedKey, wrapPrivateKey } from './logic/keyVault';
 import { checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, isLoginAddress, normalizeUrl, persistAddressSession, persistKeySession, persistNodeSession, readLoginPrefill } from './logic/session';
 
 const checkboxClassName = 'col-start-1 row-start-1 cursor-pointer appearance-none rounded border-2 border-line-strong bg-transparent checked:bg-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:border-line disabled:bg-surface disabled:checked:bg-surface forced-colors:appearance-auto';
@@ -45,9 +46,9 @@ const getReturnPath = (state: unknown) => {
 type LoginTab = 'key' | 'node' | 'address';
 
 const LOGIN_TABS: { id: LoginTab, label: string }[] = [
-    { id: 'key', label: 'Private key' },
-    { id: 'node', label: 'Own node' },
     { id: 'address', label: 'Address' },
+    { id: 'node', label: 'Own node' },
+    { id: 'key', label: 'Private key' },
 ];
 
 const NODE_URL_ERROR = 'Enter the node\'s URL, starting with https:// or http://.';
@@ -73,7 +74,7 @@ function Login() {
     } = useAppContext();
 
     const [prefill] = useState(readLoginPrefill);
-    const [tab, setTab] = useState<LoginTab>('key');
+    const [tab, setTab] = useState<LoginTab>('address');
 
     // Ticked, the session is saved in this browser; otherwise it's kept for this tab only. One choice for both tabs.
     const [stayLoggedIn, setStayLoggedIn] = useState(prefill.stayLoggedIn);
@@ -138,7 +139,10 @@ function Login() {
             return;
         }
 
-        persistKeySession({ address: checked.address, key, node: browseNode, stayLoggedIn });
+        // Saved encrypted with your password, and unlocked in this tab, which hands it to the app once it reloads.
+        const { wrapped, wrappingKey } = await wrapPrivateKey(checked.privateKey, password);
+        persistKeySession({ address: checked.address, wrappedKey: wrapped, node: browseNode, stayLoggedIn });
+        setUnlockedKey(checked.address, wrapped, wrappingKey);
         finishLogin();
     };
 
@@ -273,7 +277,7 @@ function Login() {
                 </label>
                 <div className="flex flex-col gap-1">
                     <CheckboxRow id="stayLoggedInKey" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInKeyNote" />
-                    <p id="stayLoggedInKeyNote" className="pl-8 text-[13px] text-ink-muted">Saves your encrypted key and password in this browser until you log out. Only do this on your own device, with an account holding small amounts of iDNA. Otherwise, you're logged out when you close this tab.</p>
+                    <p id="stayLoggedInKeyNote" className="pl-8 text-[13px] text-ink-muted">Saves your key in this browser until you log out, encrypted with your password, which you enter when you come back. Only do this on your own device, with an account holding small amounts of iDNA. Otherwise, you're logged out when you close this tab.</p>
                 </div>
                 <div className="flex flex-col gap-3">
                     <AdvancedSettings id="login-advanced" open={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>

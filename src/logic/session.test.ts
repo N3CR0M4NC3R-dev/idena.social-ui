@@ -1,7 +1,8 @@
 import { sha3_256 } from 'js-sha3';
 import { privateKeyToAddress, toHexString } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
-import { announceLogout, checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, endSession, isLoginAddress, normalizeUrl, persistAddressSession, onLogoutElsewhere, persistKeySession, persistNodeSession, readBrowsingNode, readLoginPrefill, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress } from './session';
+import type { WrappedKey } from './keyVault';
+import { announceLogout, checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, endSession, isLoginAddress, normalizeUrl, persistAddressSession, onLogoutElsewhere, persistKeySession, persistNodeSession, readBrowsingNode, readLoginPrefill, readSession, removeStaleSessionData, saveWrappedKey, setLoginNotice, takeLoginNotice, updateSessionAddress } from './session';
 import { encryptAESGCM } from './utils';
 
 const fakeStorage = (init: Record<string, string> = {}) => {
@@ -20,7 +21,11 @@ const fakeStorage = (init: Record<string, string> = {}) => {
 const address = '0x8A7dc59baA49EbD348221e3e9a830536684cA9BC';
 const key120 = 'ab'.repeat(60);
 
-const keySession = { loginMethod: 'key', loginAddress: address, encryptedPrivateKey: key120, password: 'pw' };
+const wrappedKey: WrappedKey = { v: 1, iterations: 1000, salt: '11'.repeat(16), data: 'cd'.repeat(60) };
+
+const keySession = { loginMethod: 'key', loginAddress: address, wrappedPrivateKey: JSON.stringify(wrappedKey) };
+// As versions before the key was encrypted with the password saved it: the exported key, and its password beside it.
+const exportedKeySession = { loginMethod: 'key', loginAddress: address, encryptedPrivateKey: key120, password: 'pw' };
 const nodeSession = { loginMethod: 'rpc', loginAddress: address, loginNodeUrl: 'http://localhost:9009', loginNodeKey: 'secret' };
 const customNode = { nodeUrl: 'https://node.example.com', nodeKey: 'key' };
 
@@ -32,7 +37,7 @@ describe('removeStaleSessionData', () => {
             findPostsWith: 'rpc', theme: 'dark',
         });
 
-        removeStaleSessionData(storage);
+        removeStaleSessionData(storage, fakeStorage().storage);
 
         expect(entries()).toEqual({ findPostsWith: 'rpc', theme: 'dark' });
         expect(readSession(storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
@@ -41,34 +46,47 @@ describe('removeStaleSessionData', () => {
     it('keeps a session you stayed logged in with', () => {
         const { storage, entries } = fakeStorage({ ...keySession, ...customNode });
 
-        removeStaleSessionData(storage);
+        removeStaleSessionData(storage, fakeStorage().storage);
 
         expect(entries()).toEqual({ ...keySession, ...customNode });
+    });
+
+    it('logs out an older version\'s private-key session, which saved the password, from either store, with a notice', () => {
+        const local = fakeStorage({ ...exportedKeySession, ...customNode, theme: 'dark' });
+        const tab = fakeStorage({ ...exportedKeySession, password: '' });
+
+        removeStaleSessionData(local.storage, tab.storage);
+
+        expect(local.entries()).toEqual({ theme: 'dark' });
+        expect(tab.entries()).toEqual({ loginNotice: expect.stringContaining('log in again') });
+        expect(readSession(local.storage, tab.storage)).toEqual({ loginMethod: 'none' });
     });
 });
 
 describe('readSession', () => {
     it('reads the session from this tab, or else from this browser', () => {
-        expect(readSession(fakeStorage(keySession).storage, fakeStorage().storage)).toEqual({ loginMethod: 'key', address, key: { encryptedPrivateKey: key120, password: 'pw' } });
+        expect(readSession(fakeStorage(keySession).storage, fakeStorage().storage)).toEqual({ loginMethod: 'key', address, wrapped: wrappedKey });
         expect(readSession(fakeStorage().storage, fakeStorage(nodeSession).storage)).toEqual({ loginMethod: 'rpc', address, nodeUrl: 'http://localhost:9009', nodeKey: 'secret' });
         expect(readSession(fakeStorage(keySession).storage, fakeStorage(nodeSession).storage).loginMethod).toBe('rpc');
     });
 
-    it('is logged out without the password, or without the node', () => {
-        expect(readSession(fakeStorage({ ...keySession, password: '' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
+    it('is logged out without a saved key it can read, as an older version\'s session, or the node', () => {
+        expect(readSession(fakeStorage({ ...keySession, wrappedPrivateKey: '{"v":1}' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
+        expect(readSession(fakeStorage({ ...keySession, wrappedPrivateKey: 'not json' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
+        expect(readSession(fakeStorage({ ...keySession, loginAddress: '' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
+        expect(readSession(fakeStorage(exportedKeySession).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
         expect(readSession(fakeStorage({ loginMethod: 'rpc' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'none' });
         expect(readSession(fakeStorage({ loginMethod: 'rpc', loginNodeUrl: 'http://localhost:9009' }).storage, fakeStorage().storage)).toEqual({ loginMethod: 'rpc', address: '', nodeUrl: 'http://localhost:9009', nodeKey: '' });
     });
 });
 
 describe('persisting a session', () => {
-    const key = { encryptedPrivateKey: key120, password: 'pw' };
 
     it('saves it in this browser when you stay logged in, and for this tab only otherwise', () => {
         const staying = { local: fakeStorage(), tab: fakeStorage() };
         const tabOnly = { local: fakeStorage(), tab: fakeStorage() };
 
-        persistKeySession({ address, key, node: customNode, stayLoggedIn: true }, staying.local.storage, staying.tab.storage);
+        persistKeySession({ address, wrappedKey, node: customNode, stayLoggedIn: true }, staying.local.storage, staying.tab.storage);
         persistNodeSession({ address, nodeUrl: 'http://localhost:9009', nodeKey: 'secret', stayLoggedIn: false }, tabOnly.local.storage, tabOnly.tab.storage);
 
         expect(staying.local.entries()).toEqual({ ...keySession, ...customNode });
@@ -81,10 +99,21 @@ describe('persisting a session', () => {
         const local = fakeStorage({ ...nodeSession, theme: 'dark' });
         const tab = fakeStorage({ ...keySession, ...customNode, loginPrefill: '{}' });
 
-        persistKeySession({ address, key, node: { nodeUrl: defaultNodeUrl, nodeKey: defaultNodeApiKey }, stayLoggedIn: false }, local.storage, tab.storage);
+        persistKeySession({ address, wrappedKey, node: { nodeUrl: defaultNodeUrl, nodeKey: defaultNodeApiKey }, stayLoggedIn: false }, local.storage, tab.storage);
 
         expect(local.entries()).toEqual({ theme: 'dark' });
         expect(tab.entries()).toEqual(keySession);
+    });
+
+    it('replaces the saved key in the store the session is in', () => {
+        const local = fakeStorage({ theme: 'dark' });
+        const tab = fakeStorage({ ...keySession, ...customNode });
+        const replaced = { ...wrappedKey, salt: '22'.repeat(16) };
+
+        saveWrappedKey(replaced, local.storage, tab.storage);
+
+        expect(local.entries()).toEqual({ theme: 'dark' });
+        expect(tab.entries()).toEqual({ ...keySession, wrappedPrivateKey: JSON.stringify(replaced), ...customNode });
     });
 
     it('follows the node\'s address in the store the session is in', () => {
@@ -99,9 +128,9 @@ describe('persisting a session', () => {
 });
 
 describe('endSession', () => {
-    it('removes the session, its key, password and nodes, from both stores when you log out', () => {
-        const local = fakeStorage({ ...keySession, ...customNode, theme: 'dark' });
-        const tab = fakeStorage({ loginPrefill: '{"stayLoggedIn":true}', loginNotice: 'note' });
+    it('removes the session, its key, an older version\'s password, its nodes and a reload\'s handoff, from both stores when you log out', () => {
+        const local = fakeStorage({ ...keySession, ...exportedKeySession, ...customNode, theme: 'dark' });
+        const tab = fakeStorage({ loginPrefill: '{"stayLoggedIn":true}', loginNotice: 'note', unlockHandoff: '{}' });
 
         endSession({ manual: true }, local.storage, tab.storage);
 
@@ -121,7 +150,7 @@ describe('endSession', () => {
         expect(readSession(node.local.storage, node.tab.storage)).toEqual({ loginMethod: 'none' });
         expect(readLoginPrefill(node.tab.storage)).toEqual({ nodeUrl: 'http://localhost:9009', nodeKey: 'secret', stayLoggedIn: true });
         expect(readLoginPrefill(key.tab.storage)).toEqual({ nodeUrl: '', nodeKey: '', stayLoggedIn: false });
-        expect(key.tab.entries()).not.toHaveProperty('password');
+        expect(key.tab.entries()).not.toHaveProperty('wrappedPrivateKey');
     });
 
     it('leaves another account\'s session in the other store', () => {
@@ -189,7 +218,7 @@ describe('logging in with your address', () => {
         expect(readBrowsingNode(local.storage, tab.storage)).toEqual(customNode);
 
         // Kept at startup: the legacy webAppUrl key is another one.
-        removeStaleSessionData(local.storage);
+        removeStaleSessionData(local.storage, tab.storage);
         expect(readSession(local.storage, tab.storage)).toMatchObject({ webAppUrl: 'https://web.example.com' });
 
         endSession({ manual: true }, local.storage, tab.storage);
@@ -232,7 +261,7 @@ describe('logging in', () => {
         const encryptedPrivateKey = await exportKey('pw');
 
         expect(encryptedPrivateKey).toHaveLength(120);
-        expect(await checkKeyCredentials({ encryptedPrivateKey, password: 'pw' })).toEqual({ address: keyAddress });
+        expect(await checkKeyCredentials({ encryptedPrivateKey, password: 'pw' })).toEqual({ address: keyAddress, privateKey });
         expect(await checkKeyCredentials({ encryptedPrivateKey, password: 'wrong' })).toEqual({ error: 'Wrong key or password.' });
         expect(await checkKeyCredentials({ encryptedPrivateKey: 'abc', password: 'pw' })).toEqual({ error: 'The encrypted private key must be 120 characters.' });
     });
@@ -249,7 +278,7 @@ describe('logging in', () => {
         const checked = await checkFullAccessNode(node);
 
         expect(checked).toMatchObject({ address: keyAddress });
-        expect(await checkKeyCredentials((checked as { key: { encryptedPrivateKey: string, password: string } }).key)).toEqual({ address: keyAddress });
+        expect(await checkKeyCredentials((checked as { key: { encryptedPrivateKey: string, password: string } }).key)).toMatchObject({ address: keyAddress });
     });
 
     it('takes a restricted node for logging in with a private key, and refuses one that has full access or doesn\'t answer', async () => {

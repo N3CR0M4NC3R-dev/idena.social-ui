@@ -141,7 +141,7 @@ Separately from the contract, whoever runs this app can hide accounts and posts 
 
 Your moderator role, and with it Show, comes from the account you're logged in with. Logging in with your private key or your own node proves that you own that account, so nobody can use Show by claiming a moderator's address.
 
-- **Logged in with your private key:** the app checks that your encrypted key, with its password, unlocks to the account's address.
+- **Logged in with your private key:** the app checks that your encrypted key, with its password, unlocks to the account's address. This browser saves the key only encrypted with that password, never the password, and asks for it to unlock the key when no tab of the app has it unlocked.
 - **Logged in with your own node:** the app has the node export its key under a one-time password, and checks that the key unlocks to the node's address.
 - **Logged in with your address:** nothing is checked, since anyone can type any address, so there's no Show: placeholders say "Log in with your private key or node to show it." in its place. Your role, its badge and every moderator action still work. Each action is signed in the Idena Web App, and the contract checks who signed it.
 

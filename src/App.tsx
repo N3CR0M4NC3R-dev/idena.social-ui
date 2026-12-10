@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
 import { type Post, type Poster, type Tip, breakingChanges, getNewPost, saveReplyPostId, deOrphanReplyPosts, submitPost, processTip, submitSendTip, prepareMediaAttachment, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, processMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, encryptRecipientsMessage, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs } from './logic/asyncUtils';
-import { encryptAESGCM, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, str2bytes } from './logic/utils';
+import { encryptAESGCM, extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, str2bytes } from './logic/utils';
 import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
@@ -40,9 +40,10 @@ import { applyScannedTransaction, isModerationContractCall, loadModeration, prun
 import { countNewReportGroups, notePostTxHash } from './logic/moderationReports';
 import { mergeLatestActivity } from './logic/latestActivity';
 import { getPostActivityKey, getTipActivityKey, mergeActivityFeed } from './logic/activityFeed';
-import { announceLogout, checkFullAccessNode, checkKeyCredentials, defaultNodeUrl, endSession, onLogoutElsewhere, readBrowsingNode, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress, type NodeAccess } from './logic/session';
-import { clearAccountData } from './logic/accountData';
-import { unlockSessionKey, type SessionKey, type TxSigner } from './logic/signedTx';
+import { checkFullAccessNode, defaultNodeUrl, endSession, onLogoutElsewhere, readBrowsingNode, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress, type NodeAccess } from './logic/session';
+import { logOutAndForget } from './logic/accountData';
+import type { TxSigner, UnlockKey } from './logic/signedTx';
+import { getUnlockedKey, unlockExportedKey } from './logic/keyVault';
 
 const initIndexerApiUrl = 'https://api.idena.io';
 const contractAddressCurrent = '0x840e092e31e9656fF15E541505039ed77585338E'; // idena.social-ui v12
@@ -110,7 +111,8 @@ const activeNode = initSession.loginMethod === 'rpc'
     ? { url: initSession.nodeUrl, key: initSession.nodeKey }
     : { url: browsingNode.nodeUrl, key: browsingNode.nodeKey };
 
-const emptySessionKey: SessionKey = { encryptedPrivateKey: '', password: '' };
+// Until the login is checked, there's no key to use.
+const lockedKey: UnlockKey = () => Promise.reject(new Error('Not logged in with a key.'));
 
 const DEBUG = false;
 
@@ -153,8 +155,9 @@ function App() {
     // Messages are encrypted and decrypted with your key: logged in with your address, there's none.
     const canUseMessages = loginMethod === 'key' || loginMethod === 'rpc';
     const webAppUrl = initSession.loginMethod === 'address' ? initSession.webAppUrl : '';
-    // The key messages are encrypted and decrypted with, and transactions signed with when logged in with a key.
-    const sessionKeyRef = useRef<SessionKey>(emptySessionKey);
+    // Gives the plain key messages are encrypted and decrypted with, and transactions signed with when logged in with a
+    // key, for one use.
+    const unlockKeyRef = useRef<UnlockKey>(lockedKey);
     const inputPostDisabled = !sessionVerified;
 
     // settings
@@ -362,7 +365,7 @@ function App() {
                     return;
                 }
 
-                sessionKeyRef.current = checked.key;
+                unlockKeyRef.current = () => unlockExportedKey(checked.key);
                 if (checked.address.toLowerCase() !== postersAddressRef.current.toLowerCase()) {
                     updateSessionAddress(checked.address);
                     setPostersAddress(checked.address);
@@ -408,11 +411,7 @@ function App() {
             return;
         }
 
-        const address = postersAddressRef.current;
-
-        endSession({ manual: true });
-        announceLogout(address);
-        Promise.all([clearAccountData(address), clearBlocksCapturedRange()]).then(() => window.location.replace('/'));
+        logOutAndForget(postersAddressRef.current);
     };
 
     useEffect(() => {
@@ -433,7 +432,7 @@ function App() {
         navigate('/login', { state: { from: `${pathname}${location.search}` } });
     };
 
-    const getSessionKey = () => sessionKeyRef.current;
+    const unlockKey: UnlockKey = () => unlockKeyRef.current();
 
     // Who signs what you send: your node, or this browser with your key, unlocked for each transaction, or you, in the
     // Idena Web App.
@@ -441,7 +440,7 @@ function App() {
         ? { loginMethod: 'rpc' }
         : loginMethod === 'address'
             ? { loginMethod: 'address', webAppUrl }
-            : { loginMethod: 'key', unlockKey: () => unlockSessionKey(getSessionKey()) };
+            : { loginMethod: 'key', unlockKey };
 
     useEffect(() => {
         setRpcClient(activeNode.url, activeNode.key, setNodeAvailable);
@@ -555,8 +554,7 @@ function App() {
 
     useEffect(() => {
         if (nodeAvailable && sessionVerified && canUseMessages) {
-            const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
-            loadMessagesCache(postersAddress, encryptedPrivateKeyActual, passwordyActual).then((cachedMessages) => {
+            loadMessagesCache(postersAddress, unlockKey).then((cachedMessages) => {
                 cachedMessagesRef.current = { ...cachedMessagesRef.current, ...cachedMessages };
             });
         }
@@ -567,17 +565,17 @@ function App() {
             applyIndexerApiUrl(indexerApiUrl);
         }
 
-        // Logged in with a key: it must still unlock to your address.
+        // Logged in with a key, unlocked before the app started (Unlock.tsx): it must be your address's.
         if (initSession.loginMethod === 'key') {
-            const { address, key } = initSession;
+            const { address } = initSession;
 
-            checkKeyCredentials(key).then((checked) => {
-                if ('error' in checked || checked.address !== address.toLowerCase()) {
-                    endSessionAndReload(`Your saved key and password no longer unlock ${address}. Please log in again.`);
+            getUnlockedKey().then((privateKey) => extractPubkeyAddressFromPrivateKey(privateKey).address.toLowerCase(), () => '').then((keyAddress) => {
+                if (keyAddress !== address.toLowerCase()) {
+                    endSessionAndReload(`Your saved key no longer unlocks ${address}. Please log in again.`);
                     return;
                 }
 
-                sessionKeyRef.current = key;
+                unlockKeyRef.current = getUnlockedKey;
                 setSessionVerified(true);
             });
         }
@@ -1594,8 +1592,6 @@ function App() {
         isRecurseForward: boolean,
         address: string,
     ) => {
-        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
-
         try {
             const posterPromises = [];
             const messagePromises: MessagePromise[] = [];
@@ -1609,8 +1605,7 @@ function App() {
                 try {
                     decoded = cachedTx ? { newMessage: (cachedTx as Message) } : await processMessage(
                         (transaction as EventTransaction),
-                        encryptedPrivateKeyActual,
-                        passwordyActual,
+                        unlockKey,
                         address,
                         messagesRef,
                         thisChannelId,
@@ -1711,8 +1706,8 @@ function App() {
             }
 
             await Promise.allSettled(posterPromises);
-            await resolveNewTextForMessages(messagePromises, address, encryptedPrivateKeyActual, passwordyActual, messagesRef);
-            await resolveNewMediaForMessages(mediaPromises, address, encryptedPrivateKeyActual, passwordyActual, messagesRef);
+            await resolveNewTextForMessages(messagePromises, address, unlockKey, messagesRef);
+            await resolveNewMediaForMessages(mediaPromises, address, unlockKey, messagesRef);
 
             const conversationKeys: string[] = [];
 
@@ -2042,7 +2037,6 @@ function App() {
             }
         }
 
-        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
         const { message, rawMessageHash } = await encryptRecipientsMessage(
             postersAddress,
             recipients,
@@ -2051,8 +2045,7 @@ function App() {
             media,
             mediaType,
             mediaPassword,
-            encryptedPrivateKeyActual,
-            passwordyActual,
+            unlockKey,
             postersRef,
             replyToMessageId,
         );
@@ -2079,7 +2072,6 @@ function App() {
         const textPassword = '';
         const mediaPassword = '';
 
-        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
         const { message, rawMessageHash } = await encryptRecipientsMessage(
             postersAddress,
             recipients,
@@ -2088,8 +2080,7 @@ function App() {
             media,
             mediaType,
             mediaPassword,
-            encryptedPrivateKeyActual,
-            passwordyActual,
+            unlockKey,
             postersRef,
             replyToMessageId,
         );
@@ -2310,9 +2301,7 @@ function App() {
             return false;
         }
 
-        const { encryptedPrivateKey: encryptedPrivateKeyActual, password: passwordyActual } = getSessionKey();
-
-        await resolveNewMediaForMessages([getMedia(messageId, message.media, message.mediaType, rpcClientRef.current, message.mediaPassword)], postersAddress, encryptedPrivateKeyActual, passwordyActual, messagesRef);
+        await resolveNewMediaForMessages([getMedia(messageId, message.media, message.mediaType, rpcClientRef.current, message.mediaPassword)], postersAddress, unlockKey, messagesRef);
         forceUpdate();
 
         return !hasRetryableMediaError(messagesRef.current[messageId]);
@@ -2457,7 +2446,7 @@ function App() {
                             <span className="hidden text-[26px]/8 font-extrabold xl:inline">Idena Social</span>
                         </span>
                     </Link>
-                    <MenuComponent loggedIn={loginMethod !== 'none'} showMessages={canUseMessages} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
+                    <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
                     <section className="mt-14 hidden flex-none xl:block" aria-label="Blockchain">
                         <ScanBlocksComponent
                             currentBlockCaptured={currentBlockCaptured}
@@ -2565,7 +2554,7 @@ function App() {
                 </div>
             </aside>
             <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-                <MenuComponent loggedIn={loginMethod !== 'none'} showMessages={canUseMessages} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
+                <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
             </div>
             <ScrollToTopButtonComponent variant="fab" className="fixed right-4 bottom-[calc(69px+env(safe-area-inset-bottom))] z-30 sm:bottom-6 lg:hidden" />
             <div onClick={(e) => e.stopPropagation()}>

@@ -1,11 +1,11 @@
-import { sha3_256 } from 'js-sha3';
 import { zeroAddress } from '../App.exports';
 import type { RpcClient } from './asyncUtils';
-import type { SessionKey } from './signedTx';
-import { decryptAESGCM, extractPubkeyAddressFromPrivateKey, isValidAddress } from './utils';
+import { forgetUnlockedKey, parseWrappedKey, serializeWrappedKey, unlockExportedKey, type ExportedKey, type WrappedKey } from './keyVault';
+import { extractPubkeyAddressFromPrivateKey, isValidAddress } from './utils';
 
 // Who you're logged in as, and how your transactions are signed:
-// - 'key': with your encrypted private key and password. This browser signs, and sends through a restricted node.
+// - 'key': with your private key, saved encrypted with your password (logic/keyVault.ts), which you enter to unlock it.
+//   This browser signs, and sends through a restricted node.
 // - 'rpc': with your own node, which signs with its key (its coinbase address). The node needs full access.
 // - 'address': with your address only. Each transaction opens unsigned in the Idena Web App, where you sign and send it.
 //   Nothing proves you own the address, and there's no key to encrypt or decrypt messages with.
@@ -17,7 +17,7 @@ export type NodeAccess = 'checking' | 'restricted' | 'full' | 'unavailable';
 
 export type Session =
     | { loginMethod: 'none' }
-    | { loginMethod: 'key', address: string, key: SessionKey }
+    | { loginMethod: 'key', address: string, wrapped: WrappedKey }
     | { loginMethod: 'rpc', address: string, nodeUrl: string, nodeKey: string }
     | { loginMethod: 'address', address: string, webAppUrl: string };
 
@@ -29,6 +29,8 @@ export const defaultWebAppUrl = 'https://app.idena.io';
 // only, so the app's own reloads keep you logged in). The same keys in either.
 const LOGIN_METHOD = 'loginMethod';
 const LOGIN_ADDRESS = 'loginAddress';
+const WRAPPED_KEY = 'wrappedPrivateKey';
+// What older versions saved instead: the exported key and its password, side by side. Removed at startup.
 const ENCRYPTED_KEY = 'encryptedPrivateKey';
 const PASSWORD = 'password';
 const LOGIN_NODE_URL = 'loginNodeUrl';
@@ -39,7 +41,7 @@ const NODE_URL = 'nodeUrl';
 const NODE_KEY = 'nodeKey';
 // The Idena Web App that signs, logged in with your address. Not 'webAppUrl': that's a legacy key, removed at startup.
 const WEB_APP_URL = 'loginWebAppUrl';
-const SESSION_KEYS = [LOGIN_METHOD, LOGIN_ADDRESS, ENCRYPTED_KEY, PASSWORD, LOGIN_NODE_URL, LOGIN_NODE_KEY, NODE_URL, NODE_KEY, WEB_APP_URL];
+const SESSION_KEYS = [LOGIN_METHOD, LOGIN_ADDRESS, WRAPPED_KEY, ENCRYPTED_KEY, PASSWORD, LOGIN_NODE_URL, LOGIN_NODE_KEY, NODE_URL, NODE_KEY, WEB_APP_URL];
 
 // sessionStorage only.
 const LOGIN_NOTICE = 'loginNotice';
@@ -59,9 +61,22 @@ const getSessionStore = (local: Storage, tab: Storage) => tab.getItem(LOGIN_METH
 const clearSession = (storage: Storage) => SESSION_KEYS.forEach((key) => storage.removeItem(key));
 
 // Removes what the version before logging in existed saved, and a key, password or node in localStorage without a
-// session to belong to. Saved logins from that version aren't carried over: everyone logs in again.
-export const removeStaleSessionData = (local: Storage = localStorage) => {
+// session to belong to. Saved logins from that version aren't carried over: everyone logs in again. So are private-key
+// sessions from before the key was saved encrypted with your password, which saved the password beside it.
+export const removeStaleSessionData = (local: Storage = localStorage, tab: Storage = sessionStorage) => {
     LEGACY_KEYS.forEach((key) => local.removeItem(key));
+
+    [local, tab].forEach((storage) => {
+        if (storage.getItem(PASSWORD) === null && storage.getItem(ENCRYPTED_KEY) === null) {
+            return;
+        }
+
+        if (storage.getItem(LOGIN_METHOD) === 'key') {
+            setLoginNotice('An update logged you out: your key is now saved encrypted with your password, never with the password itself. Please log in again.', tab);
+        }
+
+        clearSession(storage);
+    });
 
     if (!local.getItem(LOGIN_METHOD)) {
         clearSession(local);
@@ -95,11 +110,11 @@ export const readSession = (local: Storage = localStorage, tab: Storage = sessio
         }
     }
 
-    if (loginMethod === 'key') {
-        const key = { encryptedPrivateKey: store.getItem(ENCRYPTED_KEY) ?? '', password: store.getItem(PASSWORD) ?? '' };
+    if (loginMethod === 'key' && address) {
+        const wrapped = parseWrappedKey(store.getItem(WRAPPED_KEY));
 
-        if (address && key.encryptedPrivateKey && key.password) {
-            return { loginMethod, address, key };
+        if (wrapped) {
+            return { loginMethod, address, wrapped };
         }
     }
 
@@ -146,8 +161,9 @@ const storeBrowsingNode = (store: Storage, node: BrowsingNode) => {
     }
 };
 
+// Your key is saved encrypted with your password, never with the password.
 export const persistKeySession = (
-    { address, key, node, stayLoggedIn }: { address: string, key: SessionKey, node: BrowsingNode, stayLoggedIn: boolean },
+    { address, wrappedKey, node, stayLoggedIn }: { address: string, wrappedKey: WrappedKey, node: BrowsingNode, stayLoggedIn: boolean },
     local: Storage = localStorage,
     tab: Storage = sessionStorage,
 ) => {
@@ -155,9 +171,13 @@ export const persistKeySession = (
 
     store.setItem(LOGIN_METHOD, 'key');
     store.setItem(LOGIN_ADDRESS, address);
-    store.setItem(ENCRYPTED_KEY, key.encryptedPrivateKey);
-    store.setItem(PASSWORD, key.password);
+    store.setItem(WRAPPED_KEY, serializeWrappedKey(wrappedKey));
     storeBrowsingNode(store, node);
+};
+
+// Replaces the session's saved key, encrypted again.
+export const saveWrappedKey = (wrappedKey: WrappedKey, local: Storage = localStorage, tab: Storage = sessionStorage) => {
+    getSessionStore(local, tab).setItem(WRAPPED_KEY, serializeWrappedKey(wrappedKey));
 };
 
 // The address is kept as typed. Like the default node, the default Web App isn't stored.
@@ -195,7 +215,7 @@ export const updateSessionAddress = (address: string, local: Storage = localStor
     getSessionStore(local, tab).setItem(LOGIN_ADDRESS, address);
 };
 
-// Logs out: the session is removed, with its key, password, nodes and Web App. When the app logged you out (manual false),
+// Logs out: the session is removed, with its key, nodes and Web App, and this tab forgets its unlocked key. When the app logged you out (manual false),
 // your node's URL and API key, and whether you stayed logged in, are kept for this tab only, to fill in the login page.
 // A session of another account kept in the other store stays: other tabs may be using it.
 export const endSession = ({ manual }: { manual: boolean }, local: Storage = localStorage, tab: Storage = sessionStorage) => {
@@ -216,6 +236,7 @@ export const endSession = ({ manual }: { manual: boolean }, local: Storage = loc
     });
 
     tab.removeItem(LOGIN_PREFILL);
+    forgetUnlockedKey(tab);
 
     if (prefill) {
         tab.setItem(LOGIN_PREFILL, JSON.stringify(prefill));
@@ -272,8 +293,8 @@ export const normalizeUrl = (value: string) => {
     }
 };
 
-// The address an encrypted private key belongs to, if the password unlocks it.
-export const checkKeyCredentials = async (key: SessionKey): Promise<{ address: string } | { error: string }> => {
+// The plain private key an exported key holds, and the address it belongs to, if the password unlocks it.
+export const checkKeyCredentials = async (key: ExportedKey): Promise<{ address: string, privateKey: string } | { error: string }> => {
     if (key.encryptedPrivateKey.length !== 120) {
         return { error: 'The encrypted private key must be 120 characters.' };
     }
@@ -283,8 +304,8 @@ export const checkKeyCredentials = async (key: SessionKey): Promise<{ address: s
     }
 
     try {
-        const privateKey = await decryptAESGCM(key.encryptedPrivateKey, new Uint8Array(sha3_256.array(key.password)));
-        return { address: extractPubkeyAddressFromPrivateKey(privateKey).address.toLowerCase() };
+        const privateKey = await unlockExportedKey(key);
+        return { address: extractPubkeyAddressFromPrivateKey(privateKey).address.toLowerCase(), privateKey };
     } catch {
         return { error: 'Wrong key or password.' };
     }
@@ -326,7 +347,7 @@ export const checkRestrictedNode = async (rpcClient: RpcClient): Promise<{ error
 // Checks a node gives full access and owns the address it signs with: it answers, isn't syncing, has a coinbase
 // address, and the key it exports (encrypted with a one-off password) unlocks to that address. The exported key is
 // what messages are encrypted and decrypted with.
-export const checkFullAccessNode = async (rpcClient: RpcClient): Promise<{ address: string, key: SessionKey } | { error: string, unavailable?: boolean }> => {
+export const checkFullAccessNode = async (rpcClient: RpcClient): Promise<{ address: string, key: ExportedKey } | { error: string, unavailable?: boolean }> => {
     const answers = await checkNodeAnswers(rpcClient);
 
     if (answers.error) {

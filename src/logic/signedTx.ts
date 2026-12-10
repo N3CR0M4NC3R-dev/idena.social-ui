@@ -1,8 +1,7 @@
 import Decimal from 'decimal.js';
-import { sha3_256 } from 'js-sha3';
 import { toHexString, Transaction, type ContractArgumentFormatValue, type TransactionTypeValue } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
-import { decryptAESGCM, dnaBase } from './utils';
+import { dnaBase } from './utils';
 
 export type CallContractArg = {
     format: ContractArgumentFormatValue;
@@ -57,8 +56,6 @@ export const getMaxFeeFromReceipt = (receipt: CallReceipt) => {
     return { fee, maxFee: fee.add(reserved).mul(2).toDecimalPlaces(6, Decimal.ROUND_UP) };
 };
 
-export type SessionKey = { encryptedPrivateKey: string, password: string };
-
 // Gives the plain private key for one transaction; nothing keeps it after.
 export type UnlockKey = () => Promise<string>;
 
@@ -72,9 +69,6 @@ export type TxSigner = { loginMethod: 'rpc' } | { loginMethod: 'key', unlockKey:
 export type BuiltTx = { from: string, epoch: number, nonce: number, to: string, payload: string, fromHeight: number };
 
 export type SentTx = { error?: string, txHash?: string, built?: BuiltTx };
-
-export const unlockSessionKey = (sessionKey: SessionKey) =>
-    decryptAESGCM(sessionKey.encryptedPrivateKey, new Uint8Array(sha3_256.array(sessionKey.password)));
 
 export type TxFields = { type: TransactionTypeValue, to: string, amount: Decimal, payload: Uint8Array };
 
