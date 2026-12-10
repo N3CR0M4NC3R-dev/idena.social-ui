@@ -43,7 +43,6 @@ import { getPostActivityKey, getTipActivityKey, mergeActivityFeed } from './logi
 import { announceLogout, checkFullAccessNode, checkKeyCredentials, defaultNodeUrl, endSession, onLogoutElsewhere, readBrowsingNode, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress, type NodeAccess } from './logic/session';
 import { clearAccountData } from './logic/accountData';
 import { unlockSessionKey, type SessionKey, type TxSigner } from './logic/signedTx';
-import { fitTextarea } from './logic/fieldSizing';
 
 const initIndexerApiUrl = 'https://api.idena.io';
 const contractAddressCurrent = '0x840e092e31e9656fF15E541505039ed77585338E'; // idena.social-ui v12
@@ -1941,7 +1940,6 @@ function App() {
         }
 
         postTextareaElement.value = '';
-        fitTextarea(postTextareaElement);
         postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [`post-${location}`]: undefined };
 
         setSubmittingPost(location);
@@ -2060,7 +2058,6 @@ function App() {
         );
 
         messageTextareaElement.value = '';
-        fitTextarea(messageTextareaElement);
         postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [`message-${location}`]: undefined };
 
         setSubmittingMessage(location);

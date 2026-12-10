@@ -28,10 +28,8 @@ import ModerationModerators from './ModerationModerators.tsx';
 import ModerationCleanup from './ModerationCleanup.tsx';
 import ModerationVouches from './ModerationVouches.tsx';
 import { initTheme } from './logic/theme.ts';
-import { initFieldSizingFallback } from './logic/fieldSizing.ts';
 
 initTheme();
-initFieldSizingFallback();
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>
