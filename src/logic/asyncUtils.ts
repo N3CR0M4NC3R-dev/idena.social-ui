@@ -2,29 +2,18 @@ import Decimal from "decimal.js";
 import imageType from 'image-type';
 import isSvg from 'is-svg';
 import { decrypt, encrypt } from "eciesjs";
-import { calculateMaxFee, cleanDisplayText, dna2num, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, hexToDecimal, isValidAddress, isValidLowerCaseAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey, likeEmoji } from "./utils";
-import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
+import { calculateMaxFee, cleanDisplayText, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, isValidAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey } from "./utils";
+import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, publicKeyToAddress, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
 // Inlined as a data URL: it stands in for media that failed to load, often because the network is down, so it must load without it.
 import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
-import type { EventTransaction } from "../App.exports";
-import { keccak256 } from "js-sha3";
-import { cacheTip } from "./tipsStore";
 import { cachePoster, completePoster, isPosterMissingOrStale } from "./postersStore";
 import { cachePost } from "./postsStore";
-import { cacheMessage } from "./messagesStore";
-import { getTopicFromChannelId } from "./topics";
+import { cacheAnyMessage } from "./messagesStore";
 import { isAddressBanned } from "./moderation";
 import { getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
+import { readRawTxPayload, readRpcTxPayload, tipToBaseUnits, type PayloadExpectation } from "./contract";
+import { encodePrivateMessage, encodePublicMessage, type MessageBody, type MessageKind } from "./messageFormat";
 import { ERROR_LOADING_MEDIA_FILE_NAME, getAvMediaType, getMediaKind, sniffMediaFormat, splitPostMedia, withoutMediaDetails } from "./media";
-
-export const breakingChanges = {
-    v3: { timestamp: 1767578641 },
-    v5: { timestamp: 1767946325, block: 10219188, postIdPrefix: 'preV5:' },
-    v9: { timestamp: 1775551992, block: 10604687, postIdPrefix: 'preV9:' },
-    v10: { timestamp: 1775992052, block: 10627018, postIdPrefix: 'preV10:' },
-    v11: { timestamp: 1777976356, block: 10727655, postIdPrefix: 'preV11:' },
-    v12: { timestamp: 1781956251, block: 10929805, postIdPrefix: 'preV12:' },
-};
 
 export const supportedImageTypes = ['image/apng', 'image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/svg+xml', 'image/webp'];
 const supportedVideoAndSoundTypes = ['video/mp4', 'video/webm', 'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/ogg', 'audio/webm'];
@@ -60,12 +49,11 @@ export type Post = {
     replyToPostId: string,
     postLevel: 'Post' | 'Reply' | 'Comment',
     isLike: boolean,
-    // A post cached before posts could hold several media keeps its one media here instead of mediaItems.
-    image?: File,
-    video?: File,
-    audio?: File,
-    cid?: string,
     orphaned: boolean,
+    // By its author: its content is gone; its replies stay, under a placeholder.
+    deleted?: boolean,
+    // Hidden or deleted when scanned: its text and media are fetched from its payload when it shows.
+    payloadPending?: boolean,
 };
 // cid is empty for media stored in the post itself.
 export type MediaItem = { file: File, cid: string };
@@ -93,13 +81,16 @@ export type Message = {
     sendersDetails_atTimeOfMessage:  { stake: number, state: string, age: number },
     isLike: boolean,
     orphaned: boolean,
+    kind: MessageKind,
 };
 
 // incomplete: part of the last lookup failed, so it's looked up again sooner (isPosterMissingOrStale).
-export type Poster = { address: string, stake: string, age: number, pubkey: string, state: string, name?: string, bio?: string, picture?: File | null, robohash1?: File, robohash5?: File, fetchedAt: number, incomplete?: boolean };
+// pictureUnavailable: the profile picture couldn't be read, and no earlier lookup read it (completePoster).
+export type Poster = { address: string, stake: string, age: number, pubkey: string, state: string, name?: string, bio?: string, picture?: File | null, robohash1?: File, robohash5?: File, fetchedAt: number, incomplete?: boolean, pictureUnavailable?: boolean };
 // A poster as looked up: a part that failed to load is undefined.
-export type FetchedPoster = Omit<Poster, 'state' | 'age' | 'incomplete'> & { state?: string, age?: number };
-export type Tip = { postId: string, txHash: string, timestamp: number, tipper: string, tipperDetails_atTimeOfTip: { stake: number, state: string, age: number }, amount: number, burnAmount: number };
+export type FetchedPoster = Omit<Poster, 'state' | 'age' | 'incomplete' | 'pictureUnavailable'> & { state?: string, age?: number };
+// amount and leftoverAmount in base units. leftoverAmount: what was sent beyond the tip, which stays in the contract.
+export type Tip = { postId: string, txHash: string, timestamp: number, tipper: string, tipperDetails_atTimeOfTip: { stake: number, state: string, age: number }, amount: number, leftoverAmount: number };
 export type PostTips = { postId: string, totalAmount: number, tips: string[] };
 
 export type NodeDetails = { idenaNodeUrl: string, idenaNodeApiKey: string };
@@ -391,154 +382,6 @@ export const getChildPostIds = (parentId: string, postsTreeRef: Record<string, s
     return childPostIds;
 };
 
-export const getNewPost = async (
-    transaction: EventTransaction,
-    thisChannelId: string,
-    discussPrefix: string,
-    postsRef: React.RefObject<Record<string, Post>>,
-) => {
-    const { txHash, eventArgs, eventArgs2nd, timestamp } = transaction;
-
-    const preV3 = timestamp < breakingChanges.v3.timestamp;
-    const preV5 = timestamp < breakingChanges.v5.timestamp;
-    const preV9 = timestamp < breakingChanges.v9.timestamp;
-    const preV10 = timestamp < breakingChanges.v10.timestamp;
-    const preV11 = timestamp < breakingChanges.v11.timestamp;
-    const preV12 = timestamp < breakingChanges.v12.timestamp;
-
-    if (!preV9 && !eventArgs2nd?.length) {
-        return { continued: true };
-    }
-
-    const poster = eventArgs[0];
-    const channelId = hex2str(eventArgs[2]);
-    const message = sanitizeStr(hex2str(eventArgs[3]));
-    const media = hex2str(eventArgs[6]);
-    const mediaType = hex2str(eventArgs[7]);
-
-    const postChannelRegex = new RegExp(String.raw`${discussPrefix}[\d]+$`, 'i');
-    const isDiscussionComment = postChannelRegex.test(channelId);
-    const isTopicPost = !!getTopicFromChannelId(channelId);
-
-    if (channelId !== thisChannelId && !isDiscussionComment && !isTopicPost) {
-        return { continued: true };
-    }
-
-    if (!message && !(media && mediaType)) {
-        return { continued: true };
-    }
-
-    let postIdRaw;
-    try {
-        postIdRaw = hexToDecimal(eventArgs[1]);
-    } catch (error) {
-        return { continued: true };
-    }
-
-    let postId = postIdRaw;
-
-    if (preV5) {
-        postId = breakingChanges.v5.postIdPrefix + postId;
-    } else if (preV9) {
-        postId = breakingChanges.v9.postIdPrefix + postId;
-    } else if (preV10) {
-        postId = breakingChanges.v10.postIdPrefix + postId;
-    } else if (preV11) {
-        postId = breakingChanges.v11.postIdPrefix + postId;
-    } else if (preV12) {
-        postId = breakingChanges.v12.postIdPrefix + postId;
-    }
-
-    if (postsRef.current[postId]) {
-        return { continued: 'already-captured' };
-    }
-
-    let replyToPostIdRaw = '';
-    try {
-        replyToPostIdRaw = preV3 ? hexToDecimal(hex2str(eventArgs[4])) : hex2str(eventArgs[4]);
-    } catch (error) {
-        return { continued: true };
-    }
-
-    let replyToPostId = '';
-
-    if (replyToPostIdRaw) {
-        replyToPostId = replyToPostIdRaw;
-
-        if (preV5) {
-            replyToPostId = breakingChanges.v5.postIdPrefix + replyToPostId;
-        } else if (preV9) {
-            replyToPostId = breakingChanges.v9.postIdPrefix + replyToPostId;
-        } else if (preV10) {
-            replyToPostId = breakingChanges.v10.postIdPrefix + replyToPostId;
-        } else if (preV11) {
-            replyToPostId = breakingChanges.v11.postIdPrefix + replyToPostId;
-        } else if (preV12) {
-            replyToPostId = breakingChanges.v12.postIdPrefix + replyToPostId;
-        }
-    }
-
-    if (isTopicPost && replyToPostId) {
-        return { continued: true };
-    }
-
-    if (replyToPostId) {
-        const replyToPost = postsRef.current[replyToPostId];
-        const newReplyExistsAndRespectsTime = replyToPost?.timestamp ? timestamp > replyToPost.timestamp : null;
-
-        if (newReplyExistsAndRespectsTime === false) {
-            return { continued: true };
-        }
-
-        if (replyToPost?.isLike) {
-            return { continued: true };
-        }
-    }
-
-    let posterDetails_atTimeOfPost;
-    try {
-        posterDetails_atTimeOfPost = !preV9 ? {
-            stake: eventArgs2nd[1] === '0x' ? 0 : Number(dna2num(parseInt(eventArgs2nd[1], 16)).toFixed(0)),
-            state: identityStateConversion[Number(hexToDecimal(eventArgs2nd[2]))],
-            age: Number(hexToDecimal(eventArgs2nd[3])),
-        } : {
-            stake: NaN,
-            state: 'Unknown',
-            age: NaN,
-        };
-    } catch (error) {
-        return { continued: true };
-    }
-
-    const postLevel = isDiscussionComment ? 'Comment' : replyToPostId ? 'Reply' : 'Post';
-    const channelPostId = isDiscussionComment ? getPostIdFromChannelId(timestamp, channelId, discussPrefix) : '';
-    
-    const isLike = message === likeEmoji && !!replyToPostId;
-
-    const newPost = {
-        timestamp,
-        postId,
-        poster,
-        posterDetails_atTimeOfPost,
-        channelId,
-        channelPostId,
-        txHash,
-        replyToPostId,
-        postLevel,
-        isLike,
-        message,
-        messageResolved: false,
-        media,
-        mediaType,
-        mediaResolved: false,
-        orphaned: false,
-    } as Post;
-
-    await cachePost(newPost);
-
-    return { newPost };
-};
-
 export type MessagePromise = Promise<{ id: string, message: string }>;
 export const getMessage = async (id: string, message: string, rpcClient: RpcClient, textPassword?: string): MessagePromise => {
     if (message.startsWith('ipfs://')) {
@@ -772,107 +615,22 @@ export const hasRetryableMediaError = (item?: Pick<Message, 'media' | 'image'>) 
     !!item?.media?.startsWith('ipfs://') && item.image?.name === ERROR_LOADING_MEDIA_FILE_NAME;
 
 // A post whose text or media hasn't been fetched (or decoded, when inline) yet.
-export const postNeedsContent = (post?: Post) => !!post?.postId && ((!!post.message && !post.messageResolved) || (!!post.media && !post.mediaResolved));
+export const postNeedsContent = (post?: Post) => !!post?.postId && (!!post.payloadPending || (!!post.message && !post.messageResolved) || (!!post.media && !post.mediaResolved));
 
 // Text or media stored on IPFS, fetched when the post is about to show. A post's media can be several, comma-joined.
 export const isPostTextOnIpfs = (post: Post) => !!post.message?.startsWith('ipfs://');
 export const isPostMediaOnIpfs = (post: Post) => !!post.media?.split(',').some((item) => item.startsWith('ipfs://'));
 
-// Shown as loading until fetched: text only when it's on IPFS (inline text reads the same either way), any media.
-export const isPostTextPending = (post: Post) => isPostTextOnIpfs(post) && !post.messageResolved;
+// Shown as loading until fetched: text only when it's on IPFS (inline text reads the same either way), any media. A
+// post whose payload isn't fetched yet shows its text as loading: whether it has media isn't known yet.
+export const isPostTextPending = (post: Post) => !!post.payloadPending || (isPostTextOnIpfs(post) && !post.messageResolved);
 export const isPostMediaPending = (post: Post) => !!post.media && !post.mediaResolved;
 
-export const getPostMediaItems = (post?: Post): MediaItem[] => {
-    if (post?.mediaItems) {
-        return post.mediaItems;
-    }
-
-    const file = getMediaFile(post);
-
-    return file ? [{ file, cid: post?.cid ?? '' }] : [];
-};
+export const getPostMediaItems = (post?: Post): MediaItem[] => post?.mediaItems ?? [];
 
 // Media from IPFS that didn't load. Retry fetches all of the post's media again.
 export const hasRetryablePostMediaError = (post?: Post) =>
     getPostMediaItems(post).some((item) => !!item.cid && item.file.name === ERROR_LOADING_MEDIA_FILE_NAME);
-
-export const processTip = async (
-    transaction: EventTransaction,
-    tipsRef: React.RefObject<Record<string, Tip>>,
-) => {
-    const { txHash, eventArgs, eventArgs2nd, timestamp } = transaction;
-
-    if (tipsRef.current[txHash]) {
-        return { continued: 'already-captured' };
-    }
-
-    const preV9 = timestamp < breakingChanges.v9.timestamp;
-    const preV10 = timestamp < breakingChanges.v10.timestamp;
-    const preV11 = timestamp < breakingChanges.v11.timestamp;
-    const preV12 = timestamp < breakingChanges.v12.timestamp;
-
-    const tipper = eventArgs[0];
-
-    const postIdEventArg = preV9 ? eventArgs[1] : eventArgs[2];
-
-    let postIdRaw;
-    try {
-        postIdRaw = hexToDecimal(postIdEventArg);
-    } catch (error) {
-        return { continued: true };
-    }
-
-    let postId;
-
-    if (preV9) {
-        postId = breakingChanges.v9.postIdPrefix + postIdRaw;
-    } else if (preV10) {
-        postId = breakingChanges.v10.postIdPrefix + postIdRaw;
-    } else if (preV11) {
-        postId = breakingChanges.v11.postIdPrefix + postIdRaw;
-    } else if (preV12) {
-        postId = breakingChanges.v12.postIdPrefix + postIdRaw;
-    } else {
-        postId = postIdRaw;
-    }
-    
-    const amountEventArg = preV9 ? eventArgs[2] : eventArgs[3];
-    const amount = parseInt(amountEventArg, 16);
-
-    const sentAmountEventArg = preV11 ? eventArgs[3] : eventArgs[4];
-    const sentAmount = parseInt(sentAmountEventArg, 16);
-
-    const burnAmount = sentAmount - amount;
-
-    let tipperDetails_atTimeOfTip;
-    try {
-        tipperDetails_atTimeOfTip = !preV9 ? {
-            stake: eventArgs2nd[1] === '0x' ? 0 : Number(dna2num(parseInt(eventArgs2nd[1], 16)).toFixed(0)),
-            state: identityStateConversion[Number(hexToDecimal(eventArgs2nd[2]))],
-            age: Number(hexToDecimal(eventArgs2nd[3])),
-        } : {
-            stake: NaN,
-            state: 'Unknown',
-            age: NaN,
-        };
-    } catch (error) {
-        return { continued: true };
-    }
-
-    const newTip = {
-        postId,
-        txHash,
-        timestamp,
-        tipper,
-        tipperDetails_atTimeOfTip,
-        amount,
-        burnAmount,
-    };
-
-    await cacheTip(newTip);
-
-    return { newTip };
-};
 
 export const getPlaceholderPoster = (address: string): Poster => ({ address, stake: '0', age: 0, pubkey: '', state: 'Undefined', fetchedAt: 0 });
 
@@ -883,13 +641,15 @@ export const getPosterPromise = (
     useIndexer: boolean,
     rpcClient?: RpcClient,
     indexerApiUrlRef?: React.RefObject<string>,
+    // Looks the poster up even if it's fresh: a retry.
+    force = false,
 ) => {
     const inFlight = postersInFlight[address];
     if (inFlight) return inFlight;
 
     const poster = postersRef.current[address];
     // Both fetchers read the profile with the RPC client, which App creates after its first render: fetch on a later one.
-    if (rpcClient && isPosterMissingOrStale(poster)) {
+    if (rpcClient && (force || isPosterMissingOrStale(poster))) {
         const posterPromise = ((useIndexer ? getPosterWithIndexerApi(indexerApiUrlRef!.current, address, rpcClient!) : getPosterWithRpc(rpcClient!, address)) as Promise<FetchedPoster | undefined>)
             .then((fetchedPoster) => {
                 if (!fetchedPoster) return postersRef.current[address];
@@ -925,8 +685,8 @@ export const getPosterWithRpc = async (rpcClient: RpcClient, posterAddress: stri
 
 export const getPosterWithIndexerApi = async (indexerApiUrl: string, posterAddress: string, rpcClient: RpcClient) => {
     const getAddressPromise = getAddressWithIndexerApi(indexerApiUrl, posterAddress);
-    const getIdentityPromise = getIdentityWithIndexerApi(indexerApiUrl, posterAddress); // error no identity found...
-    const getIdentityAgePromise = getIdentityAgeWithIndexerApi(indexerApiUrl, posterAddress); // result: 0
+    const getIdentityPromise = getIdentityWithIndexerApi(indexerApiUrl, posterAddress);
+    const getIdentityAgePromise = getIdentityAgeWithIndexerApi(indexerApiUrl, posterAddress);
 
     const resolvedPromises = await Promise.all([getAddressPromise, getIdentityPromise, getIdentityAgePromise]);
 
@@ -1075,189 +835,6 @@ export const getRobohash = async (address: string, setNumber: string) => {
     }
 };
 
-export const processMessage = async (
-    message: EventTransaction,
-    unlockKey: UnlockKey,
-    postersAddress: string,
-    messagesRef: React.RefObject<Record<string, Message>>,
-    thisChannelId: string,
-) => {
-    const { txHash, eventArgs, eventArgs2nd, timestamp } = message;
-
-    if (!eventArgs2nd?.length) {
-        return { continued: true };
-    }
-
-    const sender = eventArgs[0];
-
-    let newMessageId;
-    try {
-        newMessageId = hexToDecimal(eventArgs[1]);
-    } catch (error) {
-        return { continued: true };
-    }
-
-    const messageEventRaw = hex2str(eventArgs[2]);
-
-    if (!messageEventRaw) {
-        return { continued: true };
-    }
-
-    const messageEventHash = hex2str(eventArgs[3]);
-    if (!messageEventHash) {
-        return { continued: true };
-    }
-
-    const encrypted = hex2str(eventArgs[4]);
-    if (encrypted !== 'true') {
-        return { continued: true };
-    }
-
-    const messageEvent = messageEventRaw.split(',');
-
-    if (messageEvent.length < 2) {
-        return { continued: true };
-    }
-
-    const myPrivateKeyBytes = hexToUint8Array(await unlockKey());
-
-    const iAmSender = sender === postersAddress.toLowerCase();
-
-    let messageDecoded: string | undefined;
-    const decryptSuccesses: number[] = [];
-
-    for (let index = 0; index < messageEvent.length; index++) {
-        // @ts-ignore: Uint8Array.fromBase64 not recognized yet
-        const encryptedMessage = Uint8Array.fromBase64(messageEvent[index]);
-        
-        try {
-            const myMessageDecrypted = await decrypt(myPrivateKeyBytes, encryptedMessage);
-            decryptSuccesses.push(index);
-
-            if (decryptSuccesses.length > 1 && messageEvent.length > 2) {
-                return { continued: true };
-            }
-
-            messageDecoded = new TextDecoder().decode(myMessageDecrypted);
-
-            const rawMessageHash = keccak256(messageDecoded);
-
-            if (rawMessageHash !== messageEventHash) {
-                return { continued: true };
-            }
-        } catch (error) {
-            if (index === 0 && iAmSender) {
-                return { continued: true };
-            }
-        }
-    }
-
-    if (!decryptSuccesses.length) {
-        return { continued: true };
-    }
-
-    const [ participantsRaw, channelId, inputText, textPassword, replyToMessageId, mediaArray, mediaTypeArray, mediaPassword, tags ] = JSON.parse(messageDecoded!);
-
-    const media = mediaArray[0] ?? '';
-    const mediaType = mediaTypeArray[0] ?? '';
-
-    const sanitizedInputText = sanitizeStr(inputText);
-
-    if (!sanitizedInputText && !(media && mediaType)) {
-        return { continued: true };
-    }
-
-    if (messagesRef.current[newMessageId]) {
-        return { continued: 'already-captured' };
-    }
-
-    if (channelId !== thisChannelId) {
-        return { continued: true };
-    }
-
-    if (replyToMessageId && parseInt(replyToMessageId) >= parseInt(newMessageId)) {
-        return { continued: true };
-    }
-
-    if (replyToMessageId && messagesRef.current[replyToMessageId]?.isLike) {
-        return { continued: true };
-    }
-
-    if (participantsRaw.length !== messageEvent.length) {
-        return { continued: true };
-    }
-
-    if (participantsRaw[0] !== sender) {
-        return { continued: true };
-    }
-
-    if (participantsRaw.length > 2 && new Set(participantsRaw).size !== participantsRaw.length) {
-        return { continued: true };
-    }
-
-    for (let index = 0; index < participantsRaw.length; index++) {
-        const participant = participantsRaw[index];
-
-        if (!isValidLowerCaseAddress(participant)) {
-            return { continued: true };
-        }
-    }
-
-    const selfParticipants = participantsRaw.filter((participant: string) => participant === postersAddress.toLowerCase());
-    if (selfParticipants.length !== decryptSuccesses.length) {
-        return { continued: true };
-    }
-
-    for (let index = 0; index < decryptSuccesses.length; index++) {
-        const jindex = decryptSuccesses[index];
-
-        if (participantsRaw[jindex] !== postersAddress.toLowerCase()) {
-            return { continued: true };
-        }
-    }
-
-    const participants = participantsRaw.map((item: string) => item.toLowerCase()).sort();
-    const conversationKey = keccak256(participants.join('-'));
-
-    let sendersDetails_atTimeOfMessage;
-    try {
-        sendersDetails_atTimeOfMessage = {
-            stake: eventArgs2nd[1] === '0x' ? 0 : Number(dna2num(parseInt(eventArgs2nd[1], 16)).toFixed(0)),
-            state: identityStateConversion[Number(hexToDecimal(eventArgs2nd[2]))],
-            age: Number(hexToDecimal(eventArgs2nd[3])),
-        };
-    } catch (error) {
-        return { continued: true };
-    }
-
-    const isLike = sanitizedInputText === likeEmoji && !!replyToMessageId;
-
-    const newMessage = {
-        timestamp,
-        txHash,
-        messageId: newMessageId,
-        message: sanitizedInputText,
-        messageResolved: false,
-        media,
-        mediaType,
-        mediaResolved: false,
-        sender,
-        participants,
-        conversationKey,
-        channelId,
-        replyToMessageId,
-        tags,
-        textPassword,
-        mediaPassword,
-        sendersDetails_atTimeOfMessage,
-        isLike,
-    } as Message;
-
-    await cacheMessage(newMessage, postersAddress, unlockKey);
-
-    return { newMessage };
-};
-
 export const saveReplyPostId = (
     newReplyPostId: string,
     replyToPostId: string,
@@ -1350,6 +927,7 @@ export const submitPost = async (
     );
 };
 
+// amount: in iDNA, as typed. Exactly the tip is sent, in base units.
 export const submitSendTip = async (
     postersAddress: string,
     contractAddress: string,
@@ -1358,13 +936,19 @@ export const submitSendTip = async (
     amount: string,
     signer: TxSigner,
     rpcClient: RpcClient,
-) => {
-    const txAmount = new Decimal(amount);
+): Promise<SentTx> => {
+    const tip = tipToBaseUnits(amount);
+
+    if (!tip) {
+        return { error: 'A tip is more than 0 iDNA, with up to 18 decimal places.' };
+    }
+
+    const txAmount = tip.amount;
     const args = [
         {
             format: contractArgumentFormat.String,
             index: 0,
-            value: JSON.stringify({ postId, tipAmount: amount }),
+            value: JSON.stringify({ postId, tipAmount: tip.baseUnits }),
         }
     ];
     const payload = new CallContractAttachment();
@@ -1387,13 +971,12 @@ export const submitMessage = async (
     postersAddress: string,
     contractAddress: string,
     sendMessageMethod: string,
-    inputMessage: string[],
-    inputMessageHash: string,
+    content: Uint8Array,
     signer: TxSigner,
     rpcClient: RpcClient,
 ) => {
-    const { txAmount, args, payload } = getSendMessageTransactionPayload(sendMessageMethod, inputMessage, inputMessageHash);
-    const inputMessageLength = JSON.stringify(inputMessage).length + inputMessageHash.length;
+    const { txAmount, args, payload } = getSendMessageTransactionPayload(sendMessageMethod, content);
+    const inputMessageLength = content.length;
 
     return makeCallTransaction(
         postersAddress,
@@ -1407,6 +990,79 @@ export const submitMessage = async (
         inputMessageLength,
     );
 };
+
+// A u64 argument as 8 little-endian bytes, in hex: the SDK's uint64 format needs Node's Buffer, which browsers lack.
+export const u64Arg = (index: number, value: string): CallContractArg => {
+    let remaining = BigInt(value);
+    const bytes = new Uint8Array(8);
+
+    for (let byte = 0; byte < 8; byte++) {
+        bytes[byte] = Number(remaining & 0xffn);
+        remaining >>= 8n;
+    }
+
+    return { format: contractArgumentFormat.Hex, index, value: toHexString(bytes, true) };
+};
+
+export const submitLike = async (
+    postersAddress: string,
+    contractAddress: string,
+    method: string,
+    postId: string,
+    signer: TxSigner,
+    rpcClient: RpcClient,
+) => {
+    const args = [u64Arg(0, postId)];
+    const payload = new CallContractAttachment({ method });
+    payload.setArgs(args);
+
+    return makeCallTransaction(postersAddress, contractAddress, method, signer, rpcClient, new Decimal(0), args, payload);
+};
+
+export const submitDeletePost = async (
+    postersAddress: string,
+    contractAddress: string,
+    method: string,
+    postId: string,
+    signer: TxSigner,
+    rpcClient: RpcClient,
+) => {
+    const args = [{ format: contractArgumentFormat.String, index: 0, value: JSON.stringify({ postId }) }];
+    const payload = new CallContractAttachment({ method });
+    payload.setArgs(args);
+
+    return makeCallTransaction(postersAddress, contractAddress, method, signer, rpcClient, new Decimal(0), args, payload);
+};
+
+const toPayloadError = (error: unknown) => error instanceof IndexerRateLimitedError ? 'indexer api rate limited' : 'indexer api unavailable';
+
+// The call's arguments, or undefined when what came back isn't the expected transaction. Throws when the node or
+// indexer can't be reached.
+export const getPayloadWithRpc = async (rpcClient: RpcClient, expected: PayloadExpectation) => {
+    const { result, error } = await rpcClient('bcn_transaction', [expected.txHash]);
+
+    if (error) {
+        throw 'rpc unavailable';
+    }
+
+    return readRpcTxPayload(result, expected);
+};
+
+export const getPayloadWithIndexerApi = async (indexerApiUrl: string, expected: PayloadExpectation) => {
+    const { result, error } = await getRawTxWithIdenaIndexerApi(indexerApiUrl, expected.txHash);
+
+    if (error) {
+        throw toPayloadError(error);
+    }
+
+    return readRawTxPayload(result, expected);
+};
+
+// The indexer's copy, or the node's when the indexer's isn't the transaction: it has served a transaction's call data
+// alone, for a few minutes after it was mined. Undefined when neither checks out, or the node can't be reached.
+export const getPayloadWithIndexerApiOrRpc = async (indexerApiUrl: string, rpcClient: RpcClient | undefined, expected: PayloadExpectation) =>
+    await getPayloadWithIndexerApi(indexerApiUrl, expected)
+        ?? (rpcClient ? await getPayloadWithRpc(rpcClient, expected).catch(() => undefined) : undefined);
 
 // The node's dry run of a contract call: about the fee it takes, and the max fee to send it with, in iDNA (see
 // getMaxFeeFromReceipt). Throws with the contract's or the node's reason.
@@ -1512,30 +1168,6 @@ export const storeFileToIpfs = async (rpcClient: RpcClient, bytes: Uint8Array, a
     return `ipfs://${cid}`;
 };
 
-export const getPostIdFromChannelId = (timestamp: number, channelId: string, discussPrefix: string) => {
-    const preV9 = timestamp < breakingChanges.v9.timestamp;
-    const preV10 = timestamp < breakingChanges.v10.timestamp;
-    const preV11 = timestamp < breakingChanges.v11.timestamp;
-    const preV12 = timestamp < breakingChanges.v12.timestamp;
-    const discussionPostIdRaw = channelId.split(discussPrefix)[1];
-
-    let discussionPostId;
-
-    if (preV9) {
-        discussionPostId = breakingChanges.v9.postIdPrefix + discussionPostIdRaw;
-    } else if (preV10) {
-        discussionPostId = breakingChanges.v10.postIdPrefix + discussionPostIdRaw;
-    } else if (preV11) {
-        discussionPostId = breakingChanges.v11.postIdPrefix + discussionPostIdRaw;
-    } else if (preV12) {
-        discussionPostId = breakingChanges.v12.postIdPrefix + discussionPostIdRaw;
-    } else {
-        discussionPostId = discussionPostIdRaw;
-    }
-
-    return discussionPostId;
-};
-
 export const getNewPostLatestActivity = (
     isRecurseForward: boolean,
     newPost: Post,
@@ -1598,7 +1230,7 @@ export const resolveNewTextForPosts = async (
 export const resolveNewTextForMessages = async (
     textPromises: MessagePromise[],
     postersAddress: string,
-    unlockKey: UnlockKey,
+    unlockKey: UnlockKey | undefined,
     messagesRef: React.RefObject<Record<string, Message>>,
 ) => {
     const texts = await Promise.all(textPromises);
@@ -1607,7 +1239,7 @@ export const resolveNewTextForMessages = async (
         // Dropped meanwhile (a like of a like, see deOrphanReplyPosts): not brought back as a record holding only its text.
         if (!messagesRef!.current[id]) continue;
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, messageResolved: true };
-        await cacheMessage(updatedMessage, postersAddress, unlockKey);
+        await cacheAnyMessage(updatedMessage, postersAddress, unlockKey);
         messagesRef!.current[id] = updatedMessage;
     }
 };
@@ -1619,8 +1251,7 @@ export const resolveNewMediaForPosts = async (
     const media = await Promise.all(mediaPromises);
     for (let index = 0; index < media.length; index++) {
         const { id, mediaItems } = media[index];
-        // The fields of a post cached before posts could hold several media go: mediaItems replaces them.
-        const updatedPost: Post = { ...postsRef!.current[id], image: undefined, video: undefined, audio: undefined, cid: undefined, mediaItems, mediaResolved: true };
+        const updatedPost: Post = { ...postsRef!.current[id], mediaItems, mediaResolved: true };
         await cachePost(updatedPost);
         postsRef!.current[id] = updatedPost;
     }
@@ -1629,7 +1260,7 @@ export const resolveNewMediaForPosts = async (
 export const resolveNewMediaForMessages = async (
     mediaPromises: MediaPromise[],
     postersAddress: string,
-    unlockKey: UnlockKey,
+    unlockKey: UnlockKey | undefined,
     messagesRef: React.RefObject<Record<string, Message>>,
 ) => {
     // One message's media failing must not throw: the scan step would then leave all its messages out of their conversations.
@@ -1640,7 +1271,7 @@ export const resolveNewMediaForMessages = async (
         // Dropped meanwhile (a like of a like, see deOrphanReplyPosts): not brought back as a record holding only its media.
         if (!messagesRef!.current[id]) continue;
         const updatedMessage = { ...messagesRef!.current[id], ...messagesPropsWithoutId, mediaResolved: true };
-        await cacheMessage(updatedMessage, postersAddress, unlockKey);
+        await cacheAnyMessage(updatedMessage, postersAddress, unlockKey);
         messagesRef!.current[id] = updatedMessage;
     }
 };
@@ -1685,8 +1316,36 @@ export const getPubkeyWithIdenaIndexerApi = async (indexerApiUrl: string, addres
     return pubkey;
 };
 
-export const getPubkeyWithRpc = async (rpcClient: RpcClient, address: string) => {
-    let pubkey = '';
+// The public key that signed a transaction, from the body of its block (kept on IPFS), when it's address's key.
+const getSenderPubkeyWithRpc = async (rpcClient: RpcClient, address: string, txHash: string, blockHash: string) => {
+    const { result: block, error } = await rpcClient('bcn_block', [blockHash], true);
+    if (error || !block?.ipfsCid || !Array.isArray(block.transactions)) return '';
+
+    const txIndex = block.transactions.findIndex((hash: string) => hash.toLowerCase() === txHash.toLowerCase());
+    if (txIndex === -1) return '';
+
+    const { result: blockBodyData } = await rpcClient('ipfs_get', [block.ipfsCid], true);
+    if (typeof blockBodyData !== 'string') return '';
+
+    try {
+        const pubkey = BlockBody.fromHex(blockBodyData).transactions[txIndex]?.senderPubKey;
+        return pubkey && publicKeyToAddress(pubkey).toLowerCase() === address.toLowerCase() ? pubkey : '';
+    } catch {
+        return '';
+    }
+};
+
+// An account's public key, from a transaction it sent: sentTxHash, one the app has seen, or else one the node lists
+// for it. The default node (restricted.idena.io) doesn't list an account's transactions.
+export const getPubkeyWithRpc = async (rpcClient: RpcClient, address: string, sentTxHash?: string) => {
+    if (sentTxHash) {
+        const { result: sentTx } = await rpcClient('bcn_transaction', [sentTxHash], true);
+        const pubkey = typeof sentTx?.from === 'string' && sentTx.from.toLowerCase() === address.toLowerCase() && typeof sentTx.blockHash === 'string'
+            ? await getSenderPubkeyWithRpc(rpcClient, address, sentTxHash, sentTx.blockHash)
+            : '';
+        if (pubkey) return pubkey;
+    }
+
     const count = 100;
     let token;
     let txHash;
@@ -1695,7 +1354,7 @@ export const getPubkeyWithRpc = async (rpcClient: RpcClient, address: string) =>
     outerLoop: do {
         const { result: getTransactionsResult, error: getTransactionsError } = await rpcClient('bcn_transactions', [{ address, count, ...(token && { token }) }], true);
 
-        if (!getTransactionsError && getTransactionsResult.transactions?.length) {
+        if (!getTransactionsError && getTransactionsResult?.transactions?.length) {
             for (let index = 0; index < getTransactionsResult.transactions.length; index++) {
                 const tx = getTransactionsResult.transactions[index];
                 if (tx.from.toLowerCase() === address.toLowerCase()) {
@@ -1712,64 +1371,35 @@ export const getPubkeyWithRpc = async (rpcClient: RpcClient, address: string) =>
 
     } while (token);
 
-    let ipfsCid;
-    let txIndex;
-    let blockBodyData;
-
-    if (txHash && blockHash) {
-        const { result: getBlockResult, error: getBlockError } = await rpcClient('bcn_block', [blockHash], true);
-
-        if (!getBlockError && getBlockResult) {
-            ipfsCid = getBlockResult.ipfsCid;
-            txIndex = getBlockResult.transactions.findIndex((item: string) => item === txHash);
-        }
-
-        if (ipfsCid && txIndex > -1) {
-            ({ result: blockBodyData } = await rpcClient('ipfs_get', [ipfsCid], true));
-        }
-
-        if (blockBodyData) {
-            const blockBody = BlockBody.fromHex(blockBodyData);
-            const transaction = blockBody.transactions[txIndex];
-            pubkey = transaction.senderPubKey ?? '';
-        }
-    }
-
-    return pubkey;
+    return txHash && blockHash ? getSenderPubkeyWithRpc(rpcClient, address, txHash, blockHash) : '';
 };
 
-export const encryptRecipientsMessage = async (
+export const buildMessageContent = async (
+    kind: MessageKind,
     postersAddress: string,
     recipients: string[],
-    inputText: string,
-    textPassword: string,
-    media: string[],
-    mediaType: string[],
-    mediaPassword: string,
+    body: MessageBody,
     unlockKey: UnlockKey,
     postersRef: React.RefObject<Record<string, Poster>>,
-    replyToMessageId?: string,
 ) => {
-    // [participants, channelId, message, textPassword (AES-GCM encryption), replyToMessageId, media, mediaType, mediaPassword (AES-GCM encryption), tags]
-    const rawMessage = JSON.stringify([[postersAddress.toLowerCase(), ...recipients], '', inputText, textPassword, replyToMessageId ?? '', media, mediaType, mediaPassword, []]);
-    const rawMessageHash = keccak256(rawMessage);
+    const sender = postersAddress.toLowerCase();
 
-    const { encryptedMessage, encodedMessage } = await encryptTextWithPrivateKey(rawMessage, unlockKey);
-
-    const message = [encryptedMessage];
-
-    for (let index = 0; index < recipients.length; index++) {
-        const recipient = recipients[index];
-        const recipientDetails = postersRef.current[recipient];
-
-        const recipientEncryptedMessage = await encrypt(hexToUint8Array(recipientDetails.pubkey), encodedMessage);
-        // @ts-ignore: Uint8Array.toBase64 not recognized yet
-        const recipientSerializedEncryptedMessage = recipientEncryptedMessage.toBase64();
-
-        message.push(recipientSerializedEncryptedMessage);
+    if (kind === 'public') {
+        return encodePublicMessage([sender, ...recipients], body);
     }
 
-    return { message, rawMessageHash };
+    const { pubkey } = extractPubkeyAddressFromPrivateKey(await unlockKey());
+    const recipientKeys = recipients.map((recipient) => {
+        const recipientPubkey = postersRef.current[recipient]?.pubkey;
+
+        if (!recipientPubkey) {
+            throw new Error(`No public key for ${recipient}.`);
+        }
+
+        return { address: recipient, pubkey: recipientPubkey };
+    });
+
+    return encodePrivateMessage(kind, [{ address: sender, pubkey }, ...recipientKeys], body);
 };
 
 export const encryptTextWithPrivateKey = async (text: string, unlockKey: UnlockKey) => {

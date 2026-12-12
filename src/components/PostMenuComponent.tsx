@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ModerationRequest, MouseEventLocal } from '../App.exports';
+import { deletePostNotice, type ModerationRequest, type MouseEventLocal } from '../App.exports';
 import { useAppContext } from '../AppContext';
 import type { Post } from '../logic/asyncUtils';
+import * as preV7 from '../logic/preV7';
 import { getAddressBan, getVouchers, isStaker, moderationConfig } from '../logic/moderation';
 import { getDisplayAddressShort } from '../logic/utils';
 import { MoreIcon } from './icons';
@@ -16,9 +17,7 @@ const itemClassName = 'block w-full cursor-pointer px-4 py-2.5 text-left text-[1
 const MENU_HEIGHT_ESTIMATE = 360;
 const MENU_GAP = 4;
 
-// A post's "⋯" menu: a link to it and its transaction, and reporting it or its author, for everyone; for moderators,
-// hiding it and banning its author too. Actions the contract would refuse are shown disabled, with the reason. Only
-// shown when moderation is configured.
+// Actions the contract would refuse are shown disabled, with the reason.
 function PostMenuComponent(props: PostMenuComponentProps) {
 
     const {
@@ -29,8 +28,10 @@ function PostMenuComponent(props: PostMenuComponentProps) {
     const {
         postersRef,
         postersAddress,
+        sessionVerified,
         moderatorRole,
         handleOpenModerationSheet,
+        submitDeletePostHandler,
     } = useAppContext();
 
     // Where the menu opens: it's rendered above the page (a portal), so a scrolling or clipping box around the post,
@@ -78,13 +79,15 @@ function PostMenuComponent(props: PostMenuComponentProps) {
         };
     }, [open]);
 
-    if (!moderationConfig) {
+    const author = post.poster;
+    const isOwnPost = author === postersAddress.toLowerCase();
+    const canDelete = isOwnPost && sessionVerified && !post.deleted && !preV7.isId(post.postId);
+
+    if (!moderationConfig && !canDelete) {
         return null;
     }
 
-    const author = post.poster;
     const authorDisplay = getDisplayAddressShort(author, postersRef.current[author]);
-    const isOwnPost = author === postersAddress.toLowerCase();
     const authorStake = postersRef.current[author]?.stake ?? post.posterDetails_atTimeOfPost.stake;
     const getBanRefusal = () => {
         if (isStaker(authorStake)) return 'Stakers can\'t be banned.';
@@ -115,6 +118,13 @@ function PostMenuComponent(props: PostMenuComponentProps) {
         handleOpenModerationSheet(e, request);
     };
 
+    const deletePost = () => {
+        close();
+        if (window.confirm(`Delete this post? ${deletePostNotice}`)) {
+            submitDeletePostHandler(post.postId);
+        }
+    };
+
     return (
         <div className="ml-auto flex-none" onMouseDown={stop} onClick={stop}>
             <button ref={buttonRef} type="button" aria-label="More" title="More" aria-expanded={open} className={`inline-flex ${small ? 'size-6' : 'size-[30px]'} cursor-pointer items-center justify-center rounded-full text-ink-muted hover:bg-ink/10 hover:text-ink`} onClick={toggle}>
@@ -123,11 +133,12 @@ function PostMenuComponent(props: PostMenuComponentProps) {
             {open && createPortal(<div ref={menuRef} role="menu" style={position} className="z-40 w-64 overflow-hidden rounded-xl border border-line bg-canvas py-1 shadow-lg" onMouseDown={stop} onClick={stop}>
                 <button type="button" role="menuitem" className={itemClassName} onClick={copyLink}>{copied ? 'Link copied' : 'Copy link'}</button>
                 <a role="menuitem" className={itemClassName} href={`https://scan.idena.io/transaction/${post.txHash}`} target="_blank" rel="noopener noreferrer" onClick={close}>View on explorer</a>
-                {canReport && <>
+                {canDelete && <button type="button" role="menuitem" className={itemClassName} onClick={deletePost}>Delete post…</button>}
+                {moderationConfig && canReport && <>
                     <button type="button" role="menuitem" className={itemClassName} onClick={(e) => openSheet(e, { kind: 'reportPost', hash: post.txHash, author })}>Report post…</button>
                     <button type="button" role="menuitem" className={itemClassName} onClick={(e) => openSheet(e, { kind: 'reportAccount', address: author })}>{`Report ${authorDisplay}…`}</button>
                 </>}
-                {moderatorRole && <>
+                {moderationConfig && moderatorRole && <>
                     <p className="mt-1 border-t border-line px-4 pt-2 pb-1 text-[13px] font-bold text-ink-muted">Moderation</p>
                     <button type="button" role="menuitem" className={itemClassName} onClick={(e) => openSheet(e, { kind: 'hide', hash: post.txHash, author })}>Hide this post…</button>
                     {!isOwnPost && (banRefusal

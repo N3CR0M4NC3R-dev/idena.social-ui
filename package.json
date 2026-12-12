@@ -1,6 +1,6 @@
 {
 	"name": "idena.social-ui",
-	"version": "16.2.0",
+	"version": "17.0.0",
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
@@ -12,6 +12,8 @@
 	},
 	"dependencies": {
 		"@bufbuild/protobuf": "^2.10.2",
+		"@noble/curves": "^1.9.7",
+		"@noble/hashes": "^1.8.0",
 		"@tailwindcss/vite": "^4.1.17",
 		"bn.js": "^5.2.2",
 		"decimal.js": "^10.6.0",

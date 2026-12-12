@@ -1,5 +1,6 @@
 import { getProfileWithRpc, type FetchedPoster, type Poster, type RpcClient } from './asyncUtils';
 import { completePoster, isPosterMissingOrStale, POSTER_RETRY_MS, POSTER_TTL_MS } from './postersStore';
+import { isProfilePicUnavailable } from './utils';
 
 const address = '0x1111111111111111111111111111111111111111';
 
@@ -77,8 +78,37 @@ describe('completePoster', () => {
 
         expect(poster).toEqual({
             address, stake: '0', pubkey: '', fetchedAt: 2, state: 'Not validated', age: 0, name: '', bio: '', picture: null,
-            robohash1: undefined, robohash5: undefined, incomplete: true,
+            robohash1: undefined, robohash5: undefined, incomplete: true, pictureUnavailable: true,
         });
+    });
+
+    it('marks the picture unavailable while it fails with nothing read before it, not once it\'s been read', () => {
+        const failed = completePoster({ ...fetched, picture: undefined });
+        expect(failed.pictureUnavailable).toBe(true);
+        expect(completePoster({ ...fetched, picture: undefined }, failed).pictureUnavailable).toBe(true);
+
+        expect(completePoster({ ...fetched, picture }, failed).pictureUnavailable).toBeUndefined();
+        expect(completePoster({ ...fetched, picture: null }, failed).pictureUnavailable).toBeUndefined();
+        expect(completePoster({ ...fetched, picture: undefined }, previous).pictureUnavailable).toBeUndefined();
+        expect(completePoster({ ...fetched, picture: undefined }, { ...previous, picture: null }).pictureUnavailable).toBeUndefined();
+    });
+});
+
+describe('isProfilePicUnavailable', () => {
+    const robohash = new File([], 'robohash');
+    const human: Poster = { address, stake: '0', age: 5, pubkey: '', state: 'Human', picture: null, robohash1: robohash, robohash5: robohash, fetchedAt: 1 };
+
+    it('is true when the robohash shown failed, or a Human\'s own picture did', () => {
+        expect(isProfilePicUnavailable(human)).toBe(false);
+        expect(isProfilePicUnavailable({ ...human, robohash5: undefined })).toBe(true);
+        expect(isProfilePicUnavailable({ ...human, pictureUnavailable: true })).toBe(true);
+    });
+
+    it('ignores what isn\'t shown: a non-Human\'s picture, the other robohash', () => {
+        const verified = { ...human, state: 'Verified' };
+        expect(isProfilePicUnavailable({ ...verified, pictureUnavailable: true })).toBe(false);
+        expect(isProfilePicUnavailable({ ...verified, robohash5: undefined })).toBe(false);
+        expect(isProfilePicUnavailable({ ...verified, robohash1: undefined })).toBe(true);
     });
 });
 

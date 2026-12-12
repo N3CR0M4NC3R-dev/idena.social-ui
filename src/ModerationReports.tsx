@@ -8,7 +8,7 @@ import { getPostMediaItems, getPosterPromise, isPostMediaPending, isPostTextPend
 import { getAddressBan, getTransactionBan, getVouchers, isStaker } from './logic/moderation';
 import { dismissReportGroup, getReportedTransaction, getReportGroupViews, lookUpReportedTransaction, markReportsSeen, reopenReportGroup, type ReportGroupView } from './logic/moderationReports';
 import { getPendingReportCount } from './logic/moderationSync';
-import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
+import { createPostDisplayResolverFromRefs, getPublicMessagesByTxHash } from './logic/postDisplay';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { getDisplayAddressShort, getDisplayTimeAgo, getIdentityStatus, getMessageLines } from './logic/utils';
 import PendingPostContentComponent from './components/PendingPostContentComponent';
@@ -29,6 +29,7 @@ function ModerationReports() {
     const {
         postersAddress,
         postsRef,
+        messagesRef,
         postersRef,
         replyPostsTreeRef,
         deOrphanedReplyPostsTreeRef,
@@ -133,8 +134,14 @@ function ModerationReports() {
         setExpanded(next);
     };
 
+    // Moderators hide a public message by its transaction, as a post.
+    const publicMessagesByTxHash = getPublicMessagesByTxHash(messagesRef.current);
+    const getPublicMessage = (hash: string) => publicMessagesByTxHash.get(hash.toLowerCase());
+
     const renderTitle = (group: ReportGroupView) => {
         if (group.kind === 'address') return <>Account <AddressLinkComponent address={group.target} /></>;
+        const publicMessage = !group.post && getPublicMessage(group.target);
+        if (publicMessage) return <>Public message by <AddressLinkComponent address={publicMessage.sender} /></>;
         if (group.post) {
             const level = group.post.isLike ? 'Like' : group.post.postLevel === 'Post' ? 'Post' : group.post.postLevel === 'Reply' ? 'Reply' : 'Comment';
             return <>{level} by <AddressLinkComponent address={group.post.poster} /></>;
@@ -151,6 +158,18 @@ function ModerationReports() {
         }
 
         const post = group.post;
+        const publicMessage = !post && getPublicMessage(group.target);
+        if (publicMessage) {
+            const hidden = !!getTransactionBan(publicMessage.txHash) || !!getAddressBan(publicMessage.sender);
+            return (
+                <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
+                    {hidden
+                        ? <p className="text-[13px] text-ink-muted">Hidden from others.</p>
+                        : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(publicMessage.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
+                    <Link to={`/conversation/${publicMessage.conversationKey}`} className="mt-1 block text-[13px] text-link hover:underline">View the conversation</Link>
+                </div>
+            );
+        }
         if (!post) {
             const transaction = getReportedTransaction(group.target);
             const description = transaction === undefined ? 'Loading…' : transaction === null ? 'The indexer doesn\'t know this transaction.' : `A ${transaction.type || 'transaction'} that isn't a loaded post (a message, or an older post).`;
@@ -177,7 +196,9 @@ function ModerationReports() {
         const accountToBan = group.kind === 'address' ? group.target : group.author;
         const banRefusal = accountToBan && getBanRefusal(accountToBan);
         const banLabel = accountToBan && `Ban ${getDisplayAddressShort(accountToBan, postersRef.current[accountToBan])}…`;
-        const canHide = group.kind === 'transaction' && !!group.post && !getTransactionBan(group.target);
+        const publicMessage = group.kind === 'transaction' && !group.post ? getPublicMessage(group.target) : undefined;
+        const canHide = group.kind === 'transaction' && (!!group.post || !!publicMessage) && !getTransactionBan(group.target);
+        const hideAuthor = group.author ?? publicMessage?.sender;
 
         return (
             <li key={group.key} className="border-b border-line px-4 py-3 text-[15px]/5">
@@ -209,7 +230,7 @@ function ModerationReports() {
                     {expanded.has(group.key) ? 'Show fewer' : `+${group.reports.length - REPORTS_SHOWN} more`}
                 </button>}
                 <div className="mt-3 flex flex-wrap gap-2">
-                    {canHide && <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={(e) => handleOpenModerationSheet(e, { kind: 'hide', hash: group.target, author: group.author! })}>Hide post…</button>}
+                    {canHide && hideAuthor && <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={(e) => handleOpenModerationSheet(e, { kind: 'hide', hash: group.target, author: hideAuthor, message: !!publicMessage })}>{publicMessage ? 'Hide message…' : 'Hide post…'}</button>}
                     {accountToBan && !getAddressBan(accountToBan) && (banRefusal
                         ? <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled title={banRefusal}>{banLabel}</button>
                         : <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={(e) => handleOpenModerationSheet(e, { kind: 'ban', address: accountToBan })}>{banLabel}</button>)}

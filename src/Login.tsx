@@ -24,7 +24,6 @@ function CheckboxRow({ id, label, checked, disabled, onChange, describedBy }: { 
     );
 }
 
-// A section a tab's form keeps closed until you open it: the node, and for an address login the Web App too.
 function AdvancedSettings({ id, open, onToggle, children }: { id: string, open: boolean, onToggle: () => void, children: React.ReactNode }) {
     return (<>
         <button type="button" aria-expanded={open} aria-controls={id} className="flex cursor-pointer flex-row items-center gap-1 self-start text-[15px]/5 font-bold" onClick={onToggle}>
@@ -54,7 +53,6 @@ const LOGIN_TABS: { id: LoginTab, label: string }[] = [
 const NODE_URL_ERROR = 'Enter the node\'s URL, starting with https:// or http://.';
 const WEB_APP_URL_ERROR = 'Enter the Web App\'s URL, starting with https:// or http://.';
 
-// A client for checking a node before the app switches to it.
 const getCheckingRpcClient = ({ nodeUrl, nodeKey }: { nodeUrl: string, nodeKey: string }) => getRpcClient({ idenaNodeUrl: nodeUrl, idenaNodeApiKey: nodeKey }, () => undefined);
 
 function Login() {
@@ -94,7 +92,6 @@ function Login() {
     const [nodeError, setNodeError] = useState('');
 
     const [inputAddress, setInputAddress] = useState('');
-    // The Idena Web App you sign with, logged in with your address.
     const [inputWebAppUrl, setInputWebAppUrl] = useState(defaultWebAppUrl);
     const [addressAdvancedOpen, setAddressAdvancedOpen] = useState(false);
     const [addressError, setAddressError] = useState('');
@@ -106,7 +103,6 @@ function Login() {
     const browseNodeChanged = (browseUrl ?? inputBrowseUrl.trim()) !== (normalizeUrl(nodeUrl) ?? nodeUrl) || inputBrowseKey.trim() !== nodeKey;
     const browseNodeIsDefault = browseUrl === defaultNodeUrl && inputBrowseKey.trim() === defaultNodeApiKey;
 
-    // The app starts again logged in, on the page that sent you here.
     const finishLogin = () => clearBlocksCapturedRange().then(() => window.location.replace(getReturnPath(location.state)));
 
     const submitKey = async () => {

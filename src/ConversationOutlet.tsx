@@ -22,21 +22,24 @@ function ConversationOutlet() {
         navigate(-1);
     };
 
-    // Logged in with your address, there's no key to read or send messages with.
-    const conversation = canUseMessages ? conversationsRef.current[conversationKey!] : undefined;
+    // Anyone can read a public conversation by its link; a private one needs your key (canUseMessages).
+    const candidate = conversationsRef.current[conversationKey!];
+    const conversation = candidate && (candidate.kind === 'public' || canUseMessages) ? candidate : undefined;
+
+    const notLoaded = noMorePastBlocks
+        ? <p className="px-8 py-6 text-center text-[15px] text-ink-muted">No messages found for this conversation yet.</p>
+        : <>
+            <LdsSpinnerComponent />
+            <p className="px-8 pb-6 text-center text-[15px] text-ink-muted">This conversation hasn't loaded yet. It will appear here once its messages have been scanned. Use “Scan more past blocks” below to search further back.</p>
+        </>;
 
     const conversationUnavailable = !sessionVerified
-        ? <LoginPromptComponent action="read your messages" className="px-4" />
+        ? <>{notLoaded}<LoginPromptComponent action="read your private messages" className="px-4" /></>
         : !canUseMessages
-            ? <p className="px-8 py-6 text-center text-[15px] text-ink-muted">{messagesNeedKeyNotice}</p>
+            ? <>{notLoaded}<p className="px-8 py-6 text-center text-[15px] text-ink-muted">{messagesNeedKeyNotice}</p></>
             : messagingDisabled
                 ? <p className="px-8 py-6 text-center text-[15px] text-danger">Messaging is unavailable while the node isn't answering. Please try again later.</p>
-                : noMorePastBlocks
-                    ? <p className="px-8 py-6 text-center text-[15px] text-ink-muted">No messages found for this conversation yet.</p>
-                    : <>
-                        <LdsSpinnerComponent />
-                        <p className="px-8 pb-6 text-center text-[15px] text-ink-muted">This conversation hasn't loaded yet. It will appear here once its messages have been scanned. Use “Scan more past blocks” below to search further back.</p>
-                    </>;
+                : notLoaded;
 
     return (<>
         <PageHeaderComponent title="Conversation" onBack={handleGoBack} />

@@ -6,7 +6,6 @@ type LoginPromptComponentProps = {
     className?: string,
 };
 
-// Stands in for a composer while you're logged out, or while your login is being checked.
 function LoginPromptComponent({ action, className = '' }: LoginPromptComponentProps) {
 
     const { loginMethod, openLogin } = useAppContext();

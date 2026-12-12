@@ -56,9 +56,8 @@ function RadioCheckMark() {
     );
 }
 
-// The sheets moderators act through (ban, unban, hide or restore a post, and a profile's Moderate panel), the
-// vouching sheets for stakers, and the report sheets everyone uses. Each checks the action against the contract when it opens and again before it's
-// sent, then waits for the contract to show it.
+// Each sheet checks the action against the contract when it opens and again before it's sent, then waits for the
+// contract to show it.
 function ModalModerationComponent(props: ModalModerationComponentProps) {
 
     const {
@@ -91,7 +90,6 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
     const [nextChunk, setNextChunk] = useState<number>();
     // Stops waiting for a transaction opened in the Web App, which may never be signed.
     const stopWaitingRef = useRef<AbortController>(undefined);
-    // Nothing in the sheet changes while it acts, or between a batch's transactions.
     const locked = busy || done || nextChunk !== undefined;
     const [otherReason, setOtherReason] = useState(false);
     const reasonInputRef = useRef<HTMLTextAreaElement>(null);
@@ -104,6 +102,8 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
 
     const kind = current.kind;
     const isReport = kind === 'reportAccount' || kind === 'reportPost';
+    // A public message is hidden, restored and reported as a post: only the wording differs.
+    const noun = 'message' in current && current.message ? 'message' : 'post';
     const address = 'address' in current ? current.address.toLowerCase() : current.author.toLowerCase();
     const poster = postersRef.current[address];
     const displayAddress = getDisplayAddress(address, poster);
@@ -255,7 +255,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         let stayHidden = 0;
         for (const postId of profileActivityPostIds(address)) {
             const post = postsRef.current[postId];
-            if (!post || post.isLike) continue;
+            if (!post || post.isLike || post.deleted) continue;
             if (getTransactionBan(post.txHash)) stayHidden++;
             else if (post.timestamp >= contractBan.since) firstTime++;
             else restored++;
@@ -269,11 +269,11 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         moderate: `Moderate ${shortAddress}`,
         ban: `Ban ${shortAddress}`,
         unban: `Unban ${shortAddress}`,
-        hide: 'Hide post',
-        restore: 'Restore post',
+        hide: `Hide ${noun}`,
+        restore: `Restore ${noun}`,
         batchHide: current.kind === 'batchHide' ? `Hide ${plural(current.hashes.length, 'post')}` : '',
         reportAccount: `Report ${shortAddress}`,
-        reportPost: `Report post by ${shortAddress}`,
+        reportPost: `Report ${noun} by ${shortAddress}`,
         vouch: `Vouch for ${shortAddress}`,
         withdrawVouch: `Withdraw your vouch for ${shortAddress}`,
         revokeVouches: `Revoke ${shortAddress}'s moderator status`,
@@ -423,7 +423,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         {targetSummary}
         {contractBan && <div className="mt-3 rounded-2xl border border-line px-4 py-3">
             {banLine}
-            <p className="mt-1 text-[13px] text-ink-muted">This ban will replace it.</p>
+            {!done && <p className="mt-1 text-[13px] text-ink-muted">This ban will replace it.</p>}
         </div>}
         <div className="mt-4">
             <span className="block font-bold">Duration</span>
@@ -463,19 +463,19 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
     };
 
     const renderHide = () => (<>
-        <p className="text-[13px] text-ink-muted">A post by</p>
+        <p className="text-[13px] text-ink-muted">{`A ${noun} by`}</p>
         {targetSummary}
         {reasonField}
-        <p className="mt-2 text-[13px] text-ink-muted">{`Only this post is hidden. ${shortAddress} can keep posting.`}</p>
+        <p className="mt-2 text-[13px] text-ink-muted">{`Only this ${noun} is hidden. ${shortAddress} can keep posting.`}</p>
         {feeLine}
-        {actionRow('Hide post')}
+        {actionRow(`Hide ${noun}`)}
     </>);
 
     const renderRestore = () => (<>
-        <p className="text-[13px] text-ink-muted">A post by</p>
+        <p className="text-[13px] text-ink-muted">{`A ${noun} by`}</p>
         {targetSummary}
         {reasonField}
-        <p className="mt-2 text-[13px] text-ink-muted">{contractBan ? `${shortAddress} is banned, so this post stays hidden until the ban ends.` : 'This post becomes visible to everyone.'}</p>
+        <p className="mt-2 text-[13px] text-ink-muted">{contractBan ? `${shortAddress} is banned, so this ${noun} stays hidden until the ban ends.` : `This ${noun} becomes visible to everyone.`}</p>
         {feeLine}
         {actionRow('Restore')}
     </>);
@@ -486,7 +486,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         const ownReport = !busy && !done ? getOwnReport(postersAddress, target) : undefined;
         const noAddress = !postersAddress || postersAddress.toLowerCase() === zeroAddress;
         return (<>
-            {kind === 'reportPost' && <p className="text-[13px] text-ink-muted">A post by</p>}
+            {kind === 'reportPost' && <p className="text-[13px] text-ink-muted">{`A ${noun} by`}</p>}
             {targetSummary}
             {noAddress ? <>
                 <p className="mt-4">To report, log in first: reports are signed by your account.</p>

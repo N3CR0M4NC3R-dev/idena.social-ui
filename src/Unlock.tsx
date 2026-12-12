@@ -54,7 +54,6 @@ function UnlockScreen({ address, wrapped, onUnlocked }: { address: string, wrapp
         });
     }), [address, wrapped, onUnlocked]);
 
-    // Logged out in another tab.
     useEffect(() => onLogoutElsewhere((loggedOut) => {
         if (loggedOut === address.toLowerCase()) {
             endSession({ manual: true });

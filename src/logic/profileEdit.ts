@@ -186,8 +186,6 @@ export const prepareProfileCall = async (rpcClient: RpcClient, address: string, 
     return prepared;
 };
 
-// Sends a prepared call: signed by your node (logged in with your node), or by this browser with the key you logged in
-// with, or opened in the Idena Web App for you to sign (logged in with your address).
 export const sendProfileCall = async (
     rpcClient: RpcClient,
     from: string,

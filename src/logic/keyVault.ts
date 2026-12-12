@@ -86,7 +86,6 @@ const isWrappingKeyHex = (value: unknown): value is string => isHex(value, 32);
 
 export const serializeWrappedKey = (wrapped: WrappedKey) => JSON.stringify(wrapped);
 
-// A saved key, or undefined when what's saved isn't one.
 export const parseWrappedKey = (stored: string | null): WrappedKey | undefined => {
     try {
         const parsed = JSON.parse(stored ?? '') as Partial<WrappedKey> | null;

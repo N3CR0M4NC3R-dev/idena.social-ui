@@ -66,7 +66,8 @@ describe('sendSignedCall', () => {
         expect(tx.nonce).toBe(1);
         expect(tx.epoch).toBe(243);
         expect(tx.to?.toLowerCase()).toBe(contract.toLowerCase());
-        expect(tx.amount?.toString()).toBe('10000000000000');
+        // A post sends nothing to the contract: contract v7 doesn't read the amount sent.
+        expect(tx.amount?.toString()).toBe('0');
         // (size fee + least gas limit cost) × 2
         expect(tx.maxFee?.toString()).toBe('9845814000000000000');
     });
@@ -212,7 +213,8 @@ describe('sendViaIdenaApp', () => {
         expect(tx.epoch).toBe(243);
         expect(tx.to?.toLowerCase()).toBe(contract.toLowerCase());
         expect(tx.maxFee?.toString()).toBe('5600000000000000000');
-        expect(tx.amount?.toString()).toBe('10000000000000');
+        // A post sends nothing to the contract: contract v7 doesn't read the amount sent.
+        expect(tx.amount?.toString()).toBe('0');
 
         expect(result).toEqual({ built: { from: from.toLowerCase(), epoch: 243, nonce: 5, to: contract.toLowerCase(), payload: `0x${Buffer.from(fields.payload).toString('hex')}`, fromHeight: 500 } });
     });

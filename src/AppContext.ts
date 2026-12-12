@@ -3,6 +3,7 @@ import type { MediaItem, Message, Post, Poster, PostTips, RpcClient, Tip } from 
 import type { BrowserStateHistorySettings, Conversation, ModerationRequest, MouseEventLocal, NotificationItem, PostMediaAttachment, ProfileActivity } from './App.exports';
 import type { ModeratorRole } from './logic/moderation';
 import type { LoginMethod, NodeAccess } from './logic/session';
+import type { MessageKind } from './logic/messageFormat';
 
 type SetState<T> = Dispatch<SetStateAction<T>>;
 
@@ -10,7 +11,6 @@ type SetState<T> = Dispatch<SetStateAction<T>>;
 // App builds a fresh value every render, so consumers re-render with it and see the refs' latest .current;
 // don't memoize the value, or ref reads during render go stale.
 export type AppContextValue = {
-    // settings
     // The node you browse with (see logic/session.ts); logged in with your node, the app uses that one instead.
     nodeUrl: string,
     nodeKey: string,
@@ -28,7 +28,6 @@ export type AppContextValue = {
     rpcClientRef: RefObject<RpcClient | undefined>,
     noMorePastBlocks: boolean,
 
-    // session
     loginMethod: LoginMethod,
     // Logged in, and the login checked: you can post, message and moderate. Logged in with your address, there's
     // nothing to check: it's true at once, but proves nothing, and there's no key for messages (canUseMessages).
@@ -43,7 +42,6 @@ export type AppContextValue = {
     // Opens the login page, which comes back here once you've logged in.
     openLogin: () => void,
 
-    // posts
     latestPosts: string[],
     latestActivity: string[],
     // Every post, reply, comment, like and tip, newest first, by activity key (logic/activityFeed.ts).
@@ -63,7 +61,6 @@ export type AppContextValue = {
     browserStateHistoryRef: RefObject<Record<string, BrowserStateHistorySettings>>,
     setBrowserStateHistorySettings: (pageDomSetting: Partial<BrowserStateHistorySettings>, rerender?: boolean) => void,
 
-    // messages
     latestConversationActivity: string[],
     conversationsRef: RefObject<Record<string, Conversation>>,
     messagesRef: RefObject<Record<string, Message>>,
@@ -71,7 +68,6 @@ export type AppContextValue = {
     unreadMessagesThisVisitRef: RefObject<Map<string, string>>,
     markAllMessagesRead: () => void,
 
-    // submitting
     inputPostDisabled: boolean,
     submitting: boolean,
     submittingPost: string,
@@ -79,25 +75,31 @@ export type AppContextValue = {
     submittingTip: string,
     submittingMessage: string,
     submitPostHandler: (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
-    submitLikeHandler: (emoji: string, location: string, replyToPostId?: string, channelId?: string) => Promise<void>,
-    submitMessageHandler: (location: string, recipients: string[], replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
-    submitMessageLikeHandler: (emoji: string, location: string, recipients: string[], replyToMessageId: string) => Promise<void>,
+    // Toggles your like.
+    submitLikeHandler: (location: string, postId: string) => Promise<void>,
+    submitDeletePostHandler: (postId: string) => Promise<void>,
+    submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
+    submitMessageLikeHandler: (emoji: string, location: string, recipients: string[], kind: MessageKind, replyToMessageId: string) => Promise<void>,
     retryPostMediaHandler: (postId: string) => Promise<boolean>,
+    // Likes as posts (getLikePost), newest first.
+    getPostLikes: (postId: string) => Post[],
+    isPostLikedByYou: (postId: string) => boolean,
     requestPostContent: (postId: string) => void,
     retryMessageMediaHandler: (messageId: string) => Promise<boolean>,
+    retryProfilePicHandler: (address: string) => Promise<boolean>,
 
-    // modals
     handleOpenLikesModal: (e: MouseEventLocal, likes: (Post | Message)[]) => void,
     handleOpenTipsModal: (e: MouseEventLocal, txHashes: string[]) => void,
     handleOpenSendTipModal: (e: MouseEventLocal, location: string, tipToPost: Post) => void,
     handleOpenAddMediaModal: (e: MouseEventLocal, location: string, source: string) => void,
     handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => void,
-    handleOpenRpcSendMessageModal: (location: string, recipients: string[], replyToMessageId?: string) => void,
+    handleOpenRpcSendMessageModal: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string) => void,
     handleExpandImageModal: (e: MouseEventLocal, items: MediaItem[], index: number) => void,
     handleSubmitPubkeyModal: (e: MouseEventLocal, address: string) => void,
+    // The key private messages to an account are encrypted with: '' when it isn't found.
+    lookUpPubkey: (address: string) => Promise<string>,
     handleOpenEditProfileModal: (e: MouseEventLocal) => void,
 
-    // moderation
     moderatorRole: ModeratorRole | undefined,
     // A moderator whose login proves they own the address can show hidden posts: not one logged in with an address.
     canRevealHidden: boolean,

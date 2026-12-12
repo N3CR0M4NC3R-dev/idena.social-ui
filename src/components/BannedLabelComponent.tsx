@@ -5,7 +5,6 @@ type BannedLabelComponentProps = {
     className?: string,
 };
 
-// A "Banned" pill next to a banned account's address. Renders nothing for other accounts.
 function BannedLabelComponent(props: BannedLabelComponentProps) {
 
     const {

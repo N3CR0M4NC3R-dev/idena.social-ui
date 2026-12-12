@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useReducer, type FocusEventHandler, type ReactNode } from 'react';
-import { getChildPostIds, breakingChanges, getPostMediaItems, hasRetryablePostMediaError, isPostMediaPending, isPostTextPending, type Post } from '../logic/asyncUtils';
+import { getChildPostIds, getPostMediaItems, hasRetryablePostMediaError, isPostMediaPending, isPostTextPending, type Post } from '../logic/asyncUtils';
+import * as preV7 from '../logic/preV7';
 import MediaGalleryComponent from './MediaGalleryComponent';
 import MediaRetryButtonComponent from './MediaRetryButtonComponent';
-import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMessageLines, getProfilePic, getShortDisplayTipAmount, likeEmoji, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
+import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMessageLines, getProfilePic, getShortDisplayTipAmount, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
 import { countPostMediaNotShown, MAX_POST_MEDIA_ITEMS } from '../logic/media';
 import { discussPrefix, initDomSettings, initPostOutletDomSettings, initProfileRepliesDomSettings, SET_NEW_POSTS_ADDED_DELAY, showNeedsProofNotice, type MouseEventLocal, type PostDomSettings } from '../App.exports';
 import { useAppContext } from '../AppContext';
@@ -56,6 +57,8 @@ function PostComponent(props: PostComponentProps) {
         submitting,
         submitPostHandler,
         submitLikeHandler,
+        getPostLikes,
+        isPostLikedByYou,
         submittingPost,
         submittingLike,
         submittingTip,
@@ -153,7 +156,7 @@ function PostComponent(props: PostComponentProps) {
     const placeholderText = (hiddenPost: Post) => getPlaceholderText(getPostHiddenStatus(hiddenPost));
 
     // A moderator's Show link on a placeholder; logged in with their address, what Show needs instead.
-    const renderShowLink = (hiddenPost: Post) => moderatorRole && <>
+    const renderShowLink = (hiddenPost: Post) => moderatorRole && !hiddenPost.deleted && <>
         {' · '}
         {canRevealHidden ? <button type="button" className="cursor-pointer text-link hover:underline" onClick={(e) => {
             e.stopPropagation();
@@ -161,7 +164,6 @@ function PostComponent(props: PostComponentProps) {
         }}>Show</button> : showNeedsProofNotice}
     </>;
 
-    // What a revealed hidden post shows in place of its actions: it's hidden from others, and what can be done.
     const renderRevealedBar = (hiddenPost: Post, toggle?: ReactNode) => {
         const status = getPostHiddenStatus(hiddenPost);
         const reason = status?.kind === 'hidden' && status.reason;
@@ -200,10 +202,13 @@ function PostComponent(props: PostComponentProps) {
     const showReplyInput = !postDomSettingsItem.replyInputHidden;
     const showMaxReplies = postDomSettingsItem.showMaxReplies;
 
-    const isBreakingChangeDisabled = post.timestamp <= breakingChanges.v12.timestamp;
+    const isBreakingChangeDisabled = preV7.isId(post.postId);
+
+    // pre-v7: earlier contracts' likes were replies (preV7Likes).
+    const getLikes = (likedPostId: string, preV7Likes: Post[]) => [...getPostLikes(likedPostId), ...preV7Likes];
 
     const replyPosts = repliesToThisPost.map(replyPostId => postsRef.current[replyPostId]);
-    const replyLikes = replyPosts.filter(replyPost => replyPost.isLike);
+    const replyLikes = getLikes(post.postId, replyPosts.filter(replyPost => replyPost.isLike));
     const replyComments = replyPosts.filter(replyPost => !replyPost.isLike && resolveDisplay(replyPost.postId) !== 'removed');
 
     if (spotlightReplyPostId) {
@@ -352,7 +357,7 @@ function PostComponent(props: PostComponentProps) {
         }
     };
 
-    const localSubmitLikeHandler = async (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => {
+    const localSubmitLikeHandler = async (e: MouseEventLocal, location: string, likedPostId: string) => {
         e.stopPropagation();
 
         if (loginMethod === 'none') {
@@ -360,12 +365,14 @@ function PostComponent(props: PostComponentProps) {
             return;
         }
 
-        if (inputPostDisabled || submitting || isBreakingChangeDisabled) {
+        if (inputPostDisabled || submitting || preV7.isId(likedPostId)) {
             return;
         }
 
-        await submitLikeHandler(likeEmoji, location, replyToPostId, channelId);
+        await submitLikeHandler(location, likedPostId);
     };
+
+    const likeLabel = (likedPostId: string) => isPostLikedByYou(likedPostId) ? 'Unlike' : 'Like';
 
     // Clicking a post, reply or comment opens its own page. A slow press, such as selecting text, doesn't, and nor do
     // clicks on its buttons, links and composer.
@@ -462,8 +469,8 @@ function PostComponent(props: PostComponentProps) {
                             {replyComments.length ? <button type="button" className={actionCountClassName} onClick={(e) => toggleShowRepliesHandler(e, post, replyComments.map(replyPost => replyPost.postId))}>{totalNumberOfReplies}<span className="sr-only"> replies</span></button> : null}
                         </div>
                         <div className={`flex items-center ${isPostOutlet ? '' : 'flex-1'} ${replyLikes.length ? 'text-like' : ''}`}>
-                            <button type="button" aria-label="Like" title="Like" className={`${actionButtonClassName} hover:bg-like/20 hover:text-like ${submittingLike === `${uniqueKey}-${post.postId}` ? 'bg-like/10 text-like' : ''}`} onClick={(e) => localSubmitLikeHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}>
-                                <HeartIcon className={isPostOutlet ? 'size-[22.5px]' : 'size-[18.75px]'} />
+                            <button type="button" aria-label={likeLabel(post.postId)} title={likeLabel(post.postId)} className={`${actionButtonClassName} hover:bg-like/20 hover:text-like ${submittingLike === `${uniqueKey}-${post.postId}` ? 'bg-like/10 text-like' : ''}`} onClick={(e) => localSubmitLikeHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}>
+                                <HeartIcon className={isPostOutlet ? 'size-[22.5px]' : 'size-[18.75px]'} filled={isPostLikedByYou(post.postId)} />
                             </button>
                             {replyLikes.length ? <button type="button" className={actionCountClassName} onClick={(e) => handleOpenLikesModal(e, replyLikes)}>{replyLikes.length}<span className="sr-only"> likes</span></button> : null}
                         </div>
@@ -538,7 +545,7 @@ function PostComponent(props: PostComponentProps) {
                         const discussionPostComments = discussionPostsAll[discussParentId].discussionPostComments;
                         const discussionPostLikes = discussionPostsAll[discussParentId].discussionPostLikes;
 
-                        const likesForReplyPost = discussionPostLikes.filter(like => like.replyToPostId === replyPost.postId);
+                        const likesForReplyPost = getLikes(replyPost.postId, discussionPostLikes.filter(like => like.replyToPostId === replyPost.postId));
 
                         const discussReplyToPostId = postDomSettingsItem.discussReplyToPostId;
                         const discussReplyToPost = discussReplyToPostId && postsRef.current[discussReplyToPostId!];
@@ -582,8 +589,8 @@ function PostComponent(props: PostComponentProps) {
                                                     {discussionPostComments.length || showDiscussion ? <button type="button" className={actionCountClassName} onClick={() => toggleShowDiscussionHandler(replyPost)}>{discussionPostComments.length}<span className="sr-only"> comments</span></button> : null}
                                                 </div>
                                                 <div className={`flex flex-1 items-center ${likesForReplyPost.length ? 'text-like' : ''}`}>
-                                                    <button type="button" aria-label="Like" title="Like" className={`${actionButtonClassName} hover:bg-like/20 hover:text-like ${submittingLike === `${uniqueKey}-${replyPost.postId}` ? 'bg-like/10 text-like' : ''}`} onClick={(e) => localSubmitLikeHandler(e, `${uniqueKey}-${replyPost.postId}`, replyPost.postId, discussParentId)}>
-                                                        <HeartIcon className="size-[18.75px]" />
+                                                    <button type="button" aria-label={likeLabel(replyPost.postId)} title={likeLabel(replyPost.postId)} className={`${actionButtonClassName} hover:bg-like/20 hover:text-like ${submittingLike === `${uniqueKey}-${replyPost.postId}` ? 'bg-like/10 text-like' : ''}`} onClick={(e) => localSubmitLikeHandler(e, `${uniqueKey}-${replyPost.postId}`, replyPost.postId)}>
+                                                        <HeartIcon className="size-[18.75px]" filled={isPostLikedByYou(replyPost.postId)} />
                                                     </button>
                                                     {likesForReplyPost.length ? <button type="button" className={actionCountClassName} onClick={(e) => handleOpenLikesModal(e, likesForReplyPost)}>{likesForReplyPost.length}<span className="sr-only"> likes</span></button> : null}
                                                 </div>
@@ -616,7 +623,7 @@ function PostComponent(props: PostComponentProps) {
                                                     const commentIsPlaceholder = resolveDisplay(discussionPost.postId) === 'placeholder';
                                                     const commentIsRevealed = commentIsPlaceholder && revealedPostIdsRef.current.has(discussionPost.postId);
                                                     const commentShowAsPlaceholder = commentIsPlaceholder && !commentIsRevealed;
-                                                    const likesForDiscussionPost = discussionPostLikes.filter(like => like.replyToPostId === discussionPost.postId);
+                                                    const likesForDiscussionPost = getLikes(discussionPost.postId, discussionPostLikes.filter(like => like.replyToPostId === discussionPost.postId));
 
                                                     const isSpotlightDiscussionPost = discussionPost.postId === spotlightDiscussionPostId;
 
@@ -653,8 +660,8 @@ function PostComponent(props: PostComponentProps) {
                                                                             <ReplyIcon className="size-4" />
                                                                         </button>
                                                                         <div className={`flex items-center ${likesForDiscussionPost.length ? 'text-like' : ''}`}>
-                                                                            <button type="button" aria-label="Like" title="Like" className={`${commentActionButtonClassName} hover:bg-like/20 hover:text-like ${submittingLike === `${uniqueKey}-${discussionPost.postId}` ? 'bg-like/10 text-like' : ''}`} onClick={(e) => localSubmitLikeHandler(e, `${uniqueKey}-${discussionPost.postId}`, discussionPost.postId, discussParentId)}>
-                                                                                <HeartIcon className="size-4" />
+                                                                            <button type="button" aria-label={likeLabel(discussionPost.postId)} title={likeLabel(discussionPost.postId)} className={`${commentActionButtonClassName} hover:bg-like/20 hover:text-like ${submittingLike === `${uniqueKey}-${discussionPost.postId}` ? 'bg-like/10 text-like' : ''}`} onClick={(e) => localSubmitLikeHandler(e, `${uniqueKey}-${discussionPost.postId}`, discussionPost.postId)}>
+                                                                                <HeartIcon className="size-4" filled={isPostLikedByYou(discussionPost.postId)} />
                                                                             </button>
                                                                             {likesForDiscussionPost.length ? <button type="button" className="-ml-0.5 cursor-pointer hover:underline" onClick={(e) => handleOpenLikesModal(e, likesForDiscussionPost)}>{likesForDiscussionPost.length}<span className="sr-only"> likes</span></button> : null}
                                                                         </div>

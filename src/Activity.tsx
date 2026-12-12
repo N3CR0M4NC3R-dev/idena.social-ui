@@ -21,7 +21,7 @@ const activityIcons: Record<ActivityKind, ReactNode> = {
     tip: <TipIcon className="size-7 text-tip" />,
 };
 
-// Everyone's activity, newest first: one line each, linking to the post. Unlike Notifications, nothing is unread.
+// Everyone's activity, newest first. Unlike Notifications, nothing is unread.
 function Activity() {
 
     const {

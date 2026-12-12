@@ -6,7 +6,7 @@ type OwnBanNoticeComponentProps = {
     className?: string,
 };
 
-// Warns, before a fee is paid, that this account's posts won't be shown. Renders nothing unless it's banned.
+// Warns, before a fee is paid, that a banned account's posts won't be shown.
 function OwnBanNoticeComponent(props: OwnBanNoticeComponentProps) {
 
     const {

@@ -10,11 +10,9 @@ type AccountComponentProps = {
     poster?: Poster,
     loginMethod: LoginMethod,
     onLogout: () => void,
-    // 'card' on the login and settings pages, 'sidebar' at the foot of the sidebar menu.
     variant: 'card' | 'sidebar',
 };
 
-// Who you're logged in as, and how, with a way to log out.
 function AccountComponent({ address, poster, loginMethod, onLogout, variant }: AccountComponentProps) {
 
     const name = getDisplayAddress(address, poster);

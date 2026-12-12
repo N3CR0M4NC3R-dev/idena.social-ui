@@ -4,10 +4,6 @@ import { discussPrefix, zeroAddress } from '../App.exports';
 // The rules are in docs/moderation.md. This module only imports constants, so it can be unit-tested
 // without loading the rest of the app.
 
-// ---------------------------------------------------------------------------------------------------------------
-// Configuration (code only)
-// ---------------------------------------------------------------------------------------------------------------
-
 export type ModerationConfig = {
     contractAddress: string,
     // The contract stores each ban's start time and indexes the blocks of its events in h: (idena.social-mod ea17741
@@ -48,10 +44,6 @@ export const uiBannedAddresses: string[] = [
 export const uiBannedTransactions: string[] = [
     // '0xabcd…', // illegal content
 ];
-
-// ---------------------------------------------------------------------------------------------------------------
-// Hex helpers
-// ---------------------------------------------------------------------------------------------------------------
 
 export const normalizeHex = (value: string) => {
     const lowerCase = value.trim().toLowerCase();
@@ -96,10 +88,6 @@ const readText = (hex: string | undefined) => {
     const bytes = hexToBytes(hex ?? '');
     return bytes ? new TextDecoder().decode(bytes) : undefined;
 };
-
-// ---------------------------------------------------------------------------------------------------------------
-// Events
-// ---------------------------------------------------------------------------------------------------------------
 
 // seq orders transactions in chain order (assigned when they're stored), eventIndex orders events within one.
 export type ModerationEventOrder = { key: string, txHash: string, timestamp: number, seq: number, eventIndex: number };
@@ -188,15 +176,10 @@ export const decodeModerationEvent = (name: string, args: string[], order: Moder
 
 export const compareModerationEvents = (a: ModerationEventOrder, b: ModerationEventOrder) => a.seq - b.seq || a.eventIndex - b.eventIndex;
 
-// ---------------------------------------------------------------------------------------------------------------
-// Ban state
-// ---------------------------------------------------------------------------------------------------------------
-
 // since: when the current uninterrupted ban started. A replacement ban made while the previous one was still in
 // effect keeps it; a ban after an unban or after the previous one expired starts a new one.
 export type AddressBan = { moderator: string, epoch: number, permanent: boolean, endEpoch: number, reason: string, since: number, bannedAt: number };
 export type TransactionBan = { moderator: string, epoch: number, reason: string, bannedAt: number };
-// A report of an address or a transaction (target), from the contract's events.
 export type ModerationReport = { key: string, txHash: string, kind: 'address' | 'transaction', target: string, reporter: string, reason: string, timestamp: number };
 // vouchers: who vouches for each vouched moderator. An address is a vouched moderator while it has any.
 // reports: every report, in chain order.
@@ -313,7 +296,6 @@ export const getAddressBan = (address: string, snapshot = liveSnapshot): Address
 
 export const isAddressBanned = (address: string, snapshot = liveSnapshot) => !!getAddressBan(address, snapshot);
 
-// Who vouches for an address, from the replayed events. Empty when it isn't a vouched moderator.
 export const getVouchers = (address: string, snapshot = liveSnapshot) => [...snapshot.contract.vouchers.get(normalizeHex(address)) ?? []];
 
 // The addresses a voucher's vouches are in effect for: at most maxVouches. A voucher whose stake dropped, or who was
@@ -357,10 +339,6 @@ export const getTransactionBan = (txHash: string, snapshot = liveSnapshot): Tran
     if (snapshot.uiTransactions.has(key)) return { source: 'ui' };
 };
 
-// ---------------------------------------------------------------------------------------------------------------
-// Posts
-// ---------------------------------------------------------------------------------------------------------------
-
 export type ModeratablePost = {
     postId: string,
     poster: string,
@@ -371,14 +349,19 @@ export type ModeratablePost = {
     postLevel: string,
     replyToPostId: string,
     channelPostId: string,
+    deleted?: boolean,
 };
 
 // duringBan: posted while its author is banned by the contract; never shown.
 // hidden: posted before the ban, hidden individually, or by a UI-listed author; shown as a placeholder only while
 // it has visible replies or comments.
-export type PostHiddenStatus = { kind: 'duringBan' } | { kind: 'hidden', source: 'contract' | 'ui', reason: string };
+// deleted: deleted by its author; shown as a placeholder while it has visible replies or comments, like a hidden post,
+// but never revealed: its content is gone.
+export type PostHiddenStatus = { kind: 'duringBan' } | { kind: 'hidden', source: 'contract' | 'ui', reason: string } | { kind: 'deleted' };
 
 export const getPostHiddenStatus = (post: ModeratablePost, snapshot = liveSnapshot): PostHiddenStatus | undefined => {
+    if (post.deleted) return { kind: 'deleted' };
+
     // Likes are never hidden: they keep counting. A "like" carrying media isn't one the app sends: it's hidden like
     // any other post, or its media would get past every ban.
     if (!hasModeration(snapshot) || (post.isLike && !post.media)) return;
@@ -403,10 +386,6 @@ export type ThreadAccess = {
 // Returns a function telling how each post displays. Create one per render: it memoises, and the threads change
 // between renders.
 export const createPostDisplayResolver = (access: ThreadAccess, snapshot = liveSnapshot): ((postId: string) => PostDisplay) => {
-    if (!hasModeration(snapshot)) {
-        return () => 'visible';
-    }
-
     const memo = new Map<string, PostDisplay>();
 
     // Each tree key's children, and each discussion's comments grouped by the comment they reply to, are looked up
@@ -508,13 +487,10 @@ export const createPostDisplayResolver = (access: ThreadAccess, snapshot = liveS
 };
 
 export const getPlaceholderText = (status: PostHiddenStatus | undefined) => {
+    if (status?.kind === 'deleted') return 'Post deleted by its author';
     if (status?.kind !== 'hidden' || status.source === 'ui') return 'Post hidden';
     return status.reason ? `Post hidden by moderators · ${status.reason}` : 'Post hidden by moderators';
 };
-
-// ---------------------------------------------------------------------------------------------------------------
-// Reports
-// ---------------------------------------------------------------------------------------------------------------
 
 // The latest report `reporter` made on an address or transaction: the contract doesn't remove duplicates, so the
 // report sheet shows it instead of reporting again.
@@ -566,6 +542,6 @@ const buildReportGroups = (snapshot: ModerationSnapshot): ReportGroup[] => {
 // individually or by its author's ban. author is the reported transaction's sender, when known. Unbanning reopens it.
 export const getReportResolution = (group: ReportGroup, author: string | undefined, snapshot = liveSnapshot) => {
     if (group.kind === 'address') return getAddressBan(group.target, snapshot) ? 'Account banned' : undefined;
-    if (getTransactionBan(group.target, snapshot)) return 'Post hidden';
+    if (getTransactionBan(group.target, snapshot)) return 'Hidden';
     if (author && getAddressBan(author, snapshot)) return 'Author banned';
 };

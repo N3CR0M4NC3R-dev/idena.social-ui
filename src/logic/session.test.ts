@@ -24,7 +24,7 @@ const key120 = 'ab'.repeat(60);
 const wrappedKey: WrappedKey = { v: 1, iterations: 1000, salt: '11'.repeat(16), data: 'cd'.repeat(60) };
 
 const keySession = { loginMethod: 'key', loginAddress: address, wrappedPrivateKey: JSON.stringify(wrappedKey) };
-// As versions before the key was encrypted with the password saved it: the exported key, and its password beside it.
+// A legacy session: the exported key, and its password beside it.
 const exportedKeySession = { loginMethod: 'key', loginAddress: address, encryptedPrivateKey: key120, password: 'pw' };
 const nodeSession = { loginMethod: 'rpc', loginAddress: address, loginNodeUrl: 'http://localhost:9009', loginNodeKey: 'secret' };
 const customNode = { nodeUrl: 'https://node.example.com', nodeKey: 'key' };
@@ -246,7 +246,7 @@ describe('logging in', () => {
     const privateKey = `0x${'22'.repeat(32)}`;
     const keyAddress = privateKeyToAddress(privateKey).toLowerCase();
 
-    // As the Idena apps export a key: AES-GCM with the password's sha3-256, the 12-byte IV first.
+    // As the Idena apps export a key.
     const exportKey = async (password: string) => toHexString(await encryptAESGCM(new Uint8Array(Buffer.from(privateKey.slice(2), 'hex')), new Uint8Array(sha3_256.array(password))), false);
 
     beforeEach(() => {

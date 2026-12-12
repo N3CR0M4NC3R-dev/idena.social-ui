@@ -21,7 +21,7 @@ const makeTip = (txHash: string, postId: string, timestamp = 100) => ({
     tipper: `tipper-${txHash}`,
     tipperDetails_atTimeOfTip: { stake: 0, state: 'Verified', age: 1 },
     amount: 1,
-    burnAmount: 0,
+    leftoverAmount: 0,
 } as Tip);
 
 describe('getActivityDetails', () => {

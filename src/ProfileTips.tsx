@@ -2,7 +2,7 @@ import { useLocation, useParams } from 'react-router';
 import { useAppContext } from './AppContext';
 import { defaultProfileActivity } from './App.exports';
 import PostComponent from './components/PostComponent';
-import { getSpotlightPostDetails } from './logic/utils';
+import { getDisplayTimeAgo, getDisplayTipAmount, getSpotlightPostDetails } from './logic/utils';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { createPostDisplayResolverFromRefs, isSpotlightShown } from './logic/postDisplay';
 
@@ -12,6 +12,7 @@ function ProfileTips() {
 
     const {
         postsRef,
+        tipsRef,
         replyPostsTreeRef,
         deOrphanedReplyPostsTreeRef,
         profileActivityRef,
@@ -22,7 +23,11 @@ function ProfileTips() {
     const { key: locationKey } = useLocation();
 
     const { visibleItems: visibleTipPostIdTxHashes, hasMore, sentinelRef } = useInfiniteScroll(
-        (profileActivityRef.current[address] ?? defaultProfileActivity).tips.filter((tipPostIdTxHash) => isSpotlightShown(resolveDisplay, postsRef.current[tipPostIdTxHash.split('|')[0]], postsRef)),
+        // A tip stays in its tipper's profile after its post is deleted, without the post.
+        (profileActivityRef.current[address] ?? defaultProfileActivity).tips.filter((tipPostIdTxHash) => {
+            const post = postsRef.current[tipPostIdTxHash.split('|')[0]];
+            return !!post?.deleted || isSpotlightShown(resolveDisplay, post, postsRef);
+        }),
         locationKey,
     );
 
@@ -31,6 +36,13 @@ function ProfileTips() {
             {visibleTipPostIdTxHashes.map((tipPostIdTxHash: string) => {
                 const [tipPostId, txHash] = tipPostIdTxHash.split('|');
                 const post = postsRef.current[tipPostId];
+                const tip = tipsRef.current[txHash];
+
+                if (post?.deleted && tip) {
+                    return <li key={tipPostIdTxHash} className="border-b border-line px-4 py-3 text-[15px]/5 text-ink-muted">
+                        {`Tipped ${getDisplayTipAmount(tip.amount)} iDNA to a post its author deleted · ${getDisplayTimeAgo(tip.timestamp)}`}
+                    </li>;
+                }
 
                 const {
                     replyPostId,

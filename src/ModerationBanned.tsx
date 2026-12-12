@@ -2,7 +2,10 @@ import { Link } from 'react-router';
 import { useAppContext } from './AppContext';
 import AddressLinkComponent from './components/AddressLinkComponent';
 import HiddenPostPreviewComponent from './components/HiddenPostPreviewComponent';
+import PublicMessagePreviewComponent from './components/PublicMessagePreviewComponent';
 import { describeAddressBanEnd, getAddressBan, getModerationSnapshot } from './logic/moderation';
+import { findPublicMessage, getPublicMessagesByTxHash } from './logic/postDisplay';
+import { useTransactionLookups } from './logic/useTransactionLookups';
 import { getDisplayTimeAgo } from './logic/utils';
 
 const sectionTitleClassName = 'px-4 pt-4 pb-2 text-[17px]/6 font-extrabold';
@@ -14,6 +17,8 @@ function ModerationBanned() {
 
     const {
         postsRef,
+        messagesRef,
+        indexerApiUrlRef,
         handleOpenModerationSheet,
     } = useAppContext();
 
@@ -24,7 +29,10 @@ function ModerationBanned() {
         .sort(([, a], [, b]) => b.bannedAt - a.bannedAt);
 
     const postIdsByTxHash = new Map(Object.values(postsRef.current).filter((post) => post?.postId).map((post) => [post.txHash.toLowerCase(), post.postId]));
+    const publicMessagesByTxHash = getPublicMessagesByTxHash(messagesRef.current);
     const hiddenPosts = [...snapshot.contract.transactionBans.entries()].sort(([, a], [, b]) => b.bannedAt - a.bannedAt);
+    // Hidden public messages this browser hasn't read are found through the indexer.
+    useTransactionLookups(indexerApiUrlRef, hiddenPosts.map(([hash]) => hash).filter((hash) => !postIdsByTxHash.has(hash) && !publicMessagesByTxHash.has(hash)));
 
     return (<>
         <h3 className={sectionTitleClassName}>Banned accounts</h3>
@@ -45,19 +53,21 @@ function ModerationBanned() {
             ))}
         </ul>
 
-        <h3 className={sectionTitleClassName}>Posts hidden individually</h3>
+        <h3 className={sectionTitleClassName}>Posts and messages hidden individually</h3>
         {!hiddenPosts.length && <p className={emptyClassName}>None.</p>}
         <ul>
             {hiddenPosts.map(([hash, ban]) => {
                 const postId = postIdsByTxHash.get(hash);
                 const post = postId ? postsRef.current[postId] : undefined;
+                const publicMessage = postId ? undefined : findPublicMessage(publicMessagesByTxHash, hash);
                 return (
                     <li key={hash} className={rowClassName}>
                         <div className="min-w-0 flex-1 text-[15px]/5">
-                            {postId ? <HiddenPostPreviewComponent postId={postId} /> : <a className="text-[13px] text-link hover:underline" href={`https://scan.idena.io/transaction/${hash}`} target="_blank" rel="noopener noreferrer">{`Transaction ${hash.slice(0, 10)}… (not loaded yet)`}</a>}
+                            {postId ? <HiddenPostPreviewComponent postId={postId} /> : publicMessage ? <PublicMessagePreviewComponent message={publicMessage} /> : <a className="text-[13px] text-link hover:underline" href={`https://scan.idena.io/transaction/${hash}`} target="_blank" rel="noopener noreferrer">{`Transaction ${hash.slice(0, 10)}… (not loaded yet)`}</a>}
                             <p className="mt-1 text-[13px] text-ink-muted [word-break:break-word]">{ban.reason ? `${ban.reason} · ` : ''}by <AddressLinkComponent address={ban.moderator} className="font-normal text-ink-muted" />{ban.bannedAt ? ` · ${getDisplayTimeAgo(ban.bannedAt)}` : ''}</p>
                         </div>
                         {post && <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" onClick={(e) => handleOpenModerationSheet(e, { kind: 'restore', hash, author: post.poster })}>Restore…</button>}
+                        {publicMessage && <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" onClick={(e) => handleOpenModerationSheet(e, { kind: 'restore', hash, author: publicMessage.sender, message: true })}>Restore…</button>}
                     </li>
                 );
             })}

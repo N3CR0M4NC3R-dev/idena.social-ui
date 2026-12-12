@@ -1,12 +1,11 @@
 import { getDb, MODERATION_EVENTS_STORE, MODERATION_META_STORE } from './db';
 import type { ModerationEvent } from './moderation';
 
-// A report transaction the replay listed: who sent it, and its place in chain order.
 export type PendingReport = { txHash: string, from: string, timestamp: number, seq: number };
 
 // Bump when the replay changes what it keeps (e.g. starts fetching another method's events): caches built by an
 // older version are replayed again.
-export const MODERATION_REPLAY_VERSION = 3; // 2: reports; 3: report transactions noted as pending, fetched apart
+export const MODERATION_REPLAY_VERSION = 3;
 
 // Where the replay of the moderation contract's events got to. The cache belongs to one contract: when the configured
 // address changes, it's cleared and the new contract is replayed from its first transaction.

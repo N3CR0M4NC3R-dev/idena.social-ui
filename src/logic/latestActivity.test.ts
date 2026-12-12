@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { mergeLatestActivity } from './latestActivity';
 
-// What App did before: sort the whole posts list by latest activity, a stable sort.
+// The reference: sort the whole posts list by latest activity, a stable sort.
 const sortAll = (latestPosts: string[], latestActivity: Record<string, number>) =>
     [...latestPosts].sort((a, b) => (latestActivity[b] ?? 0) - (latestActivity[a] ?? 0));
 

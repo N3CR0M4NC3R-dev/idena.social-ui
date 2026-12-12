@@ -225,6 +225,11 @@ describe('getPostHiddenStatus', () => {
     it('is undefined with no moderation at all', () => {
         expect(getPostHiddenStatus(post('1'), snapshotOf([]))).toBeUndefined();
     });
+
+    it('marks a post its author deleted, with moderation or without', () => {
+        expect(getPostHiddenStatus(post('1', { deleted: true }), snapshotOf([]))).toEqual({ kind: 'deleted' });
+        expect(getPostHiddenStatus(post('1', { deleted: true, timestamp: 150 }), snapshot)).toEqual({ kind: 'deleted' });
+    });
 });
 
 describe('createPostDisplayResolver', () => {
@@ -307,6 +312,16 @@ describe('createPostDisplayResolver', () => {
         const resolve = createPostDisplayResolver(threadOf([post('1')], {}), { ...snapshot, uiAddresses: new Set(), contract: emptyModerationState() });
         expect(resolve('1')).toBe('visible');
     });
+
+    it('keeps a deleted post\'s place while it has visible replies, even with nothing moderated', () => {
+        const unmoderated = { ...snapshot, uiAddresses: new Set<string>(), contract: emptyModerationState() };
+        const withReply = threadOf([post('1', { poster: carol, deleted: true }), post('2', { poster: carol, postLevel: 'Reply', replyToPostId: '1' })], { '1': ['2'] });
+        const alone = threadOf([post('1', { poster: carol, deleted: true })], {});
+
+        expect(createPostDisplayResolver(withReply, unmoderated)('1')).toBe('placeholder');
+        expect(createPostDisplayResolver(withReply, unmoderated)('2')).toBe('visible');
+        expect(createPostDisplayResolver(alone, unmoderated)('1')).toBe('removed');
+    });
 });
 
 describe('describeAddressBanEnd', () => {
@@ -325,6 +340,10 @@ describe('getPlaceholderText', () => {
         expect(getPlaceholderText({ kind: 'hidden', source: 'contract', reason: 'Spam' })).toBe('Post hidden by moderators · Spam');
         expect(getPlaceholderText({ kind: 'hidden', source: 'contract', reason: '' })).toBe('Post hidden by moderators');
         expect(getPlaceholderText({ kind: 'hidden', source: 'ui', reason: '' })).toBe('Post hidden');
+    });
+
+    it('says a deleted post was deleted by its author', () => {
+        expect(getPlaceholderText({ kind: 'deleted' })).toBe('Post deleted by its author');
     });
 });
 
@@ -405,7 +424,7 @@ describe('reports', () => {
 
         snapshot = snapshotOf([...events, banEvent(bob, 20, 10, 12), banTransactionEvent(hashOf(7), 20), banEvent(carol, 20, 10, 12)], { epoch: 10 });
         expect(getReportResolution(account, undefined, snapshot)).toBe('Account banned');
-        expect(getReportResolution(post7, undefined, snapshot)).toBe('Post hidden');
+        expect(getReportResolution(post7, undefined, snapshot)).toBe('Hidden');
         expect(getReportResolution(post8, carol, snapshot)).toBe('Author banned');
         expect(getReportResolution(post8, undefined, snapshot)).toBeUndefined();
 

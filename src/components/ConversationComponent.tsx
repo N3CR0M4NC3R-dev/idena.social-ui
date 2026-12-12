@@ -1,7 +1,8 @@
 import { getDisplayAddressShort, getDisplayDateTime, getDisplayTimeAgo, getIdentityStatus, getMessageLines, getProfilePic, likeEmoji } from "../logic/utils";
 import { initDomSettings, messagePrefix, SET_NEW_POSTS_ADDED_DELAY, type MouseEventLocal, type PostDomSettings } from "../App.exports";
 import { useAppContext } from "../AppContext";
-import { getChildPostIds, getMediaFile, getPlaceholderPoster, hasRetryableMediaError } from "../logic/asyncUtils";
+import { getChildPostIds, getMediaFile, getPlaceholderPoster, hasRetryableMediaError, type Message } from "../logic/asyncUtils";
+import * as preV7 from "../logic/preV7";
 import { getMediaKind } from "../logic/media";
 import { useLocation, useNavigate } from "react-router";
 import { Fragment, useReducer } from "react";
@@ -15,7 +16,7 @@ import LoginPromptComponent from './LoginPromptComponent';
 import { CloseIcon, HeartIcon, ReplyIcon } from "./icons";
 import { cacheMessageReadStatus } from "../logic/messageReadStatusStore";
 import BannedLabelComponent from './BannedLabelComponent';
-import { getAddressBan, isAddressBanned, moderationConfig } from '../logic/moderation';
+import { getAddressBan, getPostHiddenStatus, isAddressBanned, moderationConfig } from '../logic/moderation';
 
 type ConversationComponentProps = {
     conversationKey: string,
@@ -119,12 +120,12 @@ function ConversationComponent(props: ConversationComponentProps) {
             return;
         }
 
-        if (recipients.some(recipient => !postersRef.current[recipient]?.pubkey)) {
+        if (kind !== 'public' && recipients.some(recipient => !postersRef.current[recipient]?.pubkey)) {
             alert('Recipient pubkey missing');
             return;
         }
 
-        loginMethod === 'rpc' ? handleOpenRpcSendMessageModal(location, recipients, replyToMessageId) : submitMessageHandler(location, recipients, replyToMessageId);
+        loginMethod === 'rpc' ? handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId) : submitMessageHandler(location, recipients, kind, replyToMessageId);
 
         const conversation = conversationsRef.current[location];
         if (conversation) {
@@ -133,11 +134,11 @@ function ConversationComponent(props: ConversationComponentProps) {
     };
 
     const localSubmitLikeHandler = async (location: string, recipients: string[], replyToMessageId: string) => {
-        if (inputPostDisabled || submitting || messagingDisabled) {
+        if (inputPostDisabled || submitting || messagingDisabled || preV7.isId(replyToMessageId)) {
             return;
         }
 
-        await submitMessageLikeHandler(likeEmoji, location, recipients, replyToMessageId);
+        await submitMessageLikeHandler(likeEmoji, location, recipients, kind, replyToMessageId);
     };
 
     const toggleShowConversationHandler = (e: MouseEventLocal, conversationKey: string) => {
@@ -162,8 +163,19 @@ function ConversationComponent(props: ConversationComponentProps) {
     };
 
     const conversation = conversationsRef.current[conversationKey];
-    const messages = conversation.messages.map((messageId) => messagesRef.current[messageId]).filter(message => message && !message.isLike);
+    // Moderators hide a public message as a post; they can't read private ones.
+    const isHiddenPublicMessage = (message: Message) => message.kind === 'public' && !!getPostHiddenStatus({
+        postId: message.messageId, poster: message.sender, txHash: message.txHash, timestamp: message.timestamp,
+        isLike: false, postLevel: '', replyToPostId: '', channelPostId: '',
+    });
+    const messages = conversation.messages.map((messageId) => messagesRef.current[messageId]).filter(message => message && !message.isLike && !isHiddenPublicMessage(message));
     const participants = conversation.participants;
+    // Fixed when the conversation started (getConversationKey): replies are of its kind.
+    const kind = conversation.kind;
+    const ownAddress = postersAddress.toLowerCase();
+    const isParticipant = participants.includes(ownAddress);
+    // Anyone can name anyone in a public conversation: until you reply there, it's a request, not yours.
+    const isPublicRequest = kind === 'public' && isParticipant && !messages.some((message) => message.sender === ownAddress);
 
     const newMessagesCount = messages.filter(message => messageReadStatusRef.current.get(message.messageId) === false || unreadMessagesThisVisitRef.current.get(message.messageId) === location.pathname).length;
     const showNewMessages = !isConversationOutlet && !!newMessagesCount;
@@ -197,6 +209,9 @@ function ConversationComponent(props: ConversationComponentProps) {
                 ? <OneOnOneConversationHeaderComponent conversationPartner={conversationPartners[0]} handleSubmitPubkeyModal={handleSubmitPubkeyModal} />
                 : <GroupConversationHeaderComponent conversationPartners={conversationPartners} handleSubmitPubkeyModal={handleSubmitPubkeyModal} />}
             <div className={`flex items-center gap-2 ${conversationPartners.length === 1 ? 'ml-[52px]' : ''}`}>
+                {kind !== 'private' && <span className={`flex h-[18px] items-center rounded-full px-1.5 text-[11px]/none font-bold ${kind === 'public' ? 'bg-accent/15 text-accent' : 'bg-ink/10 text-ink-muted'}`} title={kind === 'public' ? 'Anyone can read this conversation.' : 'Anyone can see who this conversation is between.'}>
+                    <span className="[text-box:trim-both_cap_alphabetic]">{kind === 'public' ? (isPublicRequest ? 'Public · Request' : 'Public') : 'Recipients shown'}</span>
+                </span>}
                 <button type="button" className="cursor-pointer text-[13px] text-link hover:underline" onClick={(e) => toggleShowConversationHandler(e, conversationKey)}>Messages ({messages.length})</button>
                 {showNewMessages && <span className="flex h-[18px] items-center rounded-full bg-btn-hover px-1.5 text-[11px]/none font-bold text-btn-ink">
                     <span className="[text-box:trim-both_cap_alphabetic]">{newMessagesCount} new</span>
@@ -216,8 +231,10 @@ function ConversationComponent(props: ConversationComponentProps) {
                     const posterPic = getProfilePic(postersRef.current[message.sender], posterState);
                     const { displayDate, displayTime } = getDisplayDateTime(message.timestamp);
                     const { messageLines } = getMessageLines(message.message);
-                    const replyToMessage = messagesRef.current[message.replyToMessageId];
-                    const replyToMessagePosterPic = getProfilePic(postersRef.current[replyToMessage?.sender], replyToMessage?.sendersDetails_atTimeOfMessage.state);
+                    // Quoted only from the same conversation: a private message is never shown inside a public one.
+                    const replyToMessageCandidate = messagesRef.current[message.replyToMessageId];
+                    const replyToMessage = replyToMessageCandidate?.conversationKey === message.conversationKey ? replyToMessageCandidate : undefined;
+                    const replyToMessagePosterPic = getProfilePic(postersRef.current[replyToMessage?.sender ?? ''], replyToMessage?.sendersDetails_atTimeOfMessage.state);
                     const awaitingReplyToMessage = message.replyToMessageId && !replyToMessage;
 
                     const messageParentId = messagePrefix + message.messageId;
@@ -240,7 +257,8 @@ function ConversationComponent(props: ConversationComponentProps) {
                         <li key={message.messageId} className={`flex items-end gap-2 ${isOwnMessage ? 'flex-row-reverse' : ''}`}>
                             {!isOwnMessage && <ObjectUrlImageComponent className="mb-8 size-8 flex-none rounded-full bg-surface object-cover" file={posterPic} />}
                             <div className={`flex min-w-0 max-w-[80%] flex-col gap-1 ${isOwnMessage ? 'items-end' : 'items-start'}`}>
-                                {conversationPartners.length > 1 && <div className="flex max-w-full items-center gap-1 text-[13px]">
+                                {/* Being named in a public message isn't taking part: each one shows its sender. */}
+                                {(conversationPartners.length > 1 || kind === 'public') && <div className="flex max-w-full items-center gap-1 text-[13px]">
                                     <span className={`cursor-pointer whitespace-nowrap font-bold hover:underline ${isOwnMessage ? 'text-ink-muted' : ''}`} onClick={(e) => handleClickAddress(e, `/profile/${message.sender}`)}>{posterDisplayAddress}</span>
                                     <BannedLabelComponent address={message.sender} />
                                     <span className="min-w-0 truncate text-ink-muted" title={`Age ${posterAge} · ${getIdentityStatus(posterState)} · Stake ${posterStake}`}>{`(${posterAge}, ${getIdentityStatus(posterState)}, ${posterStake})`}</span>
@@ -260,13 +278,15 @@ function ConversationComponent(props: ConversationComponentProps) {
                                 </div> : messageMedia)}
                                 <div className={`flex items-center gap-1 text-[13px] text-ink-muted ${isOwnMessage ? 'flex-row-reverse' : ''}`}>
                                     <a className="whitespace-nowrap hover:underline" href={`https://scan.idena.io/transaction/${message.txHash}`} target="_blank" rel="noopener noreferrer" title={`${displayDate}, ${displayTime}`}>{getDisplayTimeAgo(message.timestamp)}</a>
-                                    <button type="button" aria-label="Reply" title="Reply" className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-comment/20 hover:text-comment" onClick={() => setDiscussReplyToPostIdHandler(conversationKey, message.messageId)}>
+                                    {isParticipant && <button type="button" aria-label="Reply" title="Reply" className="inline-flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-comment/20 hover:text-comment" onClick={() => setDiscussReplyToPostIdHandler(conversationKey, message.messageId)}>
                                         <ReplyIcon className="size-4" />
-                                    </button>
+                                    </button>}
+                                    {kind === 'public' && moderationConfig && !isOwnMessage && sessionVerified && getAddressBan(postersAddress)?.source !== 'contract' && <button type="button" className="cursor-pointer px-1 hover:text-ink hover:underline" onClick={(e) => handleOpenModerationSheet(e, { kind: 'reportPost', hash: message.txHash, author: message.sender, message: true })}>Report</button>}
+                                    {kind === 'public' && moderationConfig && moderatorRole && <button type="button" className="cursor-pointer px-1 hover:text-ink hover:underline" onClick={(e) => handleOpenModerationSheet(e, { kind: 'hide', hash: message.txHash, author: message.sender, message: true })}>Hide</button>}
                                     <div className={`flex items-center ${replyLikes.length ? 'text-like' : ''}`}>
-                                        <button type="button" aria-label="Like" title="Like" className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-like/20 hover:text-like ${submittingLike === message.messageId ? 'bg-like/10 text-like' : ''}`} onClick={() => localSubmitLikeHandler(conversationKey, participantsExcludingSelf, message.messageId)}>
+                                        {isParticipant && !preV7.isId(message.messageId) && <button type="button" aria-label="Like" title="Like" className={`inline-flex size-7 cursor-pointer items-center justify-center rounded-full hover:bg-like/20 hover:text-like ${submittingLike === message.messageId ? 'bg-like/10 text-like' : ''}`} onClick={() => localSubmitLikeHandler(conversationKey, participantsExcludingSelf, message.messageId)}>
                                             <HeartIcon className="size-4" />
-                                        </button>
+                                        </button>}
                                         {!!replyLikes.length && <button type="button" className="cursor-pointer pr-1 hover:underline" onClick={(e) => handleOpenLikesModal(e, replyLikes)}>{replyLikes.length}</button>}
                                     </div>
                                 </div>
@@ -275,7 +295,9 @@ function ConversationComponent(props: ConversationComponentProps) {
                     );
                 })}
             </ul>
-            <div className="flex flex-col gap-2 border-t border-line px-4 py-3">
+            {/* Only those it names can write in a conversation: anyone else reads a public one. */}
+            {(isParticipant || !sessionVerified) && <div className="flex flex-col gap-2 border-t border-line px-4 py-3">
+                {isPublicRequest && <p className="text-[13px] text-ink-muted">You're named in this public conversation. Anyone can read it, and what you send here.</p>}
                 {discussReplyToPost && <div className="flex items-center gap-2 text-[13px] text-ink-muted">
                     <p className="min-w-0 flex-1 truncate">Replying to {getDisplayAddressShort(discussReplyToPost!.sender, postersRef.current[discussReplyToPost!.sender])}: {getMessageLines(discussReplyToPost!.message).messageLines[0]}</p>
                     <button type="button" aria-label="Cancel reply" title="Cancel reply" className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-full hover:bg-ink/10" onClick={() => setDiscussReplyToPostIdHandler(conversationKey)}>
@@ -287,7 +309,7 @@ function ConversationComponent(props: ConversationComponentProps) {
                         id={`message-input-${conversationKey}`}
                         rows={2}
                         className="field-sizing-content max-h-[312px] min-h-[44px] w-full resize-none rounded-2xl bg-field px-4 py-2.5 text-[15px]/5 outline-none scrollbar-thin placeholder:text-ink-muted focus:ring-1 focus:ring-accent"
-                        placeholder="Start a new message"
+                        placeholder={kind === 'public' ? 'Send a public message' : 'Start a new message'}
                         disabled={inputPostDisabled || submitting || messagingDisabled}
                     />
                     {postMediaAttachment && <div className="relative w-fit max-w-full">
@@ -307,7 +329,7 @@ function ConversationComponent(props: ConversationComponentProps) {
                         submitDisabled={inputPostDisabled || submitting || messagingDisabled}
                     />
                 </>}
-            </div>
+            </div>}
         </div>}
     </>;
 }

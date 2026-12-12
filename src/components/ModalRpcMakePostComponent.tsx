@@ -92,7 +92,7 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
                             <p className="mb-2 text-[13px] text-ink-muted">Estimated before anything is sent</p>
                             {cost.storeFees.length > 0 && costRow(`Storing ${cost.storeFees.length} ${cost.storeFees.length === 1 ? 'file' : 'files'} on IPFS`, `${formatFee(storeTotal!)} iDNA`)}
                             {costRow('Post fee', `${formatFee(cost.postFee)} iDNA`)}
-                            {costRow('Sent with the post', `${formatFee(cost.amount)} iDNA`)}
+                            {!cost.amount.isZero() && costRow('Sent with the post', `${formatFee(cost.amount)} iDNA`)}
                             {costRow('Total', `${formatFee(cost.total)} iDNA`, 'font-bold')}
                             {costRow('Balance', `${formatBalance(cost.balance)} iDNA`, 'mt-2 border-t border-line pt-2 text-ink-muted')}
                             {insufficient && <p className="mt-2 text-[13px] text-danger">{`Not enough iDNA. Each transaction is only taken while the balance holds its max fee, so this post needs up to ${formatFee(cost.most)} iDNA. Only the fees used are spent.`}</p>}

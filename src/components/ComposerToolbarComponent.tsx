@@ -3,7 +3,6 @@ import { CloseIcon, ImageIcon } from './icons';
 
 type ComposerToolbarComponentProps = {
     attachmentCount: number,
-    // 1 for a message
     maxAttachments: number,
     onAddImage: (e: MouseEventLocal) => void,
     onRemoveImage: (e: MouseEventLocal) => void,

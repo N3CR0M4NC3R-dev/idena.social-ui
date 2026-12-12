@@ -33,7 +33,6 @@ const writeStore = <T>(key: string, moderator: string, value: T) => {
     localStorage.setItem(key, JSON.stringify(store));
 };
 
-// Forgets what a moderator dismissed and how far they've seen.
 export const forgetModeratorReports = (moderator: string) => {
     [DISMISSALS_KEY, SEEN_KEY].forEach((key) => {
         const store = { ...readStore<unknown>(key) };
@@ -85,9 +84,10 @@ export const findPostByTxHash = (posts: Record<string, Post>, txHash: string) =>
     return postId ? posts[postId] : undefined;
 };
 
-// A reported transaction that hasn't loaded as a post (a message, an older post, anything else): its sender and type
-// from the indexer, fetched once. null when the indexer doesn't know it.
-export type ReportedTransaction = { from: string, type: string };
+// A reported or hidden transaction that hasn't loaded as a post or message (an older post, a public message hidden
+// before this browser first scanned it, anything else): its sender, type, contract method and time (unix seconds, 0 if
+// unknown) from the indexer, fetched once. null when the indexer doesn't know it.
+export type ReportedTransaction = { from: string, type: string, method: string, timestamp: number };
 const reportedTransactions = new Map<string, ReportedTransaction | null>();
 const reportedTransactionsInFlight = new Map<string, Promise<void>>();
 
@@ -103,8 +103,13 @@ export const lookUpReportedTransaction = (indexerApiUrl: string, txHash: string)
             .then(({ result, error }) => {
                 // A failed request is tried again next time; an unknown transaction isn't.
                 if (error) return;
-                const tx = result as { from?: string, type?: string } | undefined;
-                reportedTransactions.set(hash, tx?.from ? { from: tx.from.toLowerCase(), type: tx.type ?? '' } : null);
+                const tx = result as { from?: string, type?: string, timestamp?: string, txReceipt?: { method?: string } } | undefined;
+                reportedTransactions.set(hash, tx?.from ? {
+                    from: tx.from.toLowerCase(),
+                    type: tx.type ?? '',
+                    method: tx.txReceipt?.method ?? '',
+                    timestamp: Math.floor(Date.parse(tx.timestamp ?? '') / 1000) || 0,
+                } : null);
                 version++;
             })
             .finally(() => reportedTransactionsInFlight.delete(hash));

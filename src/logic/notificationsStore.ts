@@ -2,7 +2,7 @@ import type { NotificationItem } from '../App.exports';
 import { deleteByOwner, getDb, NOTIFICATIONS_STORE } from './db';
 import { getNotificationKey } from './utils';
 
-export type StoredNotification = { key: string; owner: string; postActivity: NotificationItem };
+export type StoredNotification = { key: string; owner: string; notification: NotificationItem };
 
 export const loadNotificationsCache = async (owner: string) => {
     const storedNotifications = new Map<string, NotificationItem>();
@@ -15,7 +15,7 @@ export const loadNotificationsCache = async (owner: string) => {
 
         for (let index = 0; index < records.length; index++) {
             const record = records[index];
-            storedNotifications.set(record.key, record.postActivity);
+            storedNotifications.set(record.key, record.notification);
         }
 
     } catch (error) {
@@ -30,7 +30,7 @@ export const cacheNotification = async (newNotification: NotificationItem, owner
         const db = await getDb();
         if (!db) return;
 
-        await db.put(NOTIFICATIONS_STORE, { key: getNotificationKey(newNotification), owner: owner.toLowerCase(), postActivity: newNotification });
+        await db.put(NOTIFICATIONS_STORE, { key: getNotificationKey(newNotification), owner: owner.toLowerCase(), notification: newNotification });
     } catch (error) {
         console.warn('could not save content cache', error);
     }

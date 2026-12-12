@@ -1,10 +1,11 @@
 import { Link, Navigate, Outlet, useLocation, useMatch, useNavigate, useParams } from "react-router";
 import { useAppContext } from "./AppContext";
 import { type Poster, getPosterPromise } from "./logic/asyncUtils";
-import { getDisplayAddress, getIdentityStatus, getProfilePic } from "./logic/utils";
+import { getDisplayAddress, getIdentityStatus, getProfilePic, isProfilePicUnavailable } from "./logic/utils";
 import { CANNOT_EDIT_PROFILE, getEditStanding } from "./logic/profileEdit";
 import { zeroAddress, type MouseEventLocal } from "./App.exports";
 import LdsSpinnerComponent from "./components/LdsSpinnerComponent";
+import MediaRetryButtonComponent from "./components/MediaRetryButtonComponent";
 import ObjectUrlImageComponent from "./components/ObjectUrlImageComponent";
 import PageHeaderComponent from "./components/PageHeaderComponent";
 import { ExternalLinkIcon, FlagIcon, MessagesIcon, SpinnerIcon } from "./components/icons";
@@ -22,6 +23,8 @@ type ProfileIdentityComponentProps = {
     handleModerateClick?: (e: MouseEventLocal) => void,
     handleReportClick?: (e: MouseEventLocal) => void,
     ownModeratorRole?: ModeratorRole,
+    // Set while the profile picture failed to load.
+    handleRetryProfilePic?: () => Promise<boolean>,
 };
 
 function ProfileIdentityComponent(props: ProfileIdentityComponentProps) {
@@ -34,12 +37,18 @@ function ProfileIdentityComponent(props: ProfileIdentityComponentProps) {
         handleModerateClick,
         handleReportClick,
         ownModeratorRole,
+        handleRetryProfilePic,
     } = props;
 
     return (<>
         <div className="h-[60px] sm:h-[100px] bg-line" />
         <div className="flex flex-row items-start justify-between gap-3 px-4">
-            <ObjectUrlImageComponent className="-mt-[45px] sm:-mt-[67px] size-[90px] sm:size-[134px] flex-none rounded-full border-4 border-canvas bg-surface object-cover" file={getProfilePic(poster)} />
+            <div className="relative -mt-[45px] sm:-mt-[67px] size-[90px] sm:size-[134px] flex-none">
+                <ObjectUrlImageComponent className="block size-full rounded-full border-4 border-canvas bg-surface object-cover" file={getProfilePic(poster)} />
+                {handleRetryProfilePic && <div className="absolute inset-x-0 bottom-2 flex justify-center sm:bottom-3">
+                    <MediaRetryButtonComponent onRetry={handleRetryProfilePic} iconOnly />
+                </div>}
+            </div>
             <div className="flex min-w-0 flex-row flex-wrap justify-end gap-2 pt-3">
                 {handleOpenEditProfileModal && <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={editProfileLoading} aria-busy={editProfileLoading} onClick={handleOpenEditProfileModal}>
                     {editProfileLoading && <SpinnerIcon className="size-4" />}
@@ -164,6 +173,7 @@ function Profile() {
         loginMethod,
         canUseMessages,
         openLogin,
+        retryProfilePicHandler,
     } = useAppContext();
 
     const profilePath = `/profile/${encodeURIComponent(address!.toLowerCase())}`;
@@ -204,6 +214,8 @@ function Profile() {
     const isOwnProfile = !!poster.address && poster.address === postersAddress.toLowerCase() && postersAddress !== zeroAddress;
     const canEditProfile = isOwnProfile && !inputPostDisabled;
     const canReport = !!moderationConfig && !isOwnProfile && !!poster.address && !isAddressBanned(poster.address) && getAddressBan(postersAddress)?.source !== 'contract';
+    // Not for a poster that hasn't been looked up yet (one stored as a placeholder): it's loading.
+    const canRetryProfilePic = !!poster.address && poster.fetchedAt > 0 && isProfilePicUnavailable(poster);
 
     const handleEditProfileClick = async (e: MouseEventLocal) => {
         e.stopPropagation();
@@ -243,7 +255,7 @@ function Profile() {
         const conversation = conversationsRef.current[conversationKey];
 
         if (!conversation) {
-            conversationsRef.current = { ...conversationsRef.current, [conversationKey]: { participants: [postersAddress.toLowerCase(), otherAddress], messages: [] } };
+            conversationsRef.current = { ...conversationsRef.current, [conversationKey]: { participants: [postersAddress.toLowerCase(), otherAddress], messages: [], kind: 'private' } };
         }
 
         const to = `/conversation/${conversationKey}`;
@@ -263,7 +275,7 @@ function Profile() {
         <PageHeaderComponent title={posterDisplayAddress || 'Profile'} subtitle={poster.address ? getIdentityStatus(poster.state) : undefined} onBack={handleGoBack} />
         {!poster.address && <LdsSpinnerComponent />}
         {poster.address && <>
-            <ProfileIdentityComponent poster={poster} posterDisplayAddress={posterDisplayAddress} handleConversationClick={loginMethod === 'none' || canUseMessages ? () => openConversationWith(poster.address) : undefined} handleOpenEditProfileModal={canEditProfile ? handleEditProfileClick : undefined} editProfileLoading={editProfileLoading} handleModerateClick={moderatorRole && !isOwnProfile ? (e) => handleOpenModerationSheet(e, { kind: 'moderate', address: poster.address }) : undefined} handleReportClick={canReport ? (e) => handleOpenModerationSheet(e, { kind: 'reportAccount', address: poster.address }) : undefined} ownModeratorRole={isOwnProfile ? moderatorRole : undefined} />
+            <ProfileIdentityComponent poster={poster} posterDisplayAddress={posterDisplayAddress} handleConversationClick={loginMethod === 'none' || canUseMessages ? () => openConversationWith(poster.address) : undefined} handleOpenEditProfileModal={canEditProfile ? handleEditProfileClick : undefined} editProfileLoading={editProfileLoading} handleModerateClick={moderatorRole && !isOwnProfile ? (e) => handleOpenModerationSheet(e, { kind: 'moderate', address: poster.address }) : undefined} handleReportClick={canReport ? (e) => handleOpenModerationSheet(e, { kind: 'reportAccount', address: poster.address }) : undefined} ownModeratorRole={isOwnProfile ? moderatorRole : undefined} handleRetryProfilePic={canRetryProfilePic ? () => retryProfilePicHandler(poster.address) : undefined} />
             <ProfileBanBannerComponent address={poster.address} postersAddress={postersAddress} postersRef={postersRef} handleMessageModerator={loginMethod === 'none' || canUseMessages ? openConversationWith : undefined} />
             <div className="flex flex-row px-2 sm:px-0 border-b border-line overflow-x-auto no-scrollbar" role="tablist">
                 <ProfileTabComponent label="Posts" isActive={location.pathname === profilePath} onClick={(e) => handleClickAddress(e, profilePath)} />

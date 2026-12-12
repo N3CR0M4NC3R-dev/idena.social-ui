@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useAppContext } from "./AppContext";
 import { defaultSettings } from "./App";
-import { clearMessagesCache } from "./logic/messagesStore";
+import { clearMessagesCache, publicMessagesStore } from "./logic/messagesStore";
+import { deletesStore, likesStore } from "./logic/contractScan";
 import { clearPostersCache } from "./logic/postersStore";
 import { clearPostsCache } from "./logic/postsStore";
 import { clearTipsCache } from "./logic/tipsStore";
@@ -83,19 +84,31 @@ function Settings() {
         }
     };
 
-    const handleClearCachedContent = () => {
+    const [clearingCachedContent, setClearingCachedContent] = useState(false);
+
+    const handleClearCachedContent = async () => {
         const userConfirmed = confirm('Are you sure you want to clear the cached content?');
 
         if (userConfirmed) {
-            clearMessagesCache();
-            clearPostersCache();
-            clearPostsCache();
-            clearTipsCache();
-            clearIgnoresCache();
-            clearNotificationsCache();
-            clearMessageReadStatusCache();
-            clearBlocksCapturedRange();
-            clearModeration();
+            setClearingCachedContent(true);
+
+            await Promise.all([
+                clearMessagesCache(),
+                publicMessagesStore.clear(),
+                likesStore.clear(),
+                deletesStore.clear(),
+                clearPostersCache(),
+                clearPostsCache(),
+                clearTipsCache(),
+                clearIgnoresCache(),
+                clearNotificationsCache(),
+                clearMessageReadStatusCache(),
+                clearBlocksCapturedRange(),
+                clearModeration(),
+            ]);
+
+            // The app still holds the old content in memory: a reload starts it over from the emptied caches.
+            window.location.reload();
         }
     };
 
@@ -158,7 +171,7 @@ function Settings() {
         </section>
         <section className="flex flex-wrap gap-3 border-b border-line px-4 py-4">
             <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={() => handleRestoreDefaultSettings()}>Restore Default Settings</button>
-            <button type="button" className="btn-outline h-9 px-4 text-[15px] border-danger text-danger" onClick={() => handleClearCachedContent()}>Clear Cached Content</button>
+            <button type="button" className="btn-outline h-9 px-4 text-[15px] border-danger text-danger" disabled={clearingCachedContent} onClick={() => handleClearCachedContent()}>{clearingCachedContent ? 'Clearing…' : 'Clear Cached Content'}</button>
         </section>
     </>);
 }

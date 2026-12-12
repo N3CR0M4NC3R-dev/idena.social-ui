@@ -35,8 +35,8 @@ The account you're logged in with determines your role, just as it determines wh
 ### What moderators can do
 
 - **Ban an account**, for a number of epochs or permanently. A new ban replaces the previous one, and bans expire on their own.
-- **Hide a post** (a "transaction ban"). It stays hidden until a moderator restores it, even if its author is never banned. Moderators can hide up to 100 posts in one transaction.
-- **Unban an account or restore a post**, optionally giving a reason.
+- **Hide a post or a public message** (a "transaction ban"). It stays hidden until a moderator restores it, even if its author is never banned. Moderators can hide up to 100 posts in one transaction.
+- **Unban an account or restore a post or public message**, optionally giving a reason.
 
 Every decision is public on the blockchain: who made it, when, and the reason given.
 
@@ -59,6 +59,10 @@ Every decision is public on the blockchain: who made it, when, and the reason gi
 
 **Likes and tips from banned accounts still count.** In the likes and tips lists they carry a "Banned" label.
 
+#### Public messages
+
+A public message that's hidden, or sent by a banned account (before or during the ban), is left out of its conversation for everyone, moderators included: it has no placeholder and no Show. A message hidden individually is listed on the Moderation page's Banned tab and in the Log by its sender, without its text, with a link to its conversation. A message hidden before your browser first scanned it was never downloaded, so it's found through the indexer and links to the explorer instead.
+
 #### Accounts
 
 - **Profile details:** a banned account shows only its address and its robohash avatar, with no profile name, bio or picture. The app doesn't download the picture at all. After a ban ends, the details return when the cached profile is refreshed, within 24 hours.
@@ -76,6 +80,7 @@ Anyone the contract hasn't banned can report an account or a post. A reason is r
 - **The "⋯" menu on posts, replies and comments:** "Report post…" or "Report @alice…".
 - **A profile:** the flag button next to Message.
 - **A one-on-one conversation:** "Report" in its header. This reports the account, not a message: moderators can't read direct messages, so a message would give them nothing to review.
+- **A public message:** "Report" under the message, in its conversation. The sheet reads "Report message by @alice".
 
 **The option isn't offered:**
 - for your own posts and account;
@@ -185,9 +190,9 @@ It's in the menu for moderators only, because it shows hidden content. Its badge
 - **Reports** (`/moderation`): the [reports queue](#the-reports-queue).
 - **Banned** (`/moderation/banned`):
   - accounts banned through the contract, each with **Review posts** ([cleaning up](#cleaning-up-a-banned-account)) and **Unban…**;
-  - posts hidden individually, each with **Restore…**;
+  - posts and public messages hidden individually, each with **Restore…**. A public message shows its sender, its age and a link to its conversation, or to the explorer ([public messages](#public-messages));
   - "Hidden by this UI (in code)": this app's own list, read-only.
-- **Log** (`/moderation/log`): every moderation action, newest first, with its moderator, reason and time, including the reasons given for unbans and restores. Hidden posts are collapsed behind Show; visible ones link to the post, or to the reply's or comment's own page. Reports aren't listed here.
+- **Log** (`/moderation/log`): every moderation action, newest first, with its moderator, reason and time, including the reasons given for unbans and restores. Hidden posts are collapsed behind Show; visible ones link to the post, or to the reply's or comment's own page. Public messages link to their conversation, or to the explorer. Reports aren't listed here.
 - **Moderators** (`/moderation/moderators`): vouched moderators and who vouches for them.
 - **My vouches** (`/moderation/vouches`): for stakers, and for anyone with vouches still in effect ([vouching](#vouching)).
 
@@ -215,7 +220,8 @@ It's in the menu for moderators only, because it shows hidden content. Its badge
 - **What was reported:**
   - a reported account shows its status, age and stake;
   - a reported post shows its text and media, with a link to it (a reply or comment opens on its own page, spotlighted under its post). A post that's hidden is collapsed behind Show;
-  - a reported transaction that isn't a loaded post (a message, or a post too old to have been loaded) shows its type and sender, with an explorer link. Ban is offered, but Hide isn't.
+  - a reported public message shows its text, or "Hidden from others." once it's hidden, with a link to its conversation, and offers **Hide message…**;
+  - any other reported transaction (a direct message, or a post too old to have been loaded) shows its type and sender, with an explorer link. Ban is offered, but Hide isn't.
 - **Resolved groups:** a group closes while its account is banned, or while its post is hidden (individually, or because its author is banned). If the ban or hide is lifted, it opens again. **Show resolved or dismissed** lists closed groups below the open ones.
 - **Dismiss** closes a group in your browser only: the contract can't record a dismissal, so other moderators still see it. A newer report reopens it, and **Reopen** undoes a dismissal.
 - **Report spam:** **Ban reporter…** bans an account that floods the queue. Reports from accounts that are banned leave the queue, and banned accounts can't report.
@@ -260,13 +266,17 @@ Max fee 8.92 iDNA: only the gas used is charged.
 
 The same sheet without a duration: "Only this post is hidden. alice can keep posting."
 
+A public message is hidden the same way, with **Hide** under it in its conversation or **Hide message…** in the reports queue. The sheet then reads "Hide message" and "Only this message is hidden."
+
 #### Unban
 
-The sheet shows the current ban, takes an optional reason ([Appeal accepted] [Mistake]), and says what the unban changes, counting the posts this app has loaded: "12 posts restored, 5 posts shown for the first time (made during the ban). 3 posts hidden individually stay hidden."
+The sheet shows the current ban, takes an optional reason ([Appeal accepted] [Mistake]), and says what the unban changes, counting the posts this app has loaded, except those their author deleted: "12 posts restored, 5 posts shown for the first time (made during the ban). 3 posts hidden individually stay hidden."
 
 #### Restore a post
 
 The same, for one post. If its author is still banned, the sheet says so: "alice is banned, so this post stays hidden until the ban ends."
+
+A hidden public message is restored from the Banned tab, with "Restore message" as the sheet's title.
 
 #### While it's on its way
 
@@ -297,7 +307,7 @@ Already hidden individually (3): they stay hidden
 ```
 
 - **Everything starts selected.** Untick the posts that should come back.
-- **Only posts this app has loaded are listed.** Scanning further back finds older ones.
+- **Only posts this app has loaded are listed.** Scanning further back finds older ones. Posts their author deleted aren't listed: they don't come back.
 - **One reason for the whole batch,** optional and best left short: the reason goes in every post's event, so a long one adds to every post's cost ([fees](#fees)). The account's ban already explains why.
 - **Up to 100 posts per transaction.** The sheet says how many transactions a selection needs, for example "147 posts · 2 transactions (100 + 47)". They're sent one after another, each once the one before is confirmed: "Transaction 1 of 2: Waiting for confirmation…". Logged in with your address, each needs its own click, because browsers only let the app open the Idena Web App's tab right after one: "Transaction 1 of 2 done.", then **Sign transaction 2 of 2**.
 - **Resending is safe.** The contract skips posts that are already hidden, so if you're not sure a batch went through, send the same selection again.
@@ -448,5 +458,5 @@ The default node (restricted.idena.io) blocks `contract_estimateCall`, and its `
 - **Moderation settings in the app.** The configuration is code-only by design.
 - **Un-hiding what the contract hides.** The UI lists only add to it.
 - **Shared report dismissals.** That would need a contract method or a server. Dismissals are kept per browser.
-- **Moderating direct messages.** Moderators can't read them. Senders are labelled instead, and reports from a conversation target the account.
+- **Moderating direct messages.** Moderators can't read them. Senders are labelled instead, and reports from a conversation target the account. Public messages can be reported, hidden and restored.
 - **A public moderation log.** The Moderation page shows hidden content, so it's for moderators only. The decisions themselves are public on chain.

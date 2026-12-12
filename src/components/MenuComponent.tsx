@@ -2,7 +2,6 @@ import { Link, useLocation } from "react-router";
 import { ActivityIcon, BellIcon, HomeIcon, LogInIcon, MessagesIcon, ProfileIcon, SettingsIcon, ShieldIcon, TopicsIcon } from './icons';
 
 type MenuComponentProps = {
-    // Logged out, the menu has only what you can see without an account, and Log in.
     loggedIn: boolean,
     postersAddress: string,
     unreadNotifications: number,

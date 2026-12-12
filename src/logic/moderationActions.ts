@@ -27,7 +27,6 @@ export type PreparedModerationCall = { call: ModerationCall, role?: ModeratorRol
 
 const isReport = (call: ModerationCall) => call.method === 'report' || call.method === 'reportTransaction';
 const isVouchCall = (call: ModerationCall) => call.method === 'vouch' || call.method === 'withdrawVouch' || call.method === 'revokeVouches';
-// Only stakers can vouch and revoke.
 const isStakerCall = (call: ModerationCall) => call.method === 'vouch' || call.method === 'revokeVouches';
 
 // Gas, in the units the node charges (WASM gas is 100 times finer). Every ban, and a staker's first action in an
@@ -139,8 +138,7 @@ const getCallbackGas = (call: ModerationCall, existingVouchers: number) => {
 };
 
 const getArgs = (call: ModerationCall, role: ModeratorRole | undefined, existingVouchers = 0) => {
-    // Reports, withdrawals and a vouched moderator's batch run inline: there's no callback gas to set. A staker's calls
-    // set it even when the contract has confirmed their stake this epoch and will run them inline, ignoring it.
+    // Reports, withdrawals and a vouched moderator's batch run inline: there's no callback gas to set.
     const inline = isReport(call) || call.method === 'withdrawVouch' || (role === 'vouched' && call.method === 'banTransactions');
     const args = inline ? call.args : { ...call.args, _gasLimit: getCallbackGas(call, existingVouchers) };
     return [{ format: contractArgumentFormat.String, index: 0, value: JSON.stringify(args) }];
@@ -159,15 +157,12 @@ const getBatchCallbackGas = (count: number, reason: string) => CALLBACK_WASM_GAS
 const getCallGas = (call: ModerationCall, role: ModeratorRole | undefined, existingVouchers: number) => {
     if (isReport(call)) return REPORT_CALL_GAS;
     if (call.method === 'withdrawVouch') return WITHDRAW_CALL_GAS + existingVouchers * moderationConfig!.gasPerExistingVoucher / WASM_GAS_PER_GAS;
-    // Vouching and revoking look up the caller, unless the contract confirmed their stake earlier this epoch, when
-    // they run inline. Sized for the lookup either way, which covers the inline path too.
     if (isStakerCall(call)) return PROMISE_CALL_GAS + (getVouchCallbackGas(existingVouchers) + IDENTITY_PROMISE_WASM_GAS) / WASM_GAS_PER_GAS;
     // Every ban looks up its target first, with room for the caller's lookup and its callback.
     if (call.method === 'ban') return PROMISE_CALL_GAS + (2 * CALLBACK_WASM_GAS + 2 * IDENTITY_PROMISE_WASM_GAS) / WASM_GAS_PER_GAS;
     if (role === 'vouched') {
         return call.method === 'banTransactions' ? INLINE_CALL_GAS + getBatchWasmGas(call.args.hashes.length, call.args.reason) / WASM_GAS_PER_GAS : INLINE_CALL_GAS;
     }
-    // A staker's: sized for the caller's lookup, though a staker confirmed this epoch runs inline.
     const callbackGas = call.method === 'banTransactions' ? getBatchCallbackGas(call.args.hashes.length, call.args.reason) : CALLBACK_WASM_GAS;
     return PROMISE_CALL_GAS + (callbackGas + IDENTITY_PROMISE_WASM_GAS) / WASM_GAS_PER_GAS;
 };

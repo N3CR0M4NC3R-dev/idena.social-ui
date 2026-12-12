@@ -10,8 +10,8 @@ type HiddenPostPreviewComponentProps = {
     showAuthor?: boolean,
 };
 
-// A hidden post on the Moderation page: who posted it and when, with Show to reveal its text and media on this
-// screen only (moderators whose login proves they own their address: canRevealHidden).
+// Show reveals a hidden post's text and media on this screen only (canRevealHidden: moderators whose login proves
+// they own their address).
 function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
 
     const {
@@ -34,9 +34,13 @@ function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
     }
 
     const revealed = revealedPostIdsRef.current.has(postId);
-    const loading = revealed && post.message?.startsWith('ipfs://') && !post.messageResolved;
+    const loading = revealed && ((post.message?.startsWith('ipfs://') && !post.messageResolved) || !!post.payloadPending);
     const mediaFiles = revealed ? getPostMediaItems(post).map((item) => item.file) : [];
     const level = post.postLevel === 'Post' ? 'Post' : post.postLevel === 'Reply' ? 'Reply' : 'Comment';
+
+    if (post.deleted) {
+        return <p className="text-[13px] text-ink-muted">{`${level} deleted by its author · ${getDisplayTimeAgo(post.timestamp)}`}</p>;
+    }
 
     return (
         <div className="min-w-0">

@@ -1,7 +1,6 @@
 import type { Post } from './asyncUtils';
 
 export const TOPIC_PREFIX = 'r/';
-// lower case letters, digits and "_", 3 to 21 characters
 const TOPIC_NAME_REGEX = /^[a-z0-9_]{3,21}$/;
 
 export const isValidTopicName = (name: string) => TOPIC_NAME_REGEX.test(name);

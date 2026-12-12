@@ -25,9 +25,10 @@ function ModerationCleanup() {
         </p>);
     }
 
+    // Posts their author deleted never come back, so there's nothing to hide.
     const posts = [...new Set(getProfileActivityPostIds(address))]
         .map((postId) => postsRef.current[postId])
-        .filter((post) => post?.postId && !post.isLike)
+        .filter((post) => post?.postId && !post.isLike && !post.deleted)
         .sort((a, b) => b.timestamp - a.timestamp);
 
     const alreadyHidden = posts.filter((post) => getTransactionBan(post.txHash));

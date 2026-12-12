@@ -82,11 +82,12 @@ describe('estimatePostCost', () => {
 
         expect(cost.storeFees.map(String)).toEqual(['0.001', '0.001', '0.001']);
         expect(cost.postFee.toString()).toBe('0.0005');
-        expect(cost.amount.toString()).toBe('0.00001');
-        expect(cost.total.toString()).toBe('0.00351');
+        // Posts send nothing to the contract: the fees are the cost.
+        expect(cost.amount.toString()).toBe('0');
+        expect(cost.total.toString()).toBe('0.0035');
         expect(cost.balance.toString()).toBe('1.5');
         // twice each store fee, the post's max fee as sent (twice its fee: no promise in this dry run), and its amount
-        expect(cost.most.toString()).toBe('0.00701');
+        expect(cost.most.toString()).toBe('0.007');
     });
 
     it('estimates no store for text kept in the post and media already on IPFS', async () => {
@@ -99,7 +100,7 @@ describe('estimatePostCost', () => {
 
         expect(calls.some((call) => call.method === 'ipfs_cid')).toBe(false);
         expect(cost.storeFees).toEqual([]);
-        expect(cost.total.toString()).toBe('0.00051');
+        expect(cost.total.toString()).toBe('0.0005');
     });
 
     it('fails with the contract\'s or the node\'s reason', async () => {
@@ -166,7 +167,7 @@ describe('makeCallTransaction with RPC', () => {
 
         expect(await result).toEqual({ txHash: '0xhash' });
         expect(calls.map((call) => call.method)).toEqual(['contract_estimateCall', 'contract_call']);
-        expect(calls[1].params[0]).toMatchObject({ method: 'makePost', amount: 0.00001, args, maxFee: '0.001' });
+        expect(calls[1].params[0]).toMatchObject({ method: 'makePost', amount: 0, args, maxFee: '0.001' });
     });
 
     it('sends nothing when the dry run refuses, and says why', async () => {

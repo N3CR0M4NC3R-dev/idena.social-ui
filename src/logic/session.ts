@@ -30,7 +30,7 @@ export const defaultWebAppUrl = 'https://app.idena.io';
 const LOGIN_METHOD = 'loginMethod';
 const LOGIN_ADDRESS = 'loginAddress';
 const WRAPPED_KEY = 'wrappedPrivateKey';
-// What older versions saved instead: the exported key and its password, side by side. Removed at startup.
+// Legacy: the exported key and its password, side by side. Removed at startup.
 const ENCRYPTED_KEY = 'encryptedPrivateKey';
 const PASSWORD = 'password';
 const LOGIN_NODE_URL = 'loginNodeUrl';
@@ -55,7 +55,6 @@ const LOGOUT_CHANNEL = 'idena-social-logout';
 // which would otherwise reload the tab before the logout's wipe of the account's data has finished.
 const TAB_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
-// The store holding this tab's session: its own sessionStorage when it has one, otherwise localStorage.
 const getSessionStore = (local: Storage, tab: Storage) => tab.getItem(LOGIN_METHOD) ? tab : local;
 
 const clearSession = (storage: Storage) => SESSION_KEYS.forEach((key) => storage.removeItem(key));
@@ -94,7 +93,6 @@ export const readBrowsingNode = (local: Storage = localStorage, tab: Storage = s
     };
 };
 
-// An address you can log in with: 0x and 40 hex digits, and not the zero address.
 export const isLoginAddress = (address: string) => isValidAddress(address) && address.toLowerCase() !== zeroAddress;
 
 export const readSession = (local: Storage = localStorage, tab: Storage = sessionStorage): Session => {

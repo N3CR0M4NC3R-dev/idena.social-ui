@@ -1,6 +1,7 @@
 
 import { useState } from 'react';
 import type { MouseEventLocal } from '../App.exports';
+import { tipToBaseUnits } from '../logic/contract';
 
 type ModalSendTipComponentProps = {
     modalSendTipRef: React.RefObject<{ location: string, postId: string } | undefined>,
@@ -20,9 +21,14 @@ function ModalSendTipComponent(props: ModalSendTipComponentProps) {
 
     const [tipAmount, setTipAmount] = useState<string>('');
     const [insufficientFunds, setInsufficientFunds] = useState<boolean>(false);
+    const tipValid = !!tipToBaseUnits(tipAmount);
 
     const localSubmitTipHandler = async (e?: MouseEventLocal) => {
         e?.stopPropagation();
+
+        if (!tipValid) {
+            return;
+        }
 
         const location = modalSendTipRef.current?.location as string;
         const postId = modalSendTipRef.current?.postId as string;
@@ -59,7 +65,8 @@ function ModalSendTipComponent(props: ModalSendTipComponentProps) {
                 </label>
                 <div className="mt-5 flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
                     {insufficientFunds && <p className="mr-auto text-[13px] text-danger">Send Tip will likely fail due to insufficient balance.</p>}
-                    <button type="button" className="btn-primary h-9 px-4 text-[15px]" onClick={(e) => localSubmitTipHandler(e)}>Send Tip</button>
+                    {!insufficientFunds && tipAmount && !tipValid && <p className="mr-auto text-[13px] text-danger">A tip is more than 0 iDNA, with up to 18 decimal places.</p>}
+                    <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={!tipValid} onClick={(e) => localSubmitTipHandler(e)}>Send Tip</button>
                 </div>
             </div>
         </div>

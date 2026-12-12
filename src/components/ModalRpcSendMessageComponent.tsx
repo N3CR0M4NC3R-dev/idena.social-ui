@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import RpcPostMessageUIComponent from './RpcPostMessageUIComponent';
+import type { MessageKind } from '../logic/messageFormat';
 
 type ModalRpcSendMessageComponentProps = {
-    modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; replyToMessageId?: string; }>,
-    submitMessageHandler: (location: string, recipients: string[], replyToMessageId?: string | undefined, storeTextIpfs?: boolean | undefined, storeMediaIpfs?: boolean | undefined) => Promise<void>,
+    modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; kind: MessageKind; replyToMessageId?: string; }>,
+    submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     closeModal: () => void,
 };
 
@@ -19,8 +20,8 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
     const [storeMediaIpfs, setStoreMediaIpfs] = useState<boolean>(true);
 
     const localSubmitMessageHandler = () => {
-        const { location, recipients, replyToMessageId } = modalRpcSendMessageRef.current;
-        submitMessageHandler(location, recipients, replyToMessageId, storeTextIpfs, storeMediaIpfs);
+        const { location, recipients, kind, replyToMessageId } = modalRpcSendMessageRef.current;
+        submitMessageHandler(location, recipients, kind, replyToMessageId, storeTextIpfs, storeMediaIpfs);
         closeModal();
     };
 

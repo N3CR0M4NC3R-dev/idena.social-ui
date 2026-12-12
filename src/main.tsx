@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router';
+import { BrowserRouter, Routes, Route } from 'react-router';
 import './index.css';
 import App from './App.tsx';
 import LatestPosts from './LatestPosts.tsx';
@@ -47,7 +47,6 @@ createRoot(document.getElementById('root')!).render(
                         <Route path="/login" element={<Login />} />
                         <Route path="/messages" element={<Messages />} />
                         <Route path="/notifications" element={<Notifications />} />
-                        <Route path="/postactivity" element={<Navigate to="/notifications" replace />} />
                         <Route path="/moderation" element={<Moderation />}>
                             <Route index element={<ModerationReports />} />
                             <Route path="/moderation/banned" element={<ModerationBanned />} />
