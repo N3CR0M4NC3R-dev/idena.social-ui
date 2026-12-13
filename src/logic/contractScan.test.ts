@@ -8,6 +8,8 @@ import { unverifiedDetails, type ContractEvent, type LikeAction } from './contra
 import {
     getDeletedPost,
     getDeleteKey,
+    getLikeNotification,
+    getLikeNotificationKey,
     getLikePost,
     getModerationPreview,
     getNewPost,
@@ -185,6 +187,26 @@ describe('likes', () => {
 
         expect(getLikePost(likeAction)).toMatchObject({ postId: 'like:0xlike', replyToPostId: '7', poster, isLike: true, message: likeEmoji, postLevel: 'Reply' });
         expect(getLikePost(likeAction, { postLevel: 'Comment', channelId: 'discuss:3', channelPostId: '3' } as Post)).toMatchObject({ postLevel: 'Comment', channelPostId: '3' });
+    });
+
+    it('notifies the liked post\'s poster of a like, keyed like its notification', () => {
+        const owner = '0x' + 'b'.repeat(40);
+        const likeAction: LikeAction = { txHash: '0xlike', postId: '7', liker: poster, liked: true, timestamp: 5, likerDetails_atTimeOfLike: unverifiedDetails };
+        const ownPost = { postId: '7', poster: owner } as Post;
+
+        const notification = getLikeNotification(likeAction, ownPost, owner.toUpperCase());
+        expect(notification).toEqual({ timestamp: 5, postId: 'like:0xlike', type: 'like', read: false });
+        expect(getLikeNotificationKey(likeAction)).toBe('5|like:0xlike');
+
+        // your own like too
+        expect(getLikeNotification({ ...likeAction, liker: owner }, ownPost, owner)).toMatchObject({ type: 'like' });
+
+        // not loaded yet, someone else's, an unlike
+        expect(getLikeNotification(likeAction, undefined, owner)).toBeUndefined();
+        expect(getLikeNotification(likeAction, { ...ownPost, poster: poster }, owner)).toBeUndefined();
+        expect(getLikeNotification({ ...likeAction, liked: false }, ownPost, owner)).toBeUndefined();
+        // logged out
+        expect(getLikeNotification(likeAction, { ...ownPost, poster: '' }, '')).toBeUndefined();
     });
 });
 

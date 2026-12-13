@@ -36,6 +36,17 @@ export const cacheNotification = async (newNotification: NotificationItem, owner
     }
 };
 
+export const deleteNotification = async (notificationKey: string, owner: string) => {
+    try {
+        const db = await getDb();
+        if (!db) return;
+
+        await db.delete(NOTIFICATIONS_STORE, [notificationKey, owner.toLowerCase()]);
+    } catch (error) {
+        console.warn('could not delete from content cache', error);
+    }
+};
+
 export const clearNotificationsCache = async () => {
     try {
         const db = await getDb();

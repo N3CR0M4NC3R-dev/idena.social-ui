@@ -3,7 +3,7 @@ import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
 import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc } from './logic/asyncUtils';
 import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, type DeleteMarker, type LikeAction } from './logic/contract';
-import { deletesStore, getDeletedPost, getDeleteKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
+import { deletesStore, getDeletedPost, getDeleteKey, getLikeNotification, getLikeNotificationKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
 import * as preV7 from './logic/preV7';
 import type { MessageBody, MessageKind, MessageReader } from './logic/messageFormat';
 import { hexToUint8Array } from 'idena-sdk-js-lite';
@@ -35,7 +35,7 @@ import { loadTipsCache } from './logic/tipsStore';
 import { cacheAnyMessage, loadMessagesCache, publicMessagesStore } from './logic/messagesStore';
 import { loadPostersCache } from './logic/postersStore';
 import { cacheIgnore, isIgnored, loadIgnoresCache, MESSAGE_BEFORE_CONTRACT_V6, type IgnoreItem } from './logic/ignoreStore';
-import { cacheNotification, loadNotificationsCache } from './logic/notificationsStore';
+import { cacheNotification, deleteNotification, loadNotificationsCache } from './logic/notificationsStore';
 import { cacheMessageReadStatus, loadMessageReadStatusCache } from './logic/messageReadStatusStore';
 import { addBlocksCapturedRange, clearBlocksCapturedRange, getBlocksCapturedRange, getBlocksCapturedRangeOverlapping } from './logic/blocksCapturedStore';
 import { getModeratorRole, getPostHiddenStatus, getVouchesGiven, moderationConfig, type ModeratorRole } from './logic/moderation';
@@ -285,6 +285,19 @@ function App() {
         notificationsRef.current.set(notificationKey, newNotification);
         await cacheNotification(newNotification, owner);
         return true;
+    };
+
+    // Drops the notification of something undone (an unliked like), and counts it off if it was unread. It's deleted from
+    // the cache even if it isn't loaded: it can be from an earlier session.
+    const removeNotification = async (notificationKey: string, owner: string) => {
+        const notification = notificationsRef.current.get(notificationKey);
+
+        if (notification) {
+            notificationsRef.current.delete(notificationKey);
+            if (notification.read === false) setUnreadNotifications((unread) => Math.max(0, unread - 1));
+        }
+
+        await deleteNotification(notificationKey, owner);
     };
 
     // Marks every unread notification read, including ones not listed yet, and drops this visit's unread highlights and badge count now rather than on leaving the page.
@@ -967,12 +980,14 @@ function App() {
         }
     };
 
-    // Returns the like's post (getLikePost) when the action made one.
-    const applyLikeAction = (likeAction: LikeAction, isRecurseForward: boolean) => {
+    // Returns the like's post (getLikePost) when the action made one, and the like it superseded: the liker's like it
+    // replaced, or the action itself when it's a like older than the liker's latest action (scanning backward).
+    const applyLikeAction = (likeAction: LikeAction, isRecurseForward: boolean): { likePost?: Post, supersededLike?: LikeAction } => {
         const postLikes = postLikesRef.current[likeAction.postId] ?? {};
         const current = postLikes[likeAction.liker];
 
-        if (current?.txHash === likeAction.txHash || !isLaterLikeAction(current, likeAction, isRecurseForward)) return;
+        if (current?.txHash === likeAction.txHash) return {};
+        if (!isLaterLikeAction(current, likeAction, isRecurseForward)) return { supersededLike: likeAction.liked ? likeAction : undefined };
 
         postLikesRef.current[likeAction.postId] = { ...postLikes, [likeAction.liker]: likeAction };
 
@@ -994,7 +1009,7 @@ function App() {
 
         profileActivityRef.current[likeAction.liker] = profileActivity;
 
-        return likePost;
+        return { likePost, supersededLike: current?.liked ? current : undefined };
     };
 
     const getPostLikes = (postId: string) => Object.values(postLikesRef.current[postId] ?? {})
@@ -1381,10 +1396,20 @@ function App() {
 
                         transactionsAccepted.push(transaction);
 
-                        const likePost = applyLikeAction(likeAction, isRecurseForward);
+                        const { likePost, supersededLike } = applyLikeAction(likeAction, isRecurseForward);
+
+                        if (supersededLike) {
+                            await removeNotification(getLikeNotificationKey(supersededLike), address);
+                        }
 
                         if (likePost) {
                             newActivityKeys.push(getPostActivityKey(likePost.postId));
+
+                            // Scanning backward, the liked post usually isn't loaded yet: it notifies when it is.
+                            const likeNotification = getLikeNotification(likeAction, postsRef.current[likeAction.postId], address);
+                            if (likeNotification && await addNotification(likeNotification, address)) {
+                                setUnreadNotifications(current => current + 1);
+                            }
 
                             const newPostLatestActivity = getNewPostLatestActivity(isRecurseForward, likePost, postsRef, postLatestActivityRef);
                             Object.assign(postLatestActivityRef.current, newPostLatestActivity);
@@ -1613,6 +1638,14 @@ function App() {
                                 const tip = tipsRef.current[tips[index]];
                                 newNotifications = [ ...newNotifications, { timestamp: tip.timestamp, postId: tip.postId, type: 'tip', read: false, tipTxHash: tip.txHash } ];
                             }
+                        }
+
+                        // likes scanned before the post (scanning backward)
+                        const likeActions = Object.values(postLikesRef.current[newPost!.postId] ?? {});
+
+                        for (let index = 0; index < likeActions.length; index++) {
+                            const likeNotification = getLikeNotification(likeActions[index], newPost!, address);
+                            newNotifications = likeNotification ? [ ...newNotifications, likeNotification ] : newNotifications;
                         }
                     }
 

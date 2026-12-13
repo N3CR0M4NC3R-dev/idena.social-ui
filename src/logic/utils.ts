@@ -436,7 +436,7 @@ export function getNotifications(post: Post, postersAddress: string, postsRef: R
     return newNotifications;
 }
 
-export function getNotificationKey(notification: NotificationItem) {
+export function getNotificationKey(notification: Pick<NotificationItem, 'timestamp' | 'postId' | 'tipTxHash'>) {
     return `${notification.timestamp}|${notification.postId}${notification.tipTxHash ? `|${notification.tipTxHash}` : ''}`;
 }
 

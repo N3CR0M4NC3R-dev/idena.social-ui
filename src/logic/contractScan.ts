@@ -1,11 +1,11 @@
-import type { EventTransaction } from '../App.exports';
+import type { EventTransaction, NotificationItem } from '../App.exports';
 import type { Message, Post, Tip } from './asyncUtils';
 import { createTxHashStore, DELETES_STORE, LIKES_STORE } from './db';
 import { decodePrivateMessage, decodePublicMessage, getConversationKey, type DecodedMessage, type MessageReader } from './messageFormat';
 import { cachePost } from './postsStore';
 import { cacheTip } from './tipsStore';
 import { getTopicFromChannelId } from './topics';
-import { likeEmoji, sanitizeStr } from './utils';
+import { getNotificationKey, likeEmoji, sanitizeStr } from './utils';
 import { findEvent, findIdentityEvent, lowerAddress, readBigEndian, readId, readIdentityDetails, readPostContent, readPostIdText, readText, unverifiedDetails, contractMethods, type DeleteMarker, type LikeAction } from './contract';
 
 // Turns contract v7's transactions into posts, tips, likes, deletes and messages: ids from the events, content from
@@ -245,6 +245,17 @@ export const getLikePost = (likeAction: LikeAction, likedPost?: Post): Post => (
     isLike: true,
     orphaned: false,
 });
+
+// A like of one of your posts, replies or comments notifies you, your own likes too. Its notification points at the
+// like's post, as the Notifications page shows it.
+export const getLikeNotification = (likeAction: LikeAction, likedPost: Post | undefined, ownAddress: string): NotificationItem | undefined => {
+    const owner = ownAddress.toLowerCase();
+    if (!likeAction.liked || !owner || likedPost?.poster !== owner) return;
+    return { timestamp: likeAction.timestamp, postId: getLikePost(likeAction).postId, type: 'like', read: false };
+};
+
+// The key a like's notification has, if it made one: to drop it once the like is undone.
+export const getLikeNotificationKey = (likeAction: LikeAction) => getNotificationKey({ timestamp: likeAction.timestamp, postId: getLikePost(likeAction).postId });
 
 // reader: whose key opens private messages; undefined logged out or logged in with an address only, which can read
 // public messages only.
