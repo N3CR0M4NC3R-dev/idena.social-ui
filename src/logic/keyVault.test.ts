@@ -1,6 +1,7 @@
+import { secp256k1 } from '@noble/curves/secp256k1';
 import { sha3_256 } from 'js-sha3';
-import { toHexString } from 'idena-sdk-js-lite';
-import { forgetUnlockedKey, getUnlockedKey, onKeyShared, opensWrappedKey, parseWrappedKey, requestKeyFromOtherTabs, serializeWrappedKey, setUnlockedKey, shareUnlockedKey, takeReloadHandoff, UNLOCK_HANDOFF, unlockExportedKey, unlockWrappedKey, unwrapPrivateKey, wrapPrivateKey, WRAP_ITERATIONS } from './keyVault';
+import { hexToUint8Array, toHexString } from 'idena-sdk-js-lite';
+import { exportPrivateKey, forgetUnlockedKey, generatePrivateKey, getUnlockedKey, onKeyShared, opensWrappedKey, parseWrappedKey, requestKeyFromOtherTabs, serializeWrappedKey, setUnlockedKey, shareUnlockedKey, takeReloadHandoff, UNLOCK_HANDOFF, unlockExportedKey, unlockWrappedKey, unwrapPrivateKey, wrapPrivateKey, WRAP_ITERATIONS } from './keyVault';
 
 const fakeStorage = (init: Record<string, string> = {}) => {
     const map = new Map(Object.entries(init));
@@ -76,6 +77,32 @@ describe('saving a key encrypted with your password', () => {
 
         expect(await unlockExportedKey({ encryptedPrivateKey, password: 'pw' })).toBe(privateKey);
         await expect(unlockExportedKey({ encryptedPrivateKey, password: 'wrong' })).rejects.toThrow();
+    });
+
+    it('exports a key as the Idena apps do, under a new IV each time', async () => {
+        const encryptedPrivateKey = await exportPrivateKey(privateKey, 'pw');
+
+        expect(encryptedPrivateKey).toMatch(/^[0-9a-f]{120}$/);
+        expect(await exportPrivateKey(privateKey, 'pw')).not.toBe(encryptedPrivateKey);
+
+        // Opened the Idena apps' way: AES-GCM with the password's sha3-256, the 12-byte IV first.
+        const bytes = hexToUint8Array(encryptedPrivateKey);
+        const aesKey = await crypto.subtle.importKey('raw', new Uint8Array(sha3_256.array('pw')), 'AES-GCM', false, ['decrypt']);
+        const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, aesKey, bytes.slice(12)));
+        expect(toHexString(plain, true)).toBe(privateKey);
+
+        expect(await unlockExportedKey({ encryptedPrivateKey, password: 'pw' })).toBe(privateKey);
+        await expect(unlockExportedKey({ encryptedPrivateKey, password: 'wrong' })).rejects.toThrow();
+    });
+});
+
+describe('a new private key', () => {
+    it('is a random, valid secp256k1 key, in hex with 0x', () => {
+        const first = generatePrivateKey();
+
+        expect(first).toMatch(/^0x[0-9a-f]{64}$/);
+        expect(secp256k1.utils.isValidSecretKey(hexToUint8Array(first))).toBe(true);
+        expect(generatePrivateKey()).not.toBe(first);
     });
 });
 

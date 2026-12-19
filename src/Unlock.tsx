@@ -102,7 +102,10 @@ function UnlockScreen({ address, wrapped, onUnlocked }: { address: string, wrapp
             <section className="flex w-full max-w-[400px] flex-col gap-4" aria-labelledby="unlock-title">
                 <div className="flex flex-row items-center gap-3">
                     <span className="size-11 flex-none overflow-hidden rounded-full"><img className="size-full" src={IdenaLogo} alt="" /></span>
-                    <span className="text-[26px]/8 font-extrabold">Idena Social</span>
+                    <span className="flex items-baseline gap-1.5">
+                        <span className="text-[26px]/8 font-extrabold">Idena Social</span>
+                        <span className="text-[13px] text-ink-muted">v{__APP_VERSION__}</span>
+                    </span>
                 </div>
                 <h1 id="unlock-title" className="text-[20px]/6 font-bold">Unlock your key</h1>
                 <p className="text-[15px]/5">Enter the password your private key was exported with, to use the app as:</p>

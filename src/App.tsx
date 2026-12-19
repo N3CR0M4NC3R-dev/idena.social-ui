@@ -12,7 +12,7 @@ import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
-import { defaultProfileActivity, discussPrefix, messagePrefix, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
+import { defaultProfileActivity, discussPrefix, messagePrefix, modalClassNames, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
 import { AppContext, type AppContextValue } from './AppContext';
 import ModalLikesTipsComponent from './components/ModalLikesTipsComponent';
 import ModalSendTipComponent from './components/ModalSendTipComponent';
@@ -128,12 +128,6 @@ if (!DEBUG) {
     console.warn = () => {};
     console.error = () => {};
 }
-
-const modalClassNames = {
-    overlay: 'fixed inset-0 z-50 bg-overlay',
-    content: 'absolute inset-0 overflow-y-auto overscroll-contain scrollbar-thin bg-canvas outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[90vh] sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl',
-    closeButton: 'sticky top-2 mt-2 ml-2 -mb-11 hover:bg-ink/10',
-};
 
 const modalExpandImageClassNames = {
     overlay: modalClassNames.overlay,
@@ -2726,11 +2720,15 @@ function App() {
         <div className={`flex ${isConversationPage ? 'min-h-dvh' : 'min-h-screen'} w-full justify-center`}>
             <header className="hidden flex-none sm:block">
                 <div className="sticky top-0 flex h-dvh w-[88px] flex-col overflow-y-auto overscroll-contain no-scrollbar px-2 xl:w-[275px] xl:px-3">
-                    <Link to="/" aria-label="Idena Social" title="Idena Social" onClick={scrollToTop} className="mt-0.5 flex justify-center xl:justify-start">
+                    <Link to="/" aria-label="Idena Social" title="Idena Social" onClick={scrollToTop} className="mt-0.5 flex flex-col items-center xl:items-start">
                         <span className="flex h-16 items-center gap-3 px-2.5 short:h-12 xl:pr-5">
                             <span className="size-11 short:size-9 flex-none overflow-hidden rounded-full"><img className="size-full" src={IdenaLogo} alt="" /></span>
-                            <span className="hidden text-[26px]/8 font-extrabold xl:inline">Idena Social</span>
+                            <span className="hidden flex-col xl:flex">
+                                <span className="text-[26px]/8 font-extrabold">Idena Social</span>
+                                <span className="text-[13px]/4 text-ink-muted">v{__APP_VERSION__}</span>
+                            </span>
                         </span>
+                        <span className="-mt-2 text-[13px]/4 text-ink-muted short:-mt-1 xl:hidden">v{__APP_VERSION__}</span>
                     </Link>
                     <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
                     <section className="mt-14 hidden flex-none xl:block" aria-label="Blockchain">
@@ -2774,7 +2772,11 @@ function App() {
                 <div className="flex h-[53px] items-center border-b border-line px-4 sm:hidden">
                     <Link to="/" onClick={scrollToTop} className="flex items-center gap-3">
                         <span className="size-8 flex-none overflow-hidden rounded-full"><img className="size-full" src={IdenaLogo} alt="" /></span>
-                        <span className="text-[19px] font-extrabold">Idena Social</span>
+                        <span className="flex items-baseline gap-1.5">
+                            <span className="text-[19px] font-extrabold">Idena Social</span>
+                            {/* Under 360px wide it would crowd Terms of Service. */}
+                            <span className="hidden text-[13px] text-ink-muted min-[360px]:inline">v{__APP_VERSION__}</span>
+                        </span>
                     </Link>
                     <a className="ml-auto flex items-center gap-1.5 text-[13px]/4 text-ink-muted hover:underline" href={termsOfServiceUrl} target="_blank" rel="noopener noreferrer">
                         <DocumentIcon className="size-4 flex-none" />

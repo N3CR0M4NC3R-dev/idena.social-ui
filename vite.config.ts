@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -45,8 +46,14 @@ const contentSecurityPolicyPlugin = (): Plugin => ({
     },
 });
 
+// The app's version, shown next to its title.
+const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+
 export default defineConfig({
     plugins: [react(), tailwindcss(), contentSecurityPolicyPlugin()],
+    define: {
+        __APP_VERSION__: JSON.stringify(version),
+    },
     build: {
         chunkSizeWarningLimit: 1000,
     },

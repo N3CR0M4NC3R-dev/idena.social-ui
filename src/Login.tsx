@@ -3,26 +3,12 @@ import { useLocation } from 'react-router';
 import { useAppContext } from './AppContext';
 import PageHeaderComponent from './components/PageHeaderComponent';
 import AccountComponent from './components/AccountComponent';
+import CheckboxRowComponent from './components/CheckboxRowComponent';
+import ModalCreateAccountComponent from './components/ModalCreateAccountComponent';
 import { getRpcClient } from './logic/asyncUtils';
 import { clearBlocksCapturedRange } from './logic/blocksCapturedStore';
 import { setUnlockedKey, wrapPrivateKey } from './logic/keyVault';
 import { checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, isLoginAddress, normalizeUrl, persistAddressSession, persistKeySession, persistNodeSession, readLoginPrefill } from './logic/session';
-
-const checkboxClassName = 'col-start-1 row-start-1 cursor-pointer appearance-none rounded border-2 border-line-strong bg-transparent checked:bg-btn focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:border-line disabled:bg-surface disabled:checked:bg-surface forced-colors:appearance-auto';
-
-function CheckboxRow({ id, label, checked, disabled, onChange, describedBy }: { id: string, label: string, checked: boolean, disabled?: boolean, onChange: (checked: boolean) => void, describedBy?: string }) {
-    return (
-        <div className="flex flex-row items-center gap-3 py-1">
-            <div className="group grid size-5 flex-none grid-cols-1">
-                <input id={id} type="checkbox" checked={checked} disabled={disabled} aria-describedby={describedBy} className={checkboxClassName} onChange={() => onChange(!checked)} />
-                <svg viewBox="0 0 14 14" fill="none" aria-hidden="true" className="pointer-events-none col-start-1 row-start-1 size-3.5 self-center justify-self-center stroke-btn-ink group-has-disabled:stroke-ink/25">
-                    <path d="M3 8L6 11L11 3.5" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="opacity-0 group-has-checked:opacity-100" />
-                </svg>
-            </div>
-            <label htmlFor={id} className="flex-1 cursor-pointer text-[15px]/5">{label}</label>
-        </div>
-    );
-}
 
 function AdvancedSettings({ id, open, onToggle, children }: { id: string, open: boolean, onToggle: () => void, children: React.ReactNode }) {
     return (<>
@@ -45,9 +31,9 @@ const getReturnPath = (state: unknown) => {
 type LoginTab = 'key' | 'node' | 'address';
 
 const LOGIN_TABS: { id: LoginTab, label: string }[] = [
-    { id: 'address', label: 'Address' },
-    { id: 'node', label: 'Own node' },
     { id: 'key', label: 'Private key' },
+    { id: 'node', label: 'Own node' },
+    { id: 'address', label: 'Address' },
 ];
 
 const NODE_URL_ERROR = 'Enter the node\'s URL, starting with https:// or http://.';
@@ -72,7 +58,7 @@ function Login() {
     } = useAppContext();
 
     const [prefill] = useState(readLoginPrefill);
-    const [tab, setTab] = useState<LoginTab>('address');
+    const [tab, setTab] = useState<LoginTab>('key');
 
     // Ticked, the session is saved in this browser; otherwise it's kept for this tab only. One choice for both tabs.
     const [stayLoggedIn, setStayLoggedIn] = useState(prefill.stayLoggedIn);
@@ -97,6 +83,9 @@ function Login() {
     const [addressError, setAddressError] = useState('');
 
     const [busy, setBusy] = useState<'' | 'key' | 'node' | 'address'>('');
+
+    // Creating an account, in a modal: closing it leaves you here, on the "Private key" tab, to log in with it.
+    const [creatingAccount, setCreatingAccount] = useState(false);
 
     const browseUrl = normalizeUrl(inputBrowseUrl);
     const browseNode = browseUrl ? { nodeUrl: browseUrl, nodeKey: inputBrowseKey.trim() } : undefined;
@@ -257,7 +246,9 @@ function Login() {
             ))}
         </div>
         {tab === 'key' ? <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-key" className="flex flex-col gap-3 border-b border-line px-4 py-4">
-            <p className="text-[15px]/5">No account? Get one at <a className="text-link hover:underline" href="https://app.idena.io" target="_blank" rel="noopener noreferrer">app.idena.io</a></p>
+            <div>
+                <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={!!busy} onClick={() => setCreatingAccount(true)}>Create account</button>
+            </div>
             <p className="text-[13px] text-ink-muted">Your private key, exported with a password from the Idena app. This browser signs your transactions and sends them through the node set under Advanced Settings, which the app also browses with. Media in posts are limited to 5 KB.</p>
             <form className="flex flex-col gap-3" onSubmit={(e) => {
                 e.preventDefault();
@@ -272,7 +263,7 @@ function Login() {
                     <input type="password" className="form-field text-[15px]" autoComplete="current-password" disabled={!!busy} value={password} onChange={(e) => setPassword(e.target.value)} />
                 </label>
                 <div className="flex flex-col gap-1">
-                    <CheckboxRow id="stayLoggedInKey" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInKeyNote" />
+                    <CheckboxRowComponent id="stayLoggedInKey" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInKeyNote" />
                     <p id="stayLoggedInKeyNote" className="pl-8 text-[13px] text-ink-muted">Saves your key in this browser until you log out, encrypted with your password, which you enter when you come back. Only do this on your own device, with an account holding small amounts of iDNA. Otherwise, you're logged out when you close this tab.</p>
                 </div>
                 <div className="flex flex-col gap-3">
@@ -302,7 +293,7 @@ function Login() {
                     <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputNodeKey} onChange={(e) => setInputNodeKey(e.target.value)} />
                 </label>
                 <div className="flex flex-col gap-1">
-                    <CheckboxRow id="stayLoggedInNode" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInNodeNote" />
+                    <CheckboxRowComponent id="stayLoggedInNode" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInNodeNote" />
                     <p id="stayLoggedInNodeNote" className="pl-8 text-[13px] text-ink-muted">Saves your node's URL and API key in this browser until you log out. Otherwise, you're logged out when you close this tab.</p>
                 </div>
                 {nodeError && <p className="text-[13px] text-danger">{nodeError}</p>}
@@ -311,7 +302,6 @@ function Login() {
                 </div>
             </form>
         </section> : <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-address" className="flex flex-col gap-3 border-b border-line px-4 py-4">
-            <p className="text-[15px]/5">No account? Get one at <a className="text-link hover:underline" href="https://app.idena.io" target="_blank" rel="noopener noreferrer">app.idena.io</a></p>
             <p className="text-[13px] text-ink-muted">Your address, without your key. The app browses with the node set under Advanced Settings, and each transaction opens in a new tab in the Idena Web App set there, for you to sign. Allow pop-ups for this site. Messages aren't available, as they need your private key, and media in posts are limited to 5 KB.</p>
             <form className="flex flex-col gap-3" onSubmit={(e) => {
                 e.preventDefault();
@@ -322,7 +312,7 @@ function Login() {
                     <input className="form-field text-[15px]" placeholder="0x…" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputAddress} onChange={(e) => setInputAddress(e.target.value)} />
                 </label>
                 <div className="flex flex-col gap-1">
-                    <CheckboxRow id="stayLoggedInAddress" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInAddressNote" />
+                    <CheckboxRowComponent id="stayLoggedInAddress" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInAddressNote" />
                     <p id="stayLoggedInAddressNote" className="pl-8 text-[13px] text-ink-muted">Saves your address and settings in this browser until you log out. Otherwise, you're logged out when you close this tab.</p>
                 </div>
                 <div className="flex flex-col gap-3">
@@ -346,6 +336,7 @@ function Login() {
                 </div>
             </form>
         </section>}
+        {creatingAccount && <ModalCreateAccountComponent onClose={() => setCreatingAccount(false)} />}
     </>);
 }
 
