@@ -189,7 +189,7 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
                             <input id="createAccountEncryptedKey" className="form-field text-[15px]" readOnly autoComplete="off" spellCheck={false} value={encryptedPrivateKey} onFocus={(e) => e.target.select()} />
                         </div>
                         <div className="flex flex-col">
-                            <CheckboxRowComponent id="createAccountNoRecovery" label="I understand that Idena cannot recover the private key for me." checked={understandNoRecovery} onChange={setUnderstandNoRecovery} />
+                            <CheckboxRowComponent id="createAccountNoRecovery" label="I understand that Idena Social cannot recover the private key for me." checked={understandNoRecovery} onChange={setUnderstandNoRecovery} />
                             <CheckboxRowComponent id="createAccountBackupRisk" label="I understand the risk of compromising my private key backup." checked={understandBackupRisk} onChange={setUnderstandBackupRisk} />
                         </div>
                         {errorMessage}
