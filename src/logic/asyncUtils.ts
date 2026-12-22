@@ -762,23 +762,29 @@ export const readProfileMapWithRpc = async (rpcClient: RpcClient, map: string, a
     (await tryReadProfileMapWithRpc(rpcClient, map, address)) ?? '';
 
 // A part that couldn't be read is undefined, so that the poster lookup keeps what it knew before (completePoster).
-export const getProfileWithRpc = async (rpcClient: RpcClient, address: string) => {
+export const getProfileTextWithRpc = async (rpcClient: RpcClient, address: string) => {
     const [ name, bio, pictureUrl ] = await Promise.all([
         tryReadProfileMapWithRpc(rpcClient, 'a:', address),
         tryReadProfileMapWithRpc(rpcClient, 'b:', address),
         tryReadProfileMapWithRpc(rpcClient, 'p:', address),
     ]);
-    // A banned account's picture isn't downloaded: null, as for no picture. After the ban, the poster TTL fetches it.
-    const picture = isAddressBanned(address) ? null
-        : pictureUrl === undefined ? undefined
-            : await getProfilePictureWithRpc(rpcClient, pictureUrl, address);
 
     return {
         // Tested apart: the regex would accept the string "undefined".
         name: name === undefined ? undefined : PROFILE_NAME_REGEX.test(name) ? name : '',
         bio: bio === undefined ? undefined : cleanBio(bio),
-        picture,
+        pictureUrl,
     };
+};
+
+export const getProfileWithRpc = async (rpcClient: RpcClient, address: string) => {
+    const { name, bio, pictureUrl } = await getProfileTextWithRpc(rpcClient, address);
+    // A banned account's picture isn't downloaded: null, as for no picture. After the ban, the poster TTL fetches it.
+    const picture = isAddressBanned(address) ? null
+        : pictureUrl === undefined ? undefined
+            : await getProfilePictureWithRpc(rpcClient, pictureUrl, address);
+
+    return { name, bio, picture };
 };
 
 // The idena-profile apps store a still WebP of 256x256 at most 32 KB and refuse to show a larger one. Returns null

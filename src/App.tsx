@@ -12,7 +12,7 @@ import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
-import { defaultProfileActivity, discussPrefix, messagePrefix, modalClassNames, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type LongVideoHosting, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
+import { defaultProfileActivity, discussPrefix, messagePrefix, modalClassNames, termsOfServiceUrl, thisChannelId, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type LongVideoHosting, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
 import { AppContext, type AppContextValue } from './AppContext';
 import ModalLikesTipsComponent from './components/ModalLikesTipsComponent';
 import ModalSendTipComponent from './components/ModalSendTipComponent';
@@ -71,7 +71,6 @@ const {
 } = contractMethods;
 const messageMethods: string[] = [sendMessageMethod, sendPublicMessageMethod];
 const validatedStates = ['Newbie', 'Verified', 'Human'];
-const thisChannelId = '';
 const defaultAd = {
     title: 'IDENA: Proof-of-Person blockchain',
     desc: 'Coordination of individuals',

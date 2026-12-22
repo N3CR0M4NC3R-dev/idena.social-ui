@@ -1,10 +1,10 @@
 {
 	"name": "idena.social-ui",
-	"version": "17.2.0",
+	"version": "17.3.0",
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
-		"build": "tsc -b && vite build",
+		"build": "tsc -b && vite build && vite build --config vite.linkPreview.config.ts",
 		"lint": "eslint .",
 		"preview": "vite preview",
 		"lint:fix": "eslint --fix .",

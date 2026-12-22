@@ -43,7 +43,12 @@ export type LongVideoList = {
     // 'poster': only the poster's node keeps the pieces (added to IPFS for free, without storeToIpfs), so the video
     // plays while that node is online. Absent: stored with storeToIpfs, so nodes across the network keep copies.
     hosted?: 'poster',
+    // One of the video's frames, a JPEG in base64 (longVideoThumbnail.ts). Read with getThumbnail.
+    thumbnail?: string,
 };
+
+// The part of the list known once the video is converted, before its pieces are stored.
+export type LongVideoDetails = Pick<LongVideoList, 'codecs' | 'duration' | 'index' | 'thumbnail'>;
 
 // A long video's list, and piece 1 without the list: the start of the whole video.
 export type LongVideo = { list: LongVideoList, head: Uint8Array };
@@ -161,7 +166,7 @@ export const PLACEHOLDER_CID = `bafybei${'a'.repeat(CID_LENGTH - 7)}`;
 
 // The list of a cut video whose other pieces were stored as [cids], in order. (The few bytes [hostedByPoster] adds fit
 // in the room cutLongVideo leaves.)
-export const buildLongVideoList = (cut: LongVideoCut, details: Pick<LongVideoList, 'codecs' | 'duration' | 'index'>, cids: string[], hostedByPoster = false): LongVideoList => ({
+export const buildLongVideoList = (cut: LongVideoCut, details: LongVideoDetails, cids: string[], hostedByPoster = false): LongVideoList => ({
     v: 1,
     ...(hostedByPoster ? { hosted: 'poster' as const } : {}),
     ...details,
@@ -198,7 +203,7 @@ const splitEvery = (bytes: Uint8Array, size: number) => {
 
 // Cuts a fragmented MP4 ([bytes]) into pieces: piece 1 holds as many whole fragments as fit along with the list, which
 // is sized with placeholder CIDs of a real CID's length. Null when [bytes] isn't a fragmented MP4.
-export const cutLongVideo = (bytes: Uint8Array, details: Pick<LongVideoList, 'codecs' | 'duration' | 'index'>, pieceBytes = LONG_VIDEO_PIECE_BYTES): LongVideoCut | null => {
+export const cutLongVideo = (bytes: Uint8Array, details: LongVideoDetails, pieceBytes = LONG_VIDEO_PIECE_BYTES): LongVideoCut | null => {
     if (readAscii(bytes, 4, 4) !== 'ftyp') return null;
 
     const boxes = readTopBoxes(bytes);
@@ -248,5 +253,12 @@ export const findFragmentOffset = (list: LongVideoList, time: number) => {
 
     return list.index[low][1];
 };
+
+// A list's thumbnail, in base64; undefined for none, or for anything but a JPEG (which starts with FF D8 FF). A bad one
+// doesn't make the list invalid: the video still plays.
+export const getThumbnail = ({ thumbnail }: LongVideoList) =>
+    typeof thumbnail === 'string' && /^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(thumbnail) ? thumbnail : undefined;
+
+export const toThumbnailUrl = (thumbnail: string) => `data:image/jpeg;base64,${thumbnail}`;
 
 export const getLongVideoMimeType = (list: LongVideoList) => `video/mp4; codecs="${list.codecs}"`;

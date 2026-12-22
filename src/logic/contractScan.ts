@@ -20,6 +20,22 @@ type Continued = true | 'unavailable' | 'already-captured';
 
 const isLaterId = (id: string, than: string) => BigInt(id) > BigInt(than);
 
+// Where a post belongs: the feed, a topic, or a discussion (then with its post's id). Undefined for a post the app
+// doesn't show: in another app's channel, or breaking a rule.
+export const readPostPlace = (postId: string, channelId: string, replyToPostId: string, thisChannelId: string, discussPrefix: string): { discussionPostId?: string } | undefined => {
+    const discussionPostId = channelId.startsWith(discussPrefix) ? channelId.slice(discussPrefix.length) : undefined;
+    const isDiscussionComment = discussionPostId !== undefined && /^[1-9]\d{0,18}$/.test(discussionPostId);
+    const isTopicPost = !!getTopicFromChannelId(channelId);
+
+    if (channelId !== thisChannelId && !isDiscussionComment && !isTopicPost) return;
+    if (isTopicPost && replyToPostId) return;
+
+    // Ids grow: a reply or comment comes after what it answers.
+    if ((replyToPostId && !isLaterId(postId, replyToPostId)) || (isDiscussionComment && !isLaterId(postId, discussionPostId))) return;
+
+    return isDiscussionComment ? { discussionPostId } : {};
+};
+
 // Without payloadArgs (hidden or deleted when scanned), the post keeps payloadPending until it shows.
 export const getNewPost = async (
     transaction: EventTransaction,
@@ -43,22 +59,14 @@ export const getNewPost = async (
         return { continued: 'already-captured' };
     }
 
-    const discussionPostId = channelId.startsWith(discussPrefix) ? channelId.slice(discussPrefix.length) : undefined;
-    const isDiscussionComment = discussionPostId !== undefined && /^[1-9]\d{0,18}$/.test(discussionPostId);
-    const isTopicPost = !!getTopicFromChannelId(channelId);
+    const place = readPostPlace(postId, channelId, replyToPostId, thisChannelId, discussPrefix);
 
-    if (channelId !== thisChannelId && !isDiscussionComment && !isTopicPost) {
+    if (!place) {
         return { continued: true };
     }
 
-    if (isTopicPost && replyToPostId) {
-        return { continued: true };
-    }
-
-    // Ids grow: a reply or comment comes after what it answers.
-    if ((replyToPostId && !isLaterId(postId, replyToPostId)) || (isDiscussionComment && !isLaterId(postId, discussionPostId!))) {
-        return { continued: true };
-    }
+    const { discussionPostId } = place;
+    const isDiscussionComment = discussionPostId !== undefined;
 
     if (payloadUnavailable) {
         return { continued: 'unavailable' };
@@ -77,7 +85,7 @@ export const getNewPost = async (
         poster,
         posterDetails_atTimeOfPost: readIdentityDetails(findIdentityEvent(events, poster)),
         channelId,
-        channelPostId: isDiscussionComment ? discussionPostId! : '',
+        channelPostId: discussionPostId ?? '',
         txHash,
         replyToPostId,
         postLevel: isDiscussionComment ? 'Comment' : replyToPostId ? 'Reply' : 'Post',

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { MouseEventLocal } from '../App.exports';
+import { getThumbnailUrl } from '../logic/longVideoThumbnail';
 import { getMediaKind } from '../logic/media';
 import { useObjectUrl } from '../logic/objectUrls';
 import { useLongVideo } from '../logic/useLongVideo';
@@ -52,6 +53,7 @@ function MediaComponent(props: MediaComponentProps) {
             <video
                 className={`${className} bg-black`}
                 src={objectUrl}
+                poster={getThumbnailUrl(file)}
                 controls
                 playsInline
                 preload="metadata"

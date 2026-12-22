@@ -72,6 +72,10 @@ A public message that's hidden, or sent by a banned account (before or during th
 - **Activity** lists nothing for hidden posts, replies and comments, or for anything in a removed thread. Likes and tips from banned accounts still show, with the "Banned" label.
 - **If your own account is banned,** your profile shows the banner, and the composers warn you before you pay a fee: "Your account is banned until epoch 182: your posts won't be shown on idena.social." The posting contract can't stop the post from being sent, but this app won't show it.
 
+#### Link previews
+
+A link to a hidden post, or to a banned account or its posts, shows the site's own preview when it's shared, with no name, text or picture. So does any link while the moderation contract can't be read. idena.social checks again within 10 minutes, but apps such as X and Facebook keep previews they've already made for as long as they choose.
+
 ### Reporting
 
 Anyone the contract hasn't banned can report an account or a post. A reason is required.

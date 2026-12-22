@@ -1,4 +1,4 @@
-import { buildFirstPiece, buildLongVideoList, cutLongVideo, findFragmentOffset, getPieceRanges, PLACEHOLDER_CID, readLongVideo, type LongVideoList } from './longVideo';
+import { buildFirstPiece, buildLongVideoList, cutLongVideo, findFragmentOffset, getPieceRanges, getThumbnail, PLACEHOLDER_CID, readLongVideo, type LongVideoList } from './longVideo';
 
 // A box: its size, its type, then [contentLength] bytes counting up (so that cuts in the wrong place show).
 const box = (type: string, contentLength: number) => {
@@ -128,6 +128,43 @@ describe('readLongVideo', () => {
         expect(tampered((copy) => copy.codecs = 'avc1"; x=1')).toBeNull();
         expect(tampered((copy) => (copy as { v: number }).v = 2)).toBeNull();
         expect(tampered((copy) => (copy as { hosted?: string }).hosted = 'elsewhere')).toBeNull();
+    });
+});
+
+describe('thumbnails', () => {
+    const jpeg = (length: number) => btoa(String.fromCharCode(0xff, 0xd8, 0xff, ...Array.from({ length: length - 3 }, (_, index) => index % 256)));
+
+    it('go in piece 1 with the list, which still fits, and take nothing from the video', () => {
+        const { bytes, index } = fragmentedMp4(20, 5_000);
+        const thumbnail = jpeg(20_000);
+        const withThumbnail = { ...details(index), thumbnail };
+        const cut = cutLongVideo(bytes, withThumbnail, 60_000)!;
+        const list = buildLongVideoList(cut, withThumbnail, cut.rest.map((_, number) => fakeCid(number)), true);
+        const piece1 = buildFirstPiece(cut.head, list);
+
+        expect(piece1.length).toBeLessThanOrEqual(60_000);
+        expect(concat([cut.head, ...cut.rest])).toEqual(bytes);
+
+        const read = readLongVideo(piece1)!;
+        expect(read.head).toEqual(cut.head);
+        expect(getThumbnail(read.list)).toBe(thumbnail);
+    });
+
+    it.each([
+        ['a video without one', undefined],
+        ['another kind of picture', btoa('\x89PNG\r\n\x1a\n....')],
+        ['a url', 'https://example.com/a.jpg'],
+        ['a quote that could end an attribute', '/9j/AAAA" onerror="alert(1)'],
+        ['a list instead of text', ['/9j/AAAA']],
+    ])('are left out for %s, and the video still plays', (_, thumbnail) => {
+        const { bytes, index } = fragmentedMp4(10, 20_000);
+        const cut = cutLongVideo(bytes, details(index), 50_000)!;
+        const list = { ...buildLongVideoList(cut, details(index), cut.rest.map((__, number) => fakeCid(number))), thumbnail } as LongVideoList;
+
+        const read = readLongVideo(buildFirstPiece(cut.head, list));
+
+        expect(read).not.toBeNull();
+        expect(getThumbnail(read!.list)).toBeUndefined();
     });
 });
 

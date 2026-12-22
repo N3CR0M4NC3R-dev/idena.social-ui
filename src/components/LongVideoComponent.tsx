@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAppContext } from '../AppContext';
-import type { LongVideo } from '../logic/longVideo';
+import { getThumbnail, toThumbnailUrl, type LongVideo } from '../logic/longVideo';
 import { canStreamLongVideo, fetchWholeLongVideo, getIpfsFetchPiece, LongVideoStream } from '../logic/longVideoPlayer';
 import { useObjectUrl } from '../logic/objectUrls';
 import LongVideoHostingLinksComponent from './LongVideoHostingLinksComponent';
@@ -91,6 +91,9 @@ function LongVideoComponent(props: LongVideoComponentProps) {
         loadWholeVideo();
     };
 
+    const thumbnail = getThumbnail(longVideo.list);
+    const poster = thumbnail && toThumbnailUrl(thumbnail);
+
     if (unplayable) {
         return <p className="text-[13px] text-ink-muted">This browser cannot play this video.</p>;
     }
@@ -110,6 +113,7 @@ function LongVideoComponent(props: LongVideoComponentProps) {
             <video
                 ref={videoRef}
                 className={`${className} bg-black`}
+                poster={poster}
                 controls
                 playsInline
                 preload="metadata"
@@ -126,6 +130,7 @@ function LongVideoComponent(props: LongVideoComponentProps) {
             ref={videoRef}
             className={`${className} bg-black`}
             src={singleUrl}
+            poster={poster}
             controls
             playsInline
             preload="metadata"

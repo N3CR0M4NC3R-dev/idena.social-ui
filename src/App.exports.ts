@@ -39,6 +39,8 @@ export type Conversation = { participants: string[], messages: string[], kind: M
 // contract: lowercase; missing from the RPC scan's listing, which reads it from the receipt.
 export type PostFinderTransaction = { txHash: string, timestamp: number, blockHeight?: number, contract?: string };
 
+// The channel of the app's own posts: none.
+export const thisChannelId = '';
 export const discussPrefix = 'discuss:';
 export const messagePrefix = 'message:';
 export const zeroAddress = '0x0000000000000000000000000000000000000000';

@@ -3,7 +3,8 @@
 // a long video is picked. Its details (place, camera, date) aren't copied: tags are left out, and the boxes they sit in
 // aren't written.
 
-import { cutLongVideo, LONG_VIDEO_PIECE_BYTES, MAX_LONG_VIDEO_PIECES, type LongVideoCut, type LongVideoList } from './longVideo';
+import { cutLongVideo, LONG_VIDEO_PIECE_BYTES, MAX_LONG_VIDEO_PIECES, toThumbnailUrl, type LongVideoCut, type LongVideoDetails } from './longVideo';
+import { makeLongVideoThumbnail, setThumbnailUrl } from './longVideoThumbnail';
 
 export type LongVideoQualityId = '360p' | '480p' | '720p' | 'original';
 
@@ -32,7 +33,7 @@ export type VideoDetails = { duration: number, width: number, height: number, fr
 export type PreparedLongVideo = {
     file: File,
     cut: LongVideoCut,
-    details: Pick<LongVideoList, 'codecs' | 'duration' | 'index'>,
+    details: LongVideoDetails,
     stored: string[],
     // Kept only on the poster's node (added to IPFS for free), rather than stored with storeToIpfs (paid).
     hostedByPoster: boolean,
@@ -165,7 +166,12 @@ export const prepareLongVideo = async (
 
         if (!codecs || !duration) return { error: 'The converted video cannot be read.' };
 
-        const prepared = { codecs, duration, index };
+        // Only a video posted in pieces has a list to keep it in.
+        const thumbnail = bytes.length > LONG_VIDEO_PIECE_BYTES ? await makeLongVideoThumbnail(bytes, duration) : undefined;
+
+        if (signal.aborted) return { error: 'Canceled.' };
+
+        const prepared: LongVideoDetails = { codecs, duration, index, ...(thumbnail && { thumbnail }) };
         const cut = cutLongVideo(bytes, prepared);
 
         if (!cut) return { error: 'The converted video cannot be cut into pieces.' };
@@ -173,7 +179,10 @@ export const prepareLongVideo = async (
             return { error: `At this quality the video is ${Math.ceil(bytes.length / 1_000_000)} MB, more than ${MAX_LONG_VIDEO_PIECES + 1} pieces. Choose a lower quality or a shorter video.` };
         }
 
-        return { file: new File([bytes], file.name.replace(/\.[^.]*$/, '') + '.mp4', { type: 'video/mp4' }), cut, details: prepared, stored: [] };
+        const converted = new File([bytes], file.name.replace(/\.[^.]*$/, '') + '.mp4', { type: 'video/mp4' });
+        if (thumbnail) setThumbnailUrl(converted, toThumbnailUrl(thumbnail));
+
+        return { file: converted, cut, details: prepared, stored: [] };
     } catch (error) {
         if (signal.aborted || error instanceof mb.ConversionCanceledError) return { error: 'Canceled.' };
         console.error(error);
