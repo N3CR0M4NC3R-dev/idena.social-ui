@@ -1,4 +1,6 @@
-import { filterTransactionsByCutoffTimestamp, getContractAt, getNextContract } from './utils';
+import { filterTransactionsByCutoffTimestamp, getContractAt, getNextContract, getMaxPostMedia } from './utils';
+import type { PreparedLongVideo } from './longVideoPrepare';
+import { MAX_POST_MEDIA_ITEMS } from './media';
 
 describe('contracts', () => {
     // Newest first, as App lists them.
@@ -28,5 +30,21 @@ describe('contracts', () => {
 
         expect(filterTransactionsByCutoffTimestamp('b', transactions, cutoffs)).toEqual([{ txHash: '0x1', timestamp: 150 }]);
         expect(filterTransactionsByCutoffTimestamp('c', transactions, cutoffs)).toEqual(transactions);
+    });
+});
+
+describe('getMaxPostMedia', () => {
+    const picture = { file: new File([], 'a.png', { type: 'image/png' }) };
+    const longVideo = { file: new File([], 'a.mp4', { type: 'video/mp4' }), longVideo: {} as PreparedLongVideo };
+
+    it('is one for a post with a long video, also once its pieces are stored', () => {
+        expect(getMaxPostMedia([longVideo])).toBe(1);
+        expect(getMaxPostMedia([{ ...longVideo, ipfsUrl: 'ipfs://cid' }])).toBe(1);
+    });
+
+    it('is the usual maximum otherwise', () => {
+        expect(getMaxPostMedia()).toBe(MAX_POST_MEDIA_ITEMS);
+        expect(getMaxPostMedia([])).toBe(MAX_POST_MEDIA_ITEMS);
+        expect(getMaxPostMedia([picture])).toBe(MAX_POST_MEDIA_ITEMS);
     });
 });

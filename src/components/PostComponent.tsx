@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useReducer, type FocusEventHandler, type ReactNode } from 'react';
-import { getChildPostIds, getPostMediaItems, hasRetryablePostMediaError, isPostMediaPending, isPostTextPending, type Post } from '../logic/asyncUtils';
+import { getChildPostIds, getPostMediaItems, hasPostVideoError, hasRetryablePostMediaError, isPostMediaPending, isPostTextPending, type Post } from '../logic/asyncUtils';
 import * as preV7 from '../logic/preV7';
 import MediaGalleryComponent from './MediaGalleryComponent';
 import MediaRetryButtonComponent from './MediaRetryButtonComponent';
-import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMessageLines, getProfilePic, getShortDisplayTipAmount, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
+import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMaxPostMedia, getMessageLines, getProfilePic, getShortDisplayTipAmount, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
 import { countPostMediaNotShown, MAX_POST_MEDIA_ITEMS } from '../logic/media';
 import { discussPrefix, initDomSettings, initPostOutletDomSettings, initProfileRepliesDomSettings, SET_NEW_POSTS_ADDED_DELAY, showNeedsProofNotice, type MouseEventLocal, type PostDomSettings } from '../App.exports';
 import { useAppContext } from '../AppContext';
@@ -19,6 +19,7 @@ import { createPostDisplayResolverFromRefs } from '../logic/postDisplay';
 import OwnBanNoticeComponent from './OwnBanNoticeComponent';
 import PostMenuComponent from './PostMenuComponent';
 import PendingPostContentComponent from './PendingPostContentComponent';
+import { getStoringVideoText } from '../logic/storePacing';
 
 const avatarClassName = 'flex-none cursor-pointer rounded-full bg-surface object-cover hover:opacity-85';
 const actionButtonClassName = 'inline-flex size-[34px] flex-none cursor-pointer items-center justify-center rounded-full';
@@ -60,6 +61,7 @@ function PostComponent(props: PostComponentProps) {
         getPostLikes,
         isPostLikedByYou,
         submittingPost,
+        storingPostMedia,
         submittingLike,
         submittingTip,
         browserStateHistoryRef,
@@ -406,6 +408,9 @@ function PostComponent(props: PostComponentProps) {
         }
 
         const mediaItems = getPostMediaItems(mediaPost);
+        // A viewer logged in with their own node can keep a copy of a long video posted without network storage (see
+        // ModalLongVideoKeepCopyComponent). The poster's node keeps its pieces already.
+        const canKeepCopy = sessionVerified && loginMethod === 'rpc' && mediaPost.poster !== postersAddress.toLowerCase();
         // Not for a revealed hidden post: a retry caches the post, and hidden content is never cached.
         const retryable = hasRetryablePostMediaError(mediaPost) && !getPostHiddenStatus(mediaPost);
         const notShownCount = countPostMediaNotShown(mediaPost.media ?? '');
@@ -413,11 +418,14 @@ function PostComponent(props: PostComponentProps) {
         return mediaItems.length > 0 && <div className={`${wrapperClassName} ${retryable ? 'flex flex-wrap items-center gap-x-3 gap-y-2' : ''}`}>
             <MediaGalleryComponent
                 files={mediaItems.map((item) => item.file)}
+                cids={mediaItems.map((item) => item.cid)}
+                canKeepCopy={canKeepCopy}
                 singleClassName={mediaClassName}
                 gridClassName={gridClassName}
                 onExpandImage={(e, index) => handleExpandImageModal(e, mediaItems, index)}
             />
             {retryable && <MediaRetryButtonComponent onRetry={() => retryPostMediaHandler(mediaPost.postId)} />}
+            {hasPostVideoError(mediaPost) && <p className="mt-1 basis-full text-[13px] text-ink-muted">{`${mediaItems.length > 1 ? 'A video in this post' : 'This video'} could not be loaded. The node keeping it may be offline, so try again later.`}</p>}
             {notShownCount > 0 && <p className="mt-1 basis-full text-[13px] text-ink-muted">{`This post holds ${notShownCount} more media, not shown: up to ${MAX_POST_MEDIA_ITEMS} are shown per post.`}</p>}
         </div>;
     };
@@ -507,10 +515,10 @@ function PostComponent(props: PostComponentProps) {
                                 <ComposerToolbarComponent
                                     compact
                                     attachmentCount={postMediaAttachments.length}
-                                    maxAttachments={MAX_POST_MEDIA_ITEMS}
+                                    maxAttachments={getMaxPostMedia(postMediaAttachments)}
                                     onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${post.postId}`, 'post')}
                                     onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${post.postId}`)}
-                                    submitText={submittingPost === `${uniqueKey}-${post.postId}` ? '...' : 'Reply'}
+                                    submitText={storingPostMedia?.location === `${uniqueKey}-${post.postId}` ? getStoringVideoText(storingPostMedia) : submittingPost === `${uniqueKey}-${post.postId}` ? '...' : 'Reply'}
                                     onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}
                                     submitDisabled={inputPostDisabled || submitting}
                                 />
@@ -710,10 +718,10 @@ function PostComponent(props: PostComponentProps) {
                                                             <ComposerToolbarComponent
                                                                 compact
                                                                 attachmentCount={postMediaAttachments.length}
-                                                                maxAttachments={MAX_POST_MEDIA_ITEMS}
+                                                                maxAttachments={getMaxPostMedia(postMediaAttachments)}
                                                                 onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${replyPost.postId}`, 'post')}
                                                                 onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${replyPost.postId}`)}
-                                                                submitText={submittingPost === `${uniqueKey}-${replyPost.postId}` ? '...' : 'Reply'}
+                                                                submitText={storingPostMedia?.location === `${uniqueKey}-${replyPost.postId}` ? getStoringVideoText(storingPostMedia) : submittingPost === `${uniqueKey}-${replyPost.postId}` ? '...' : 'Reply'}
                                                                 onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${replyPost.postId}`, discussReplyToPostId, discussParentId)}
                                                                 submitDisabled={inputPostDisabled || submitting}
                                                             />

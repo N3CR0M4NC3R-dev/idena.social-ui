@@ -1,7 +1,10 @@
+import Decimal from 'decimal.js';
 import { StoreToIpfsAttachment } from 'idena-sdk-js-lite';
 import { estimateContractCall, makeCallTransaction, type RpcClient } from './asyncUtils';
 import { getMakePostTransactionPayload } from './utils';
-import { cidToBytes, estimatePostCost } from './postCost';
+import { cidToBytes, estimatePostCost, getMostNeeded } from './postCost';
+import { PLACEHOLDER_CID } from './longVideo';
+import type { PreparedLongVideo } from './longVideoPrepare';
 
 // CIDs of real idena.social media (mainnet)
 const rawCid = 'bafkreid2dh2cxo7bujvcz3xpctxtz27fm6v6zeq3aohwwvxgmaqv2juvou';
@@ -103,6 +106,58 @@ describe('estimatePostCost', () => {
         expect(cost.total.toString()).toBe('0.0005');
     });
 
+    const longVideo = (hostedByPoster: boolean): PreparedLongVideo => ({
+        file: new File([new Uint8Array(10)], 'video.mp4', { type: 'video/mp4' }),
+        cut: { head: new Uint8Array(100), rest: [new Uint8Array(900_000), new Uint8Array(5000)] },
+        details: { codecs: 'avc1.64001e, mp4a.40.2', duration: 60, index: [[0, 0]] },
+        stored: [],
+        hostedByPoster,
+    });
+    const videoAttachment = (hostedByPoster: boolean) => {
+        const prepared = longVideo(hostedByPoster);
+        return { file: prepared.file, longVideo: prepared };
+    };
+
+    it('estimates a store for each piece of a long video stored by the network, with the paced balance rule', async () => {
+        const { rpcClient, calls } = fakeNode();
+        const cost = await estimatePostCost(rpcClient, {
+            from, contract, method: 'makePost', text: 'hello', storeText: false,
+            attachments: [videoAttachment(false)],
+            storeMedia: true, replyToPostId: null, channelId: null,
+        });
+
+        // the two other pieces and piece 1 with its list: three sizes
+        expect(calls.filter((call) => call.method === 'bcn_estimateTx')).toHaveLength(3);
+        expect(cost.storeFees.map(String)).toEqual(['0.001', '0.001', '0.001']);
+        // (0.003 + 0.001) * 1.1, then the post's max fee
+        expect(cost.most.toString()).toBe('0.0054');
+
+        // storing media on IPFS or not is about other media
+        const without = await estimatePostCost(fakeNode().rpcClient, {
+            from, contract, method: 'makePost', text: 'hello', storeText: false,
+            attachments: [videoAttachment(false)],
+            storeMedia: false, replyToPostId: null, channelId: null,
+        });
+        expect(without.most.toString()).toBe('0.0054');
+    });
+
+    it('estimates no store for a long video kept on the poster\'s node, even without storing media on IPFS', async () => {
+        const { rpcClient, calls } = fakeNode();
+        const cost = await estimatePostCost(rpcClient, {
+            from, contract, method: 'makePost', text: 'hello', storeText: true,
+            attachments: [videoAttachment(true)],
+            storeMedia: false, replyToPostId: null, channelId: null,
+        });
+
+        // only the text is stored
+        expect(cost.storeFees.map(String)).toEqual(['0.001']);
+        const argument = JSON.parse(calls.find((call) => call.method === 'contract_estimateCall')!.params[0].args[0].value);
+        expect(argument.media).toEqual([`ipfs://${PLACEHOLDER_CID}`]);
+        expect(argument.mediaType).toEqual(['video/mp4']);
+        // the ordinary rule: twice the text's fee, then the post's max fee
+        expect(cost.most.toString()).toBe('0.003');
+    });
+
     it('fails with the contract\'s or the node\'s reason', async () => {
         const refused = fakeNode({ contract_estimateCall: { result: { success: false, error: 'some refusal' } } });
         await expect(estimatePostCost(refused.rpcClient, { from, contract, method: 'makePost', text: 'hi', storeText: false, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
@@ -181,5 +236,19 @@ describe('makeCallTransaction with RPC', () => {
         const { result } = send({ result: { success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 } }, { error: { message: 'insufficient funds' } });
 
         expect(await result).toEqual({ error: 'insufficient funds' });
+    });
+});
+
+describe('getMostNeeded', () => {
+    const fees = ['243', '243', '243', '16', '216', '0.18'].map((fee) => new Decimal(fee));
+    const postMaxFee = new Decimal('0.9');
+
+    it('sums every max fee for ordinary posts, as idena-desktop does', () => {
+        expect(getMostNeeded(fees, postMaxFee, new Decimal(0), false).toString()).toBe('1923.26');
+    });
+
+    it('needs the fees, one more of the largest and 10% room for a long video, whose pieces go a few at a time', () => {
+        // (961.18 + 243) * 1.1 + 0.9
+        expect(getMostNeeded(fees, postMaxFee, new Decimal(0), true).toString()).toBe('1325.498');
     });
 });

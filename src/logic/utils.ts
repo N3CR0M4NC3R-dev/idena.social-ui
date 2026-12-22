@@ -2,6 +2,7 @@ import Decimal from "decimal.js";
 import { CallContractAttachment, contractArgumentFormat, hexToUint8Array, privateKeyToPublicKey, publicKeyToAddress, toHexString, Transaction } from "idena-sdk-js-lite";
 import type { NotificationItem, PostFinderTransaction, PostMediaAttachment } from "../App.exports";
 import { type Post, type Poster } from "./asyncUtils";
+import { MAX_POST_MEDIA_ITEMS } from "./media";
 import { isAddressBanned } from "./moderation";
 
 export const likeEmoji = '❤️';
@@ -250,7 +251,8 @@ export async function getTextAndMediaForPost(postTextareaElement: HTMLTextAreaEl
     const mediaType: string[] = [];
 
     for (const attachment of postMediaAttachments) {
-        media.push(attachment.ipfsUrl ?? getBase64FromDataUrl(await fileToDataUrl(attachment.file)).base64Media);
+        // A video in pieces only goes as an IPFS url, set once its pieces are stored.
+        media.push(attachment.ipfsUrl ?? (attachment.longVideo ? '' : getBase64FromDataUrl(await fileToDataUrl(attachment.file)).base64Media));
         mediaType.push(attachment.file.type);
     }
 
@@ -272,9 +274,15 @@ export const withMovedMediaAttachment = (attachments: Record<string, PostMediaAt
     return { ...attachments, [attachmentId]: moved };
 };
 
-// The bytes of the media that would go inline (in the transaction) rather than as an IPFS url.
+export const hasLongVideo = (postMediaAttachments: PostMediaAttachment[] = []) => postMediaAttachments.some((attachment) => attachment.longVideo);
+
+// How many media a post takes: a long video is the only one in its post.
+export const getMaxPostMedia = (postMediaAttachments?: PostMediaAttachment[]) => hasLongVideo(postMediaAttachments) ? 1 : MAX_POST_MEDIA_ITEMS;
+
+// The bytes of the media that would go inline (in the transaction) rather than as an IPFS url. A long video is never
+// inline: it's on IPFS in pieces.
 export const getInlineMediaBytes = (postMediaAttachments: PostMediaAttachment[] = []) =>
-    postMediaAttachments.reduce((total, attachment) => total + (attachment.ipfsUrl ? 0 : attachment.file.size), 0);
+    postMediaAttachments.reduce((total, attachment) => total + (attachment.ipfsUrl || attachment.longVideo ? 0 : attachment.file.size), 0);
 
 // Contract v7 doesn't read the amount sent with a post or message, so they're sent with none: any minimum fee against
 // spam is the UI's to apply.

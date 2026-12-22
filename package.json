@@ -1,6 +1,6 @@
 {
 	"name": "idena.social-ui",
-	"version": "17.1.1",
+	"version": "17.2.0",
 	"type": "module",
 	"scripts": {
 		"dev": "vite",
@@ -24,6 +24,7 @@
 		"image-type": "^6.1.0",
 		"is-svg": "^6.1.0",
 		"js-sha3": "^0.9.3",
+		"mediabunny": "^1.66.8",
 		"react": "^19.2.0",
 		"react-dom": "^19.2.0",
 		"react-modal": "^3.16.3",

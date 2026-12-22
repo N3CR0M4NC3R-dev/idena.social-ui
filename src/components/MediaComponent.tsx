@@ -2,10 +2,15 @@ import { useState } from 'react';
 import type { MouseEventLocal } from '../App.exports';
 import { getMediaKind } from '../logic/media';
 import { useObjectUrl } from '../logic/objectUrls';
+import { useLongVideo } from '../logic/useLongVideo';
+import LongVideoComponent from './LongVideoComponent';
 import ObjectUrlImageComponent from './ObjectUrlImageComponent';
 
 type MediaComponentProps = {
     file: File,
+    // The file's IPFS CID, if known, and whether you can keep a copy of it (see MediaGalleryComponent).
+    cid?: string,
+    canKeepCopy?: boolean,
     className: string,
     onExpandImage?: (e: MouseEventLocal) => void,
 };
@@ -16,18 +21,26 @@ function MediaComponent(props: MediaComponentProps) {
 
     const {
         file,
+        cid,
+        canKeepCopy,
         className,
         onExpandImage,
     } = props;
 
     const kind = getMediaKind(file.type);
-    const objectUrl = useObjectUrl(kind === 'image' ? undefined : file);
+    // Piece 1 of a long video plays the whole video.
+    const longVideo = useLongVideo(kind === 'video' ? file : undefined);
+    const objectUrl = useObjectUrl(kind === 'image' || longVideo ? undefined : file);
 
     const [soundOnlyFile, setSoundOnlyFile] = useState<File>();
     const [unplayableFile, setUnplayableFile] = useState<File>();
 
     if (kind === 'image') {
         return <ObjectUrlImageComponent className={`${className} ${onExpandImage ? 'hover:cursor-pointer' : ''}`} file={file} onClick={onExpandImage} />;
+    }
+
+    if (longVideo) {
+        return <LongVideoComponent file={file} cid={cid} canKeepCopy={canKeepCopy} longVideo={longVideo} className={className} />;
     }
 
     if (unplayableFile === file) {

@@ -1,6 +1,6 @@
 import { createContext, useContext, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import type { MediaItem, Message, Post, Poster, PostTips, RpcClient, Tip } from './logic/asyncUtils';
-import type { BrowserStateHistorySettings, Conversation, ModerationRequest, MouseEventLocal, NotificationItem, PostMediaAttachment, ProfileActivity } from './App.exports';
+import type { BrowserStateHistorySettings, Conversation, LongVideoHosting, ModerationRequest, MouseEventLocal, NotificationItem, PostMediaAttachment, ProfileActivity } from './App.exports';
 import type { ModeratorRole } from './logic/moderation';
 import type { LoginMethod, NodeAccess } from './logic/session';
 import type { MessageKind } from './logic/messageFormat';
@@ -71,6 +71,7 @@ export type AppContextValue = {
     inputPostDisabled: boolean,
     submitting: boolean,
     submittingPost: string,
+    storingPostMedia?: { location: string, done: number, total: number, hostedByPoster?: boolean },
     submittingLike: string,
     submittingTip: string,
     submittingMessage: string,
@@ -95,6 +96,7 @@ export type AppContextValue = {
     handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => void,
     handleOpenRpcSendMessageModal: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string) => void,
     handleExpandImageModal: (e: MouseEventLocal, items: MediaItem[], index: number) => void,
+    handleOpenLongVideoHostingModal: (e: MouseEventLocal, modal: 'longVideoStore' | 'longVideoKeepCopy', video: LongVideoHosting) => void,
     handleSubmitPubkeyModal: (e: MouseEventLocal, address: string) => void,
     // The key private messages to an account are encrypted with: '' when it isn't found.
     lookUpPubkey: (address: string) => Promise<string>,

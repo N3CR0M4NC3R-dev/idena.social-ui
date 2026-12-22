@@ -9,11 +9,11 @@ import ObjectUrlImageComponent from './components/ObjectUrlImageComponent';
 import PageHeaderComponent from './components/PageHeaderComponent';
 import ComposerToolbarComponent from './components/ComposerToolbarComponent';
 import LoginPromptComponent from './components/LoginPromptComponent';
-import { MAX_POST_MEDIA_ITEMS } from './logic/media';
-import { getProfilePic, withMovedMediaAttachment, withoutMediaAttachment } from './logic/utils';
+import { getMaxPostMedia, getProfilePic, withMovedMediaAttachment, withoutMediaAttachment } from './logic/utils';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { getDisplayTopic, getTopicChannelId, getTopicFromChannelId, isValidTopicName } from './logic/topics';
 import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
+import { getStoringVideoText } from './logic/storePacing';
 import OwnBanNoticeComponent from './components/OwnBanNoticeComponent';
 
 // The home feed, or with a topic in the URL (/topics/:topic) the feed of that topic's posts.
@@ -38,6 +38,7 @@ function LatestPosts() {
         submitting,
         submitPostHandler,
         submittingPost,
+        storingPostMedia,
         browserStateHistoryRef,
         setBrowserStateHistorySettings,
         handleOpenAddMediaModal,
@@ -134,10 +135,10 @@ function LatestPosts() {
                 <div className="border-t border-line pt-2 mt-1">
                     <ComposerToolbarComponent
                         attachmentCount={mainPostMediaAttachments.length}
-                        maxAttachments={MAX_POST_MEDIA_ITEMS}
+                        maxAttachments={getMaxPostMedia(mainPostMediaAttachments)}
                         onAddImage={(e) => handleOpenAddMediaModal(e, composerLocation, 'post')}
                         onRemoveImage={(e) => removeMediaHandler(e, composerLocation)}
-                        submitText={submittingPost === composerLocation ? 'Posting...' : 'Post'}
+                        submitText={storingPostMedia?.location === composerLocation ? getStoringVideoText(storingPostMedia) : submittingPost === composerLocation ? 'Posting...' : 'Post'}
                         onSubmit={(e) => loginMethod === 'rpc' ? handleOpenRpcMakePostModal(e, composerLocation, undefined, composerChannelId) : submitPostHandler(composerLocation, undefined, composerChannelId)}
                         submitDisabled={inputPostDisabled || submitting}
                         hint="Your post will take time to display due to blockchain acceptance."

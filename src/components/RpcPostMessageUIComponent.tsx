@@ -6,6 +6,7 @@ type RpcPostMessageUIComponentProps = {
     setStoreTextIpfs: React.Dispatch<React.SetStateAction<boolean>>,
     storeMediaIpfs: boolean,
     setStoreMediaIpfs: React.Dispatch<React.SetStateAction<boolean>>,
+    hideStoreMedia?: boolean,
     localSubmitHandler: () => void,
     submitText: string,
     submitDisabled?: boolean,
@@ -20,6 +21,7 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
         setStoreTextIpfs,
         storeMediaIpfs,
         setStoreMediaIpfs,
+        hideStoreMedia,
         localSubmitHandler,
         submitText,
         submitDisabled,
@@ -54,7 +56,7 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
                     </svg>
                 </div>
             </div>
-            <div className="flex items-center gap-3 py-3">
+            {!hideStoreMedia && <div className="flex items-center gap-3 py-3">
                 <label htmlFor="mediaIpfs" className="min-w-0 flex-1 cursor-pointer">Store media on IPFS</label>
                 <div className="group grid size-5 flex-none grid-cols-1">
                     <input
@@ -71,7 +73,7 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
                         <path d="M3 7H11" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="opacity-0 group-has-indeterminate:opacity-100" />
                     </svg>
                 </div>
-            </div>
+            </div>}
             {children}
             <div className="mt-3 flex justify-end">
                 <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={submitDisabled} onClick={() => localSubmitHandler()}>{submitText}</button>

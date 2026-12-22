@@ -164,6 +164,21 @@ export const sendSignedTx = (rpcClient: RpcClient, from: string, unlockKey: Unlo
     return sendRaw(rpcClient, from, key, fields, next.nonce, next.epoch, maxFee);
 });
 
+// A max fee with as many bytes as any real one (1,000,000 iDNA), for transactions estimated before their max fee is known.
+const PROBE_MAX_FEE = new Decimal(1_000_000);
+
+// A transaction's fee, from bcn_estimateRawTx's look at it unsigned, as from `from` (the restricted node has no
+// bcn_estimateTx). The node counts the bytes of a signature as well. Not for contract calls, whose fee needs a dry run.
+export const estimateTxFee = async (rpcClient: RpcClient, from: string, fields: TxFields) => {
+    const { result, error } = await rpcClient('bcn_estimateRawTx', [buildTransaction(fields, 1, 0, PROBE_MAX_FEE).toHex(true), from], true);
+
+    if (error || result?.txFee === undefined || result?.txFee === null) {
+        throw new Error(getErrorMessage(error, NODE_NO_ANSWER));
+    }
+
+    return new Decimal(result.txFee);
+};
+
 type EstimateRawTxResult = { receipt?: CallReceipt };
 
 // The max fee for a call from bcn_estimateRawTx's dry run. Its receipt also gives the least gas limit the call runs

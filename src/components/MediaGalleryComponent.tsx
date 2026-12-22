@@ -6,6 +6,10 @@ import { CloseIcon, GripIcon } from './icons';
 
 type MediaGalleryComponentProps = {
     files: File[],
+    // Each file's IPFS CID, where it has one: a long video posted without network storage can then be stored on the
+    // network, and, for a viewer logged in with their own node who isn't the poster (canKeepCopy), kept on that node.
+    cids?: string[],
+    canKeepCopy?: boolean,
     // A lone picture or video keeps its own shape, sized by these classes.
     singleClassName: string,
     // Several pictures and videos share a 16:9 grid, sized by these classes.
@@ -37,6 +41,8 @@ function MediaGalleryComponent(props: MediaGalleryComponentProps) {
 
     const {
         files,
+        cids,
+        canKeepCopy,
         singleClassName,
         gridClassName,
         onExpandImage,
@@ -188,7 +194,7 @@ function MediaGalleryComponent(props: MediaGalleryComponentProps) {
     return (
         <div data-media-gallery className={`flex min-w-0 flex-col gap-2 ${drag ? '[&_audio]:pointer-events-none [&_video]:pointer-events-none' : ''}`} onDragStart={onReorder && ((e) => e.preventDefault())}>
             {single && <div {...single.itemProps} className={`relative w-fit max-w-full ${single.itemProps.className}`}>
-                <MediaComponent className={singleClassName} file={visualFiles[0].file} onExpandImage={expandHandler(visualFiles[0].index)} />
+                <MediaComponent className={singleClassName} file={visualFiles[0].file} cid={cids?.[visualFiles[0].index]} canKeepCopy={canKeepCopy} onExpandImage={expandHandler(visualFiles[0].index)} />
                 <div className="absolute top-1 left-1">{single.remove}</div>
             </div>}
             {gridLayout && <div className={`grid aspect-video gap-0.5 overflow-hidden rounded-2xl border border-line ${gridLayout.grid} ${gridClassName}`}>
@@ -197,7 +203,7 @@ function MediaGalleryComponent(props: MediaGalleryComponentProps) {
                     const { itemProps, grip, remove } = itemControls(index, place, visualFiles.length);
 
                     return <div key={place} {...itemProps} className={`relative min-h-0 min-w-0 ${gridLayout.cells[cellIndex]} ${itemProps.className}`}>
-                        <MediaComponent className={`block size-full ${file.name === ERROR_LOADING_MEDIA_FILE_NAME ? 'bg-surface object-contain' : 'object-cover'}`} file={file} onExpandImage={expandHandler(index)} />
+                        <MediaComponent className={`block size-full ${file.name === ERROR_LOADING_MEDIA_FILE_NAME ? 'bg-surface object-contain' : 'object-cover'}`} file={file} cid={cids?.[index]} canKeepCopy={canKeepCopy} onExpandImage={expandHandler(index)} />
                         {remove && <div className="absolute top-1 left-1">{remove}</div>}
                         {grip && <div className="absolute top-1 right-1">{grip}</div>}
                     </div>;

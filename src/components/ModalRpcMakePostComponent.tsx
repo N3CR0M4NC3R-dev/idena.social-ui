@@ -6,6 +6,8 @@ import type { PostCost } from '../logic/postCost';
 
 type ModalRpcMakePostComponentProps = {
     modalRpcMakePostRef: React.RefObject<{ location: string; replyToPostId?: string; channelId?: string; }>,
+    // The post holds a long video: where its pieces go was chosen in ModalLongVideoComponent, and it's the only media.
+    longVideo: boolean,
     estimatePostCostHandler: (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
     submitPostHandler: (location: string, replyToPostId?: string | undefined, channelId?: string | undefined, storeTextIpfs?: boolean | undefined, storeMediaIpfs?: boolean | undefined) => Promise<void>,
     postersAddress: string,
@@ -20,6 +22,7 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
 
     const {
         modalRpcMakePostRef,
+        longVideo,
         estimatePostCostHandler,
         submitPostHandler,
         postersAddress,
@@ -81,6 +84,7 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
                     setStoreTextIpfs={setStoreTextIpfs}
                     storeMediaIpfs={storeMediaIpfs}
                     setStoreMediaIpfs={setStoreMediaIpfs}
+                    hideStoreMedia={longVideo}
                     localSubmitHandler={localSubmitPostHandler}
                     submitText={'Post'}
                     submitDisabled={estimating || !!error || insufficient}

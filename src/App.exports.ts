@@ -1,12 +1,17 @@
 import type { MessageKind } from './logic/messageFormat';
 import type { Message, Post, Tip } from "./logic/asyncUtils";
 import type { ContractEvent, DeleteMarker, LikeAction } from "./logic/contract";
+import type { LongVideoList } from './logic/longVideo';
+import type { PreparedLongVideo } from './logic/longVideoPrepare';
 
 export type BrowserStateHistorySettings = { sortPostsBy: string, postDomSettings: PostDomSettingsCollection };
 export type PostDomSettingsCollection = Record<string, Record<string, PostDomSettings>>;
 export type PostDomSettings = { textOverflowHidden: boolean, repliesHidden: boolean, replyInputHidden: boolean, showMaxReplies?: number, discussReplyToPostId?: string };
 export type MouseEventLocal = React.MouseEvent<HTMLElement, MouseEvent>;
-export type PostMediaAttachment = { file: File; ipfsUrl?: string };
+// longVideo: a video posted in pieces (longVideo.ts); file is then the whole video, shown in the composer.
+// A long video posted without network storage (longVideo.ts): piece 1's CID and bytes, and its list of the others.
+export type LongVideoHosting = { firstCid: string, firstSize: number, list: LongVideoList };
+export type PostMediaAttachment = { file: File; ipfsUrl?: string; longVideo?: PreparedLongVideo };
 export type EventTransaction = {
     txHash: string;
     timestamp: number;

@@ -632,6 +632,14 @@ export const getPostMediaItems = (post?: Post): MediaItem[] => post?.mediaItems 
 export const hasRetryablePostMediaError = (post?: Post) =>
     getPostMediaItems(post).some((item) => !!item.cid && item.file.name === ERROR_LOADING_MEDIA_FILE_NAME);
 
+// A video among them, by the type its post gives: what didn't load can't tell. mediaItems are in splitPostMedia's order.
+export const hasPostVideoError = (post: Post) => {
+    const items = getPostMediaItems(post);
+
+    return splitPostMedia(post.media ?? '', post.mediaType).some(({ mediaType }, index) =>
+        getMediaKind(mediaType) === 'video' && !!items[index]?.cid && items[index].file.name === ERROR_LOADING_MEDIA_FILE_NAME);
+};
+
 export const getPlaceholderPoster = (address: string): Poster => ({ address, stake: '0', age: 0, pubkey: '', state: 'Undefined', fetchedAt: 0 });
 
 const postersInFlight: Record<string, Promise<Poster | undefined>> = {};
@@ -1151,19 +1159,35 @@ export const getNonceAndEpoch = async (rpcClient: RpcClient, address: string) =>
     return { nonce: getBalanceResult.mempoolNonce + 1, epoch: epochResult.epoch as number };
 };
 
+// Adds a file to the node's IPFS, pinned, for free: only that node keeps it. Gives its IPFS url.
+export const addFileToIpfs = async (rpcClient: RpcClient, bytes: Uint8Array) => {
+    const { result: cid } = await rpcClient('ipfs_add', [toHexString(bytes), true], true);
+
+    return typeof cid === 'string' && cid ? `ipfs://${cid}` : undefined;
+};
+
+// Pays a storeToIpfs transaction, signed by the node, so that nodes across the network keep a file. The node must hold
+// the file: added to its IPFS, or just loaded with ipfs_get. Gives the node's reason when it refuses.
+export const storeCidToIpfs = async (rpcClient: RpcClient, cid: string, address: string): Promise<{ error?: string }> => {
+    const { nonce, epoch } = await getNonceAndEpoch(rpcClient, address);
+    const { result, error } = await rpcClient('dna_storeToIpfs', [{ cid, nonce, epoch }]);
+
+    if (result) return {};
+
+    return { error: typeof error?.message === 'string' && error.message ? error.message : 'The node refused the transaction.' };
+};
+
+// Adds a file to the node's IPFS, then pays a storeToIpfs transaction so that nodes across the network keep it.
 export const storeFileToIpfs = async (rpcClient: RpcClient, bytes: Uint8Array, address: string) => {
-    const fileHexData = toHexString(bytes);
+    const ipfsUrl = await addFileToIpfs(rpcClient, bytes);
 
-    const { result: cid } = await rpcClient('ipfs_add', [fileHexData, true], true);
-
-    if (!cid) {
+    if (!ipfsUrl) {
         return;
     };
 
-    const { nonce, epoch } = await getNonceAndEpoch(rpcClient, address);
-    const { result: storeToIpfsResult } = await rpcClient('dna_storeToIpfs', [{ cid, nonce, epoch }]);
+    const cid = ipfsUrl.slice('ipfs://'.length);
 
-    if (!storeToIpfsResult) return;
+    if ((await storeCidToIpfs(rpcClient, cid, address)).error) return;
 
     return `ipfs://${cid}`;
 };

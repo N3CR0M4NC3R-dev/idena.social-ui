@@ -1,18 +1,18 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
-import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc } from './logic/asyncUtils';
+import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc } from './logic/asyncUtils';
 import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, type DeleteMarker, type LikeAction } from './logic/contract';
 import { deletesStore, getDeletedPost, getDeleteKey, getLikeNotification, getLikeNotificationKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
 import * as preV7 from './logic/preV7';
 import type { MessageBody, MessageKind, MessageReader } from './logic/messageFormat';
 import { hexToUint8Array } from 'idena-sdk-js-lite';
-import { encryptAESGCM, extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable, str2bytes } from './logic/utils';
+import { encryptAESGCM, extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getMaxPostMedia, hasLongVideo, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable, str2bytes } from './logic/utils';
 import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
-import { defaultProfileActivity, discussPrefix, messagePrefix, modalClassNames, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
+import { defaultProfileActivity, discussPrefix, messagePrefix, modalClassNames, termsOfServiceUrl, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type LongVideoHosting, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
 import { AppContext, type AppContextValue } from './AppContext';
 import ModalLikesTipsComponent from './components/ModalLikesTipsComponent';
 import ModalSendTipComponent from './components/ModalSendTipComponent';
@@ -25,10 +25,16 @@ import ModalRpcSendMessageComponent from './components/ModalRpcSendMessageCompon
 import ScanBlocksComponent from './components/ScanBlocksComponent';
 import ModalSubmitPubkeyComponent from './components/ModalSubmitPubkeyComponent';
 import ModalEditProfileComponent from './components/ModalEditProfileComponent';
+import ModalLongVideoComponent from './components/ModalLongVideoComponent';
+import ModalLongVideoKeepCopyComponent from './components/ModalLongVideoKeepCopyComponent';
+import ModalLongVideoStoreComponent from './components/ModalLongVideoStoreComponent';
 import { sendProfileCall, type PreparedProfileCall } from './logic/profileEdit';
 import ScrollToTopButtonComponent from './components/ScrollToTopButtonComponent';
 import { CloseIcon, DocumentIcon } from './components/icons';
-import { getMediaKind, getMediaNoun, MAX_POST_MEDIA_ITEMS } from './logic/media';
+import { getMediaKind, getMediaNoun, MAX_POST_MEDIA_ITEMS, sniffMediaFormat } from './logic/media';
+import { buildFirstPiece, buildLongVideoList } from './logic/longVideo';
+import { getFeePerGas, waitForStoreRoom } from './logic/storePacing';
+import type { PreparedLongVideo } from './logic/longVideoPrepare';
 import { estimatePostCost } from './logic/postCost';
 import { cachePost, loadPostsCache } from './logic/postsStore';
 import { loadTipsCache } from './logic/tipsStore';
@@ -206,6 +212,8 @@ function App() {
     const [submittingLike, setSubmittingLike] = useState<string>('');
     const [submittingTip, setSubmittingTip] = useState<string>('');
     const [submittingMessage, setSubmittingMessage] = useState<string>('');
+    // While a long video's pieces are stored, before its post is sent: its composer, and how many are stored.
+    const [storingPostMedia, setStoringPostMedia] = useState<{ location: string, done: number, total: number, hostedByPoster?: boolean }>();
     const browserStateHistoryRef = useRef<Record<string, BrowserStateHistorySettings>>({});
     const postMediaAttachmentsRef = useRef<Record<string, PostMediaAttachment[] | undefined>>({});
     const tipsRef = useRef<Record<string, Tip>>({});
@@ -242,6 +250,8 @@ function App() {
     const modalTipsRef = useRef<Tip[]>([]);
     const modalSendTipRef = useRef<{ location: string, postId: string }>(undefined);
     const modalAddMediaRef = useRef<string>('');
+    const [longVideoHosting, setLongVideoHosting] = useState<LongVideoHosting>();
+    const [longVideoPick, setLongVideoPick] = useState<{ attachmentId: string, file: File }>();
     const modalRpcMakePostRef = useRef<{ location: string, replyToPostId?: string, channelId?: string }>({ location: '' });
     const modalRpcSendMessageRef = useRef<{ location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string }>({ location: '', recipients: [], kind: 'private' });
     const modalExpandImageRef = useRef<{ items: MediaItem[], index: number }>({ items: [], index: 0 });
@@ -2031,8 +2041,8 @@ function App() {
     }, [submittingPost, submittingLike, submittingTip, submittingMessage]);
 
     useEffect(() => {
-        setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage);
-    }, [submittingPost, submittingLike, submittingTip, submittingMessage]);
+        setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage || !!storingPostMedia);
+    }, [submittingPost, submittingLike, submittingTip, submittingMessage, storingPostMedia]);
 
     const setPostMediaAttachmentHandler = async (attachmentId: string, pickedFile: File, ipfsUrl?: string) => {
         if (!ipfsUrl && pickedFile.size > MAX_PICKED_MEDIA_BYTES) {
@@ -2056,19 +2066,39 @@ function App() {
         }
 
         if (loginMethod !== 'rpc' && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > MAX_POST_MEDIA_BYTES_INLINE) {
-            alert(`5KB${attachments.length ? ' in total' : ''} is the maximum media size unless you log in with your own node, for media of up to 900 KB each.`);
+            alert(`5KB${attachments.length ? ' in total' : ''} is the maximum media size unless you log in with your own node, for media of up to 900 KB each and longer videos in pieces.`);
             return;
         }
 
-        // Sounds go after the pictures and videos, as posts show them, so a post's media are posted in the order shown.
-        const soundsStart = attachments.findIndex((attachment) => getMediaKind(attachment.file.type) === 'audio');
-        const insertAt = getMediaKind(file.type) === 'audio' || soundsStart === -1 ? attachments.length : soundsStart;
+        insertPostMediaAttachment(attachmentId, { file, ipfsUrl });
+    };
 
-        postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: [...attachments.slice(0, insertAt), { file, ipfsUrl }, ...attachments.slice(insertAt)] };
+    const insertPostMediaAttachment = (attachmentId: string, attachment: PostMediaAttachment) => {
+        const attachments = postMediaAttachmentsRef.current[attachmentId] ?? [];
+        // Sounds go after the pictures and videos, as posts show them, so a post's media are posted in the order shown.
+        const soundsStart = attachments.findIndex((existing) => getMediaKind(existing.file.type) === 'audio');
+        const insertAt = getMediaKind(attachment.file.type) === 'audio' || soundsStart === -1 ? attachments.length : soundsStart;
+
+        postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: [...attachments.slice(0, insertAt), attachment, ...attachments.slice(insertAt)] };
+    };
+
+    // A video of more than 900 KB picked for a post, logged in with your own node: it's posted in pieces (longVideo.ts),
+    // prepared in ModalLongVideoComponent first.
+    const isLongVideoPick = async (attachmentId: string, file: File, ipfsUrl?: string) => {
+        if (ipfsUrl || loginMethod !== 'rpc' || !attachmentId.startsWith('post-') || file.size <= MAX_POST_MEDIA_BYTES) return false;
+
+        const format = sniffMediaFormat(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
+
+        return format === 'mp4' || format === 'webm';
+    };
+
+    const longVideoPreparedHandler = (attachmentId: string, attachment: PostMediaAttachment) => {
+        insertPostMediaAttachment(attachmentId, attachment);
+        forceUpdate();
     };
 
     const getRpcPostMediaError = (postMediaAttachments: PostMediaAttachment[], storeMediaIpfs?: boolean) => {
-        const tooLargeAttachment = postMediaAttachments.find((attachment) => !attachment.ipfsUrl && attachment.file.size > MAX_POST_MEDIA_BYTES);
+        const tooLargeAttachment = postMediaAttachments.find((attachment) => !attachment.ipfsUrl && !attachment.longVideo && attachment.file.size > MAX_POST_MEDIA_BYTES);
 
         if (storeMediaIpfs && tooLargeAttachment) {
             return getMediaTooLargeMessage(tooLargeAttachment.file);
@@ -2114,6 +2144,59 @@ function App() {
         }
     };
 
+    // Stores a long video's pieces, piece 1 last (it lists the others' CIDs), and gives piece 1's IPFS url. Stored by the
+    // network, each piece is paid for with storeToIpfs, a few per block (storePacing.ts); kept on the poster's node, each
+    // is only added to its IPFS, for free. The CIDs stored stay on the attachment: posting again after a failure goes on
+    // from there, without paying for them again.
+    const storeLongVideo = async (location: string, longVideo: PreparedLongVideo) => {
+        const { cut, details, stored, hostedByPoster } = longVideo;
+        const total = cut.rest.length + 1;
+        const failed = (done: number, reason?: string) => alert(hostedByPoster
+            ? `${done} of the video's ${total} pieces are saved on your node. ${reason ?? 'Something went wrong'}. Post again to go on.`
+            : `${done} of the video's ${total} pieces are stored. ${reason ?? 'Something went wrong, probably insufficient iDNA'}. Post again to go on: the pieces already stored aren't paid for again.`);
+        const rpcClient = rpcClientRef.current!;
+        const address = postersAddressRef.current;
+
+        try {
+            const startFeePerGas = hostedByPoster ? undefined : await getFeePerGas(rpcClient);
+            const store = async (bytes: Uint8Array) => {
+                if (!startFeePerGas) return addFileToIpfs(rpcClient, bytes);
+
+                await waitForStoreRoom(rpcClient, address, startFeePerGas);
+
+                return storeFileToIpfs(rpcClient, bytes, address);
+            };
+
+            for (let index = stored.length; index < cut.rest.length; index++) {
+                setStoringPostMedia({ location, done: index, total, hostedByPoster });
+
+                const cidAddress = await store(cut.rest[index]);
+
+                if (!cidAddress) {
+                    failed(index);
+                    return;
+                }
+
+                stored.push(cidAddress.slice('ipfs://'.length));
+            }
+
+            setStoringPostMedia({ location, done: cut.rest.length, total, hostedByPoster });
+
+            const cidAddress = await store(buildFirstPiece(cut.head, buildLongVideoList(cut, details, stored, hostedByPoster)));
+
+            if (!cidAddress) {
+                failed(cut.rest.length);
+            }
+
+            return cidAddress;
+        } catch {
+            failed(stored.length, 'The node stopped answering');
+            return;
+        } finally {
+            setStoringPostMedia(undefined);
+        }
+    };
+
     const submitPostHandler = async (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => {
         if (!nodeAvailable) {
             alert('Node unavailable, cannot post!');
@@ -2138,23 +2221,35 @@ function App() {
             return;
         }
 
-        if (loginMethod === 'rpc' && storeTextIpfs && inputText) {
-            const fileBytes = str2bytes(inputText);
-            const cidAddress = await storeFileToIpfs(rpcClientRef.current!, fileBytes, postersAddressRef.current);
+        // A stored media's IPFS url stays on its attachment, so that posting again after a failure doesn't store (and pay
+        // for) it again; the cost preview leaves it out too.
+        const rememberStoredMedia = (attachment: PostMediaAttachment, ipfsUrl: string) => {
+            const attachmentId = `post-${location}`;
+            const attachments = postMediaAttachmentsRef.current[attachmentId]?.map((other) => other === attachment ? { ...attachment, ipfsUrl } : other);
 
-            if (!cidAddress) {
-                alert('Something went wrong. Probably you have insufficient iDNA.');
-            }
-            
-            inputText = cidAddress!;
-        }
+            postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: attachments };
+        };
 
-        if (loginMethod === 'rpc' && storeMediaIpfs) {
-            // One storeToIpfs transaction per media; media[index] is its attachment's.
+        if (loginMethod === 'rpc') {
+            // One storeToIpfs transaction per media (unless kept in the post, without storing media on IPFS), or a long
+            // video's pieces; media[index] is its attachment's.
             for (let index = 0; index < postMediaAttachments.length; index++) {
-                const { file, ipfsUrl } = postMediaAttachments[index];
+                const attachment = postMediaAttachments[index];
+                const { file, ipfsUrl, longVideo } = attachment;
 
-                if (ipfsUrl) {
+                if (ipfsUrl || (!longVideo && !storeMediaIpfs)) {
+                    continue;
+                }
+
+                if (longVideo) {
+                    const cidAddress = await storeLongVideo(location, longVideo);
+
+                    if (!cidAddress) {
+                        return;
+                    }
+
+                    rememberStoredMedia(attachment, cidAddress);
+                    media[index] = cidAddress;
                     continue;
                 }
 
@@ -2167,8 +2262,22 @@ function App() {
                     return;
                 }
 
+                rememberStoredMedia(attachment, cidAddress);
                 media[index] = cidAddress;
             }
+        }
+
+        // The text is stored after the media: a failure storing media leaves nothing paid for that posting again pays again.
+        if (loginMethod === 'rpc' && storeTextIpfs && inputText) {
+            const fileBytes = str2bytes(inputText);
+            const cidAddress = await storeFileToIpfs(rpcClientRef.current!, fileBytes, postersAddressRef.current);
+
+            if (!cidAddress) {
+                alert('Something went wrong. Probably you have insufficient iDNA.');
+                return;
+            }
+
+            inputText = cidAddress;
         }
 
         postTextareaElement.value = '';
@@ -2456,6 +2565,12 @@ function App() {
         setModalOpen('expandImage');
     };
 
+    const handleOpenLongVideoHostingModal = (e: MouseEventLocal, modal: 'longVideoStore' | 'longVideoKeepCopy', video: LongVideoHosting) => {
+        e.stopPropagation();
+        setLongVideoHosting(video);
+        setModalOpen(modal);
+    };
+
     const handleSubmitPubkeyModal = (e: MouseEventLocal, address: string) => {
         e.stopPropagation();
         modalSubmitPubkeyRef.current = { address };
@@ -2589,22 +2704,54 @@ function App() {
         return !!poster && !isProfilePicUnavailable(poster);
     };
 
-    // A post holds up to MAX_POST_MEDIA_ITEMS media, a message one.
-    const getFreeMediaSlots = (attachmentId: string) =>
-        (attachmentId.startsWith('post-') ? MAX_POST_MEDIA_ITEMS : 1) - (postMediaAttachmentsRef.current[attachmentId]?.length ?? 0);
+    // A post holds up to MAX_POST_MEDIA_ITEMS media, or one long video; a message holds one.
+    const getFreeMediaSlots = (attachmentId: string) => {
+        const attachments = postMediaAttachmentsRef.current[attachmentId] ?? [];
+
+        return (attachmentId.startsWith('post-') ? getMaxPostMedia(attachments) : 1) - attachments.length;
+    };
 
     const addMediaHandler = async (attachmentId: string, files: File[], ipfsUrl?: string) => {
+        const alreadyAttached = postMediaAttachmentsRef.current[attachmentId] ?? [];
+
+        if (hasLongVideo(alreadyAttached)) {
+            alert('A long video has to be the only media in its post.');
+            return;
+        }
+
         const freeSlots = Math.max(getFreeMediaSlots(attachmentId), 0);
 
         if (files.length > freeSlots) {
             alert(`A post holds up to ${MAX_POST_MEDIA_ITEMS} media${freeSlots ? `, so only the first ${freeSlots} selected will be added` : ''}.`);
         }
 
+        let longVideoFile: File | undefined;
+        let longVideoRefused = false;
+
         for (const file of files.slice(0, freeSlots)) {
+            if (await isLongVideoPick(attachmentId, file, ipfsUrl)) {
+                if (alreadyAttached.length || files.length > 1) {
+                    longVideoRefused = true;
+                } else {
+                    longVideoFile = file;
+                }
+
+                continue;
+            }
+
             await setPostMediaAttachmentHandler(attachmentId, file, ipfsUrl);
         }
 
         forceUpdate();
+
+        if (longVideoRefused) {
+            alert('A long video has to be the only media in its post, so it was not added.');
+        }
+
+        if (longVideoFile) {
+            setLongVideoPick({ attachmentId, file: longVideoFile });
+            setModalOpen('longVideo');
+        }
     };
 
     const scrollToTop = () => {
@@ -2680,6 +2827,7 @@ function App() {
         inputPostDisabled,
         submitting,
         submittingPost,
+        storingPostMedia,
         submittingLike,
         submittingTip,
         submittingMessage,
@@ -2702,6 +2850,7 @@ function App() {
         handleOpenRpcMakePostModal,
         handleOpenRpcSendMessageModal,
         handleExpandImageModal,
+        handleOpenLongVideoHostingModal,
         handleSubmitPubkeyModal,
         lookUpPubkey,
         handleOpenEditProfileModal,
@@ -2858,8 +3007,23 @@ function App() {
                     {modalOpen === 'likes' && <ModalLikesTipsComponent heading={'Likes'} modalItemsRef={modalLikePostsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'tips' && <ModalLikesTipsComponent heading={'Tips'} modalItemsRef={modalTipsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'sendTip' && <ModalSendTipComponent modalSendTipRef={modalSendTipRef} idenaWalletBalance={idenaWalletBalance} submitSendTipHandler={submitSendTipHandler} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'addMedia' && <ModalAddMediaComponent modalAddMediaRef={modalAddMediaRef} freeSlots={getFreeMediaSlots(modalAddMediaRef.current)} addMediaHandler={addMediaHandler} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'addMedia' && <ModalAddMediaComponent modalAddMediaRef={modalAddMediaRef} freeSlots={getFreeMediaSlots(modalAddMediaRef.current)} addMediaHandler={addMediaHandler} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} closeModal={() => setModalOpen((open) => open === 'addMedia' ? '' : open)} />}
+                    {modalOpen === 'longVideo' && longVideoPick && <ModalLongVideoComponent key={longVideoPick.attachmentId + longVideoPick.file.name} attachmentId={longVideoPick.attachmentId} file={longVideoPick.file} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} onPrepared={longVideoPreparedHandler} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'longVideoStore' && longVideoHosting && <ModalLongVideoStoreComponent
+                        video={longVideoHosting}
+                        rpcClientRef={rpcClientRef}
+                        postersAddress={postersAddress}
+                        loginMethod={loginMethod}
+                        sessionVerified={sessionVerified}
+                        getTxSigner={getSigner}
+                        openLogin={() => {
+                            setModalOpen('');
+                            openLogin();
+                        }}
+                        closeModal={() => setModalOpen('')}
+                    />}
+                    {modalOpen === 'longVideoKeepCopy' && longVideoHosting && <ModalLongVideoKeepCopyComponent video={longVideoHosting} rpcClientRef={rpcClientRef} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} longVideo={hasLongVideo(postMediaAttachmentsRef.current[`post-${modalRpcMakePostRef.current.location}`])} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'expandImage' && <ModalExpandImageComponent modalExpandImageRef={modalExpandImageRef} />}
                     {modalOpen === 'submitPubkey' && <ModalSubmitPubkeyComponent modalSubmitPubkeyRef={modalSubmitPubkeyRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}

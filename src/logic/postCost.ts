@@ -2,6 +2,9 @@ import Decimal from 'decimal.js';
 import { StoreToIpfsAttachment, toHexString, transactionType } from 'idena-sdk-js-lite';
 import type { PostMediaAttachment } from '../App.exports';
 import { estimateContractCall, type RpcClient } from './asyncUtils';
+import { buildFirstPiece, buildLongVideoList, PLACEHOLDER_CID } from './longVideo';
+import type { PreparedLongVideo } from './longVideoPrepare';
+import { MAX_FEE_RISE } from './storePacing';
 import { fileToDataUrl, getBase64FromDataUrl, getMakePostTransactionPayload, str2bytes } from './utils';
 
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
@@ -36,7 +39,7 @@ export const cidToBytes = (cid: string) => {
 };
 
 // What a post made with RPC costs, in iDNA. The fees are about what is taken; most is what the balance must hold for
-// the node to take every transaction, each needing its amount and max fee.
+// the node to take every transaction (getMostNeeded).
 export type PostCost = {
     storeFees: Decimal[],
     postFee: Decimal,
@@ -68,12 +71,55 @@ const rpcResult = async (rpcClient: RpcClient, method: string, params: unknown[]
     return result;
 };
 
+// The fee of storing a file of [size] bytes: it depends on the size and the transaction's own size, the same for any
+// CID of the same length, so the file needn't be sent to the node.
+export const estimateStoreFee = async (rpcClient: RpcClient, from: string, size: number) => {
+    const payload = new StoreToIpfsAttachment({ cid: cidToBytes(PLACEHOLDER_CID), size }).toBytes();
+    const { txFee } = await rpcResult(rpcClient, 'bcn_estimateTx', [{ type: transactionType.StoreToIpfsTx, from, payload: toHexString(payload) }]);
+
+    return new Decimal(txFee);
+};
+
+// The fees of storing every piece of a long video, piece 1 last. Pieces of one size cost the same, so each size is
+// estimated once.
+export const estimateLongVideoStoreFees = async (rpcClient: RpcClient, from: string, longVideo: PreparedLongVideo) => {
+    const { cut, details, stored } = longVideo;
+    const firstPiece = buildFirstPiece(cut.head, buildLongVideoList(cut, details, cut.rest.map(() => PLACEHOLDER_CID)));
+    // Pieces stored by an earlier attempt that stopped partway aren't stored again.
+    const sizes = [...cut.rest.slice(stored.length).map((piece) => piece.length), firstPiece.length];
+    const feeBySize = new Map<number, Decimal>();
+
+    for (const size of new Set(sizes)) {
+        feeBySize.set(size, await estimateStoreFee(rpcClient, from, size));
+    }
+
+    return sizes.map((size) => feeBySize.get(size)!);
+};
+
+// What the balance must hold for every transaction to be taken. The node takes each one only while the confirmed balance
+// holds its amount and max fee (idena-go validateTotalCost; a storeToIpfs gets twice its fee as max fee), and sets
+// nothing aside for the sender's pending transactions; a block then takes only the fee used.
+// - Ordinary posts: every max fee summed, as idena-desktop does.
+// - With a long video to store, that would be twice its whole cost, though its pieces are sent a few at a time
+//   (storePacing.ts). It's the fees, plus the largest one again (the rest of a max fee, for the transaction sent when
+//   the balance is lowest), with room for the fee rising while storing, then the post's max fee.
+export const getMostNeeded = (storeFees: Decimal[], postMaxFee: Decimal, amount: Decimal, longVideo: boolean) => {
+    const storeTotal = storeFees.reduce((sum, fee) => sum.add(fee), new Decimal(0));
+
+    if (!longVideo) return storeTotal.mul(2).add(postMaxFee).add(amount);
+
+    const largest = storeFees.reduce((max, fee) => Decimal.max(max, fee), new Decimal(0));
+
+    return storeTotal.add(largest).mul(MAX_FEE_RISE).add(postMaxFee).add(amount);
+};
+
 // Estimates what submitPostHandler will send, without sending anything. ipfs_cid gives the CID ipfs_add will, without
 // storing the file, so each storeToIpfs transaction and the post's own argument are the ones that will be sent.
 export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInput): Promise<PostCost> => {
     const { from, contract, method, text, storeText, attachments, storeMedia, replyToPostId, channelId } = input;
 
     const storeFees: Decimal[] = [];
+    let longVideo = false;
 
     const estimateStore = async (bytes: Uint8Array) => {
         const cid: string = await rpcResult(rpcClient, 'ipfs_cid', [toHexString(bytes)]);
@@ -93,6 +139,14 @@ export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInpu
     for (const attachment of attachments) {
         if (attachment.ipfsUrl) {
             media.push(attachment.ipfsUrl);
+        } else if (attachment.longVideo) {
+            // Kept only on the poster's node, its pieces are added to IPFS for free.
+            if (!attachment.longVideo.hostedByPoster) {
+                storeFees.push(...await estimateLongVideoStoreFees(rpcClient, from, attachment.longVideo));
+                longVideo = true;
+            }
+
+            media.push(`ipfs://${PLACEHOLDER_CID}`);
         } else if (storeMedia) {
             media.push(await estimateStore(new Uint8Array(await attachment.file.arrayBuffer())));
         } else {
@@ -116,8 +170,7 @@ export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInpu
         postFee,
         amount: txAmount,
         total: storeTotal.add(postFee).add(txAmount),
-        // The node gives a storeToIpfs transaction twice its fee as max fee.
-        most: storeTotal.mul(2).add(postMaxFee).add(txAmount),
+        most: getMostNeeded(storeFees, postMaxFee, txAmount, longVideo),
         balance: new Decimal(balance),
     };
 };
