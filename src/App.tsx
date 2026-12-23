@@ -39,7 +39,7 @@ import { estimatePostCost } from './logic/postCost';
 import { cachePost, loadPostsCache } from './logic/postsStore';
 import { loadTipsCache } from './logic/tipsStore';
 import { cacheAnyMessage, loadMessagesCache, publicMessagesStore } from './logic/messagesStore';
-import { loadPostersCache } from './logic/postersStore';
+import { loadPostersCache, takePostersToRetry } from './logic/postersStore';
 import { cacheIgnore, isIgnored, loadIgnoresCache, MESSAGE_BEFORE_CONTRACT_V6, type IgnoreItem } from './logic/ignoreStore';
 import { cacheNotification, deleteNotification, loadNotificationsCache } from './logic/notificationsStore';
 import { cacheMessageReadStatus, loadMessageReadStatusCache } from './logic/messageReadStatusStore';
@@ -1044,6 +1044,16 @@ function App() {
         return deletePostMethod;
     };
 
+    // Looks up again the posters whose lookup failed or was incomplete, in the background, and draws them when they arrive.
+    const retryPosters = () => {
+        const posterPromises = takePostersToRetry().map((address) =>
+            getPosterPromise(address, postersRef, findPostsWithRef.current === 'indexer-api', rpcClientRef.current, indexerApiUrlRef));
+
+        if (posterPromises.length) {
+            Promise.allSettled(posterPromises).then(() => forceUpdate());
+        }
+    };
+
     const postScannerFactory = (
         recurseDirection: string,
         contentSource: string,
@@ -1071,6 +1081,8 @@ function App() {
             const address = postersAddressRef.current;
             // The backward indexer scan advances its page cursor before fetching the page's details: kept to rewind it if they fail.
             const pageCursor = isRecurseBackwardWithIndexerApi ? { contract: pastContractAddressRef.current, continuationToken: continuationTokenRef.current } : undefined;
+
+            if (isRecurseForward) retryPosters();
 
             try {
                 
@@ -1675,7 +1687,7 @@ function App() {
 
                 // Posts show before their posters' details (name, picture, identity), which are looked up in the background
                 // and drawn when they arrive: a new poster's profile picture comes from IPFS, which can be slow. A lookup
-                // that fails is tried again on the poster's next post.
+                // that fails is tried again by the forward scan (retryPosters).
                 if (posterPromises.length) {
                     Promise.allSettled(posterPromises).then(() => forceUpdate());
                 }

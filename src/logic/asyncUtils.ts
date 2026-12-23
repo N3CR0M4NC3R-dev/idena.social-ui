@@ -6,7 +6,7 @@ import { calculateMaxFee, cleanDisplayText, getMakePostTransactionPayload, getSe
 import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, publicKeyToAddress, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
 // Inlined as a data URL: it stands in for media that failed to load, often because the network is down, so it must load without it.
 import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
-import { cachePoster, completePoster, isPosterMissingOrStale } from "./postersStore";
+import { cachePoster, completePoster, isPosterMissingOrStale, noteIncompletePoster, notePosterLookup } from "./postersStore";
 import { cachePost } from "./postsStore";
 import { cacheAnyMessage } from "./messagesStore";
 import { isAddressBanned } from "./moderation";
@@ -666,10 +666,15 @@ export const getPosterPromise = (
                 cachePoster(newPoster);
                 return newPoster;
             })
-            .finally(() => { delete postersInFlight[address]; });
+            .finally(() => {
+                delete postersInFlight[address];
+                // Not for a malformed address (a mistyped profile link), which never loads.
+                if (isValidAddress(address)) notePosterLookup(address, postersRef.current[address]);
+            });
         postersInFlight[address] = posterPromise;
         return posterPromise;
     }
+    if (poster?.incomplete) noteIncompletePoster(address);
     return poster;
 };
 
@@ -833,9 +838,13 @@ const cleanBio = (bio: string) => {
         .replace(/\r?\n/g, (lineBreak) => ++lineBreaks <= PROFILE_BIO_MAX_LINE_BREAKS ? lineBreak : ' ');
 };
 
+// robohash.org draws an address's image when it's first asked for, which takes up to about 10 s. A poster shows once all
+// its parts are in, so a request that hangs is given up, to be tried again with the poster.
+const ROBOHASH_TIMEOUT_MS = 20_000;
+
 export const getRobohash = async (address: string, setNumber: string) => {
     try {
-        const profilePicResponse = await fetch(`https://robohash.org/${address}?set=set${setNumber}`);
+        const profilePicResponse = await fetch(`https://robohash.org/${address}?set=set${setNumber}`, { signal: AbortSignal.timeout(ROBOHASH_TIMEOUT_MS) });
 
         if (!profilePicResponse.ok) {
             return undefined;

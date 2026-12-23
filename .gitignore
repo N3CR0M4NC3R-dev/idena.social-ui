@@ -11,6 +11,7 @@ node_modules
 dist
 dist-link-preview
 dist-ssr
+plans
 *.local
 
 # Editor directories and files

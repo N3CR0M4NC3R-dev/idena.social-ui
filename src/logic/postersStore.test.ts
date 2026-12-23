@@ -1,5 +1,8 @@
-import { getProfileWithRpc, type FetchedPoster, type Poster, type RpcClient } from './asyncUtils';
-import { completePoster, isPosterMissingOrStale, POSTER_RETRY_MS, POSTER_TTL_MS } from './postersStore';
+import { getPosterPromise, getProfileWithRpc, getRobohash, type FetchedPoster, type Poster, type RpcClient } from './asyncUtils';
+import {
+    completePoster, isPosterMissingOrStale, noteIncompletePoster, notePosterLookup, POSTER_RETRIES_PER_STEP, POSTER_RETRY_MAX_MS, POSTER_RETRY_MS, POSTER_TTL_MS,
+    takePostersToRetry,
+} from './postersStore';
 import { isProfilePicUnavailable } from './utils';
 
 const address = '0x1111111111111111111111111111111111111111';
@@ -123,5 +126,116 @@ describe('isPosterMissingOrStale', () => {
         expect(isPosterMissingOrStale({ ...poster, incomplete: true, fetchedAt: justAfter(POSTER_RETRY_MS) })).toBe(true);
         expect(isPosterMissingOrStale({ ...poster, fetchedAt: justAfter(POSTER_RETRY_MS) })).toBe(false);
         expect(isPosterMissingOrStale({ ...poster, fetchedAt: justAfter(POSTER_TTL_MS) })).toBe(true);
+    });
+});
+
+describe('poster retries', () => {
+    const complete: Poster = { address, stake: '0', age: 0, pubkey: '', state: 'Undefined', name: '', bio: '', picture: null, fetchedAt: 1 };
+    const incomplete: Poster = { ...complete, incomplete: true };
+    const addresses = Array.from({ length: POSTER_RETRIES_PER_STEP + 2 }, (_, index) => '0x' + String(index).repeat(40));
+
+    beforeEach(() => {
+        vi.useFakeTimers({ now: 1_800_000_000_000 });
+    });
+
+    afterEach(() => {
+        [address, ...addresses].forEach((noted) => notePosterLookup(noted, complete));
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    it('gives a poster that failed to load, or loaded in part, once it\'s due, until it loads', () => {
+        for (const poster of [undefined, incomplete]) {
+            notePosterLookup(address, poster);
+            expect(takePostersToRetry()).toEqual([]);
+
+            vi.advanceTimersByTime(POSTER_RETRY_MS);
+            expect(takePostersToRetry()).toEqual([address]);
+            // Its lookup is running.
+            expect(takePostersToRetry()).toEqual([]);
+
+            notePosterLookup(address, complete);
+            vi.advanceTimersByTime(POSTER_RETRY_MAX_MS);
+            expect(takePostersToRetry()).toEqual([]);
+        }
+    });
+
+    it('waits twice as long after each failure, up to POSTER_RETRY_MAX_MS', () => {
+        for (const wait of [1, 2, 4, 8, 16, 32, 60, 60].map((minutes) => minutes * 60 * 1000)) {
+            notePosterLookup(address);
+            vi.advanceTimersByTime(wait - 1);
+            expect(takePostersToRetry()).toEqual([]);
+            vi.advanceTimersByTime(1);
+            expect(takePostersToRetry()).toEqual([address]);
+        }
+    });
+
+    it('gives a few at a time', () => {
+        addresses.forEach((failed) => notePosterLookup(failed));
+        vi.advanceTimersByTime(POSTER_RETRY_MS);
+
+        expect(takePostersToRetry()).toEqual(addresses.slice(0, POSTER_RETRIES_PER_STEP));
+        expect(takePostersToRetry()).toEqual(addresses.slice(POSTER_RETRIES_PER_STEP));
+    });
+
+    it('isn\'t put off by seeing an incomplete poster again', () => {
+        noteIncompletePoster(address);
+        vi.advanceTimersByTime(POSTER_RETRY_MS - 1);
+        noteIncompletePoster(address);
+        vi.advanceTimersByTime(1);
+
+        expect(takePostersToRetry()).toEqual([address]);
+    });
+
+    // A node that knows the account, which has no profile. robohash.org answers with [status].
+    const node = (async (method: string) => method === 'dna_identity' ? { result: { address, stake: '0', age: 0, pubkey: '', state: 'Undefined' } } : dataIsNil) as RpcClient;
+    const robohashAnswers = (status: number) => vi.stubGlobal('fetch', async () => new Response(status === 200 ? 'image' : '', { status }));
+
+    it('looks a poster up again after its robohash failed, though it was seen many times meanwhile', async () => {
+        const postersRef = { current: {} as Record<string, Poster> };
+        robohashAnswers(502);
+
+        await Promise.all([1, 2, 3].map(() => getPosterPromise(address, postersRef, false, node)));
+        expect(postersRef.current[address].incomplete).toBe(true);
+        getPosterPromise(address, postersRef, false, node);
+
+        vi.advanceTimersByTime(POSTER_RETRY_MS + 1);
+        expect(takePostersToRetry()).toEqual([address]);
+
+        robohashAnswers(200);
+        await getPosterPromise(address, postersRef, false, node);
+        expect(postersRef.current[address].incomplete).toBeUndefined();
+        expect(postersRef.current[address].robohash1).toBeInstanceOf(File);
+
+        vi.advanceTimersByTime(POSTER_RETRY_MAX_MS);
+        expect(takePostersToRetry()).toEqual([]);
+    });
+
+    it('retries a lookup that failed altogether, but not a malformed address', async () => {
+        const postersRef = { current: {} as Record<string, Poster> };
+        const offline = (async () => networkError) as RpcClient;
+
+        await Promise.allSettled([address, 'garbage'].map((failed) => getPosterPromise(failed, postersRef, false, offline)));
+        vi.advanceTimersByTime(POSTER_RETRY_MS);
+
+        expect(takePostersToRetry()).toEqual([address]);
+    });
+});
+
+describe('getRobohash', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('gives up on a request that never answers', async () => {
+        const timeout = new AbortController();
+        vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+        vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))));
+
+        const robohash = getRobohash(address, '1');
+        timeout.abort(new DOMException('', 'TimeoutError'));
+
+        expect(await robohash).toBeUndefined();
     });
 });

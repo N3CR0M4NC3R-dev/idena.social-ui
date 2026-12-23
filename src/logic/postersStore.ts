@@ -2,8 +2,12 @@ import type { FetchedPoster, Poster } from './asyncUtils';
 import { getDb, POSTERS_STORE } from './db';
 
 export const POSTER_TTL_MS = 24 * 60 * 60 * 1000;
-// An incomplete poster is looked up again on its next sighting after this.
-export const POSTER_RETRY_MS = 5 * 60 * 1000;
+// An incomplete poster is looked up again after this: on its next sighting, or by the forward scan (takePostersToRetry).
+export const POSTER_RETRY_MS = 60 * 1000;
+// Each lookup that fails doubles the forward scan's wait, up to this: a picture can be gone from IPFS for good.
+export const POSTER_RETRY_MAX_MS = 60 * 60 * 1000;
+// How many posters a forward scan step looks up again at most: they share the indexer's request queue with the scan.
+export const POSTER_RETRIES_PER_STEP = 5;
 
 export const loadPostersCache = async () => {
     const storedPosters = {} as Record<string, Poster>;
@@ -68,6 +72,38 @@ export const completePoster = (fetched: FetchedPoster, previous?: Poster): Poste
         ...(incomplete ? { incomplete } : {}),
         ...(pictureUnavailable ? { pictureUnavailable } : {}),
     };
+};
+
+// Posters to look up again, by address. Without this, one that failed to load would only be tried again on the poster's
+// next post, which may never come.
+const posterRetries = new Map<string, { failures: number, dueAt: number }>();
+
+const schedulePosterRetry = (address: string, failures: number) =>
+    posterRetries.set(address, { failures, dueAt: Date.now() + Math.min(POSTER_RETRY_MS * 2 ** (failures - 1), POSTER_RETRY_MAX_MS) });
+
+// After a lookup, with the poster as it's now known: none, or incomplete, when the lookup failed.
+export const notePosterLookup = (address: string, poster?: Poster) => {
+    if (poster?.fetchedAt && !poster.incomplete) {
+        posterRetries.delete(address);
+    } else {
+        schedulePosterRetry(address, (posterRetries.get(address)?.failures ?? 0) + 1);
+    }
+};
+
+// A poster an earlier session cached incomplete, seen before it's due to be looked up again.
+export const noteIncompletePoster = (address: string) => {
+    if (!posterRetries.has(address)) schedulePosterRetry(address, 1);
+};
+
+// The posters a forward scan step should look up again. They aren't given again while those lookups run.
+export const takePostersToRetry = () => {
+    const now = Date.now();
+    const due = [...posterRetries].filter(([, { dueAt }]) => dueAt <= now).slice(0, POSTER_RETRIES_PER_STEP);
+
+    return due.map(([address, retry]) => {
+        retry.dueAt = now + POSTER_RETRY_MS;
+        return address;
+    });
 };
 
 export const isPosterMissingOrStale = (poster?: Poster) => {
