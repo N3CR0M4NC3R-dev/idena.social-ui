@@ -58,7 +58,8 @@ export const initProfileRepliesDomSettings = { textOverflowHidden: true, replies
 
 export type ProfileActivity = { posts: string[], replies: string[], comments: string[], likes: string[], tips: string[], media: string[] }
 export const defaultProfileActivity = { posts: [], replies: [], comments: [], likes: [], tips: [], media: [] };
-export type NotificationItem = { timestamp: number, postId: string, type: 'reply' | 'commentReply' | 'comment' | 'tip' | 'like', read: boolean,  tipTxHash?: string };
+// messageId: tagged in a message; postId is then messagePrefix and its id.
+export type NotificationItem = { timestamp: number, postId: string, type: 'reply' | 'commentReply' | 'comment' | 'tip' | 'like' | 'tag', read: boolean,  tipTxHash?: string, messageId?: string };
 
 // message: the transaction is a public message, which moderators hide, restore and report as a post.
 export type ModerationRequest =

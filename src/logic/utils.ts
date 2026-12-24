@@ -4,6 +4,7 @@ import type { NotificationItem, PostFinderTransaction, PostMediaAttachment } fro
 import { type Post, type Poster } from "./asyncUtils";
 import { MAX_POST_MEDIA_ITEMS } from "./media";
 import { isAddressBanned } from "./moderation";
+import { cutOutsideTag, getTagStatus, splitTags } from "./userTags";
 
 export const likeEmoji = '❤️';
 export const dnaBase = 1e18;
@@ -24,6 +25,13 @@ export function getDisplayAddressShort(address: string, poster?: Poster) {
 export function getDisplayAddressVeryShort(address: string, poster?: Poster) {
     return getProfileName(poster) ?? `${address.slice(0, 4)}...${address.slice(-2)}`;
 }
+
+// A tag as shown: "@name", or "@" and the short address.
+export const getDisplayTag = (address: string, poster?: Poster) => `@${getDisplayAddressShort(address, poster)}`;
+
+// A text with its tags as shown, where they aren't links.
+export const getTextWithDisplayTags = (text: string, posters: Record<string, Poster> = {}) =>
+    splitTags(text).map((part) => part.address ? getDisplayTag(part.address, posters[part.address]) : part.text).join('');
 
 export function getDisplayDateTime(timestamp: number) {
     const datePost = new Date(timestamp * 1000);
@@ -101,7 +109,7 @@ export function getMessageLines(message?: string, calculateViewMoreIndex = false
             const overflowChars = Math.floor((accLines - maxLines) * charsPerLine);
             truncatedMessageLines = messageLines.slice(0, index);
 
-            const lastLineLength = messageLineItem.length - overflowChars;
+            const lastLineLength = cutOutsideTag(messageLineItem, messageLineItem.length - overflowChars);
             let lastLine = overflowChars === 0 ? messageLineItem : messageLineItem.slice(0, lastLineLength);
             
             if (overflowChars !== 0 && messageLineItem.charAt(lastLineLength - 1) !== ' ' && messageLineItem.charAt(lastLineLength) !== ' ') {
@@ -286,7 +294,7 @@ export const getInlineMediaBytes = (postMediaAttachments: PostMediaAttachment[] 
 
 // Contract v7 doesn't read the amount sent with a post or message, so they're sent with none: any minimum fee against
 // spam is the UI's to apply.
-export function getMakePostTransactionPayload(makePostMethod: string, inputPost: string, replyToPostId: string | null, channelId: string | null, media: string[], mediaType: string[]) {
+export function getMakePostTransactionPayload(makePostMethod: string, inputPost: string, replyToPostId: string | null, channelId: string | null, media: string[], mediaType: string[], tags: string[] = []) {
     const txAmount = new Decimal(0);
     const args = [
         {
@@ -298,6 +306,7 @@ export function getMakePostTransactionPayload(makePostMethod: string, inputPost:
                 ...(channelId && { channelId }),
                 ...(media.length && { media }),
                 ...(mediaType.length && { mediaType }),
+                ...(tags.length && { tags }),
             }),
         }
     ];
@@ -439,6 +448,12 @@ export function getNotifications(post: Post, postersAddress: string, postsRef: R
         if (channelPost.poster === ownAddress) {
             newNotifications = [ ...newNotifications, { timestamp: post.timestamp, postId: post.postId, type: 'comment', read: false } ];
         }
+    }
+
+    // Once per post: a reply or comment to you that also tags you notifies as that. When its text is still on IPFS, App
+    // reads it before it notifies.
+    if (!newNotifications.length && getTagStatus(post, ownAddress)) {
+        newNotifications = [ { timestamp: post.timestamp, postId: post.postId, type: 'tag', read: false } ];
     }
 
     return newNotifications;

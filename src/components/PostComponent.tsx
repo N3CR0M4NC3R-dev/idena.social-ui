@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useReducer, useState, type FocusEventHandler, type ReactNode } from 'react';
+import { useEffect, useReducer, useState, type FocusEventHandler, type ReactNode } from 'react';
 import { getChildPostIds, getPostMediaItems, hasPostVideoError, hasRetryablePostMediaError, isPostMediaPending, isPostTextPending, type Post } from '../logic/asyncUtils';
 import * as preV7 from '../logic/preV7';
 import MediaGalleryComponent from './MediaGalleryComponent';
 import MediaRetryButtonComponent from './MediaRetryButtonComponent';
-import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMaxPostMedia, getMessageLines, getProfilePic, getShortDisplayTipAmount, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
+import { getDisplayAddress, getDisplayAddressShort, getDisplayDateTime, getDisplayFullDate, getDisplayTimeAgo, getDisplayTipAmount, getIdentityStatus, getMaxPostMedia, getMessageLines, getProfilePic, getShortDisplayTipAmount, getTextWithDisplayTags, withMovedMediaAttachment, withoutMediaAttachment } from '../logic/utils';
 import { countPostMediaNotShown, MAX_POST_MEDIA_ITEMS } from '../logic/media';
 import { discussPrefix, initDomSettings, initPostOutletDomSettings, initProfileRepliesDomSettings, SET_NEW_POSTS_ADDED_DELAY, showNeedsProofNotice, type MouseEventLocal, type PostDomSettings } from '../App.exports';
 import { useAppContext } from '../AppContext';
@@ -20,6 +20,8 @@ import OwnBanNoticeComponent from './OwnBanNoticeComponent';
 import PostMenuComponent from './PostMenuComponent';
 import PendingPostContentComponent from './PendingPostContentComponent';
 import SendTipComponent from './SendTipComponent';
+import TaggedTextComponent from './TaggedTextComponent';
+import TagTextareaComponent from './TagTextareaComponent';
 import { getStoringVideoText } from '../logic/storePacing';
 
 const avatarClassName = 'flex-none cursor-pointer rounded-full bg-surface object-cover hover:opacity-85';
@@ -490,7 +492,7 @@ function PostComponent(props: PostComponentProps) {
                         </>}
                     </div>
                     {isPostOutlet && <PostMenuComponent post={post} />}
-                    {isPostTextPending(post) ? <PendingPostContentComponent post={post} kind="text" className={`basis-full ${isPostOutlet ? 'mt-3' : ''}`} /> : <p className={`min-w-0 basis-full text-ink [word-break:break-word] ${isPostOutlet ? 'mt-3 text-[17px]/6' : 'text-[15px]/5'}`}>{messageLinesDisplay.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(post, e)}>Show more</a></span>}</p>}
+                    {isPostTextPending(post) ? <PendingPostContentComponent post={post} kind="text" className={`basis-full ${isPostOutlet ? 'mt-3' : ''}`} /> : <p className={`min-w-0 basis-full text-ink [word-break:break-word] ${isPostOutlet ? 'mt-3 text-[17px]/6' : 'text-[15px]/5'}`}><TaggedTextComponent lines={messageLinesDisplay} />{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(post, e)}>Show more</a></span>}</p>}
                     {renderMedia(post, 'mt-3 min-w-0 basis-full', 'max-h-120 max-w-full sm:max-w-100 size-auto rounded-2xl border border-line', 'w-full sm:max-w-100')}
                     {isPostOutlet && <div className="basis-full py-4 text-[15px] text-ink-muted">
                         <a className="hover:underline" href={`https://scan.idena.io/transaction/${post.txHash}`} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()}>{`${displayTime} · ${getDisplayFullDate(post.timestamp)}`}</a>
@@ -519,7 +521,7 @@ function PostComponent(props: PostComponentProps) {
                     {!isBreakingChangeDisabled && showReplyInput && !isRevealed && <div className={`basis-full cursor-auto ${isPostOutlet ? 'border-t border-line pt-1 pb-3' : 'pb-2'}`} onClick={(e) => e.stopPropagation()}>
                         {!sessionVerified ? <LoginPromptComponent action="reply" className="mt-1" /> : <>
                             <OwnBanNoticeComponent postersAddress={postersAddress} className="mt-2" />
-                            <textarea
+                            <TagTextareaComponent
                                 id={`post-input-${uniqueKey}-${post.postId}`}
                                 rows={1}
                                 className="block w-full field-sizing-content min-h-[29px] max-h-[520px] resize-none border-b border-line bg-transparent py-2 text-[15px]/5 text-ink outline-none placeholder:text-ink-muted focus:border-accent scrollbar-thin"
@@ -614,7 +616,7 @@ function PostComponent(props: PostComponentProps) {
                                                 <a className="whitespace-nowrap text-ink-muted hover:underline" href={`https://scan.idena.io/transaction/${replyPost.txHash}`} target="_blank" rel="noopener noreferrer" title={`${displayDate}, ${displayTime}`}>{getDisplayTimeAgo(replyPost.timestamp)}</a>
                                                 <PostMenuComponent post={replyPost} />
                                             </div>
-                                            {isPostTextPending(replyPost) ? <PendingPostContentComponent post={replyPost} kind="text" /> : <p className="text-[15px]/5 text-ink [word-break:break-word]">{messageLinesDisplay.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(replyPost, e)}>Show more</a></span>}</p>}
+                                            {isPostTextPending(replyPost) ? <PendingPostContentComponent post={replyPost} kind="text" /> : <p className="text-[15px]/5 text-ink [word-break:break-word]"><TaggedTextComponent lines={messageLinesDisplay} />{showTruncatedMessageLines && <span> <a className="cursor-pointer whitespace-nowrap text-link hover:underline" onClick={(e) => toggleViewMoreHandler(replyPost, e)}>Show more</a></span>}</p>}
                                             {renderMedia(replyPost, 'mt-3', 'max-h-100 max-w-full sm:max-w-92 size-auto rounded-2xl border border-line', 'w-full sm:max-w-92')}
                                             {replyIsRevealed ? renderRevealedBar(replyPost, commentsToggle) :                                             <div className="mt-1 -ml-2 flex max-w-[425px] text-[13px] text-ink-muted">
                                                 <div className={`flex flex-1 items-center ${discussionPostComments.length || showDiscussion ? 'text-comment' : ''}`}>
@@ -672,7 +674,7 @@ function PostComponent(props: PostComponentProps) {
                                                             {replyToPost && <div className="flex items-center gap-1 text-[13px]/5 text-ink-muted">
                                                                 <div className="ml-4 h-2.5 w-4 flex-none self-end rounded-tl border-t border-l border-line-strong"></div>
                                                                 {replyToPostHidden ? <div className="size-4 flex-none rounded-full bg-surface" /> : <ObjectUrlImageComponent className="size-4 flex-none rounded-full bg-surface object-cover" file={replyToPostPosterPic} />}
-                                                                <p className="min-w-0 truncate">{replyToPostHidden ? placeholderText(replyToPost) : getMessageLines(shownMessage(replyToPost)).messageLines[0]}</p>
+                                                                <p className="min-w-0 truncate">{replyToPostHidden ? placeholderText(replyToPost) : getTextWithDisplayTags(getMessageLines(shownMessage(replyToPost)).messageLines[0], postersRef.current)}</p>
                                                             </div>}
                                                             {commentShowAsPlaceholder ? <div className="flex items-center gap-2">
                                                                 <div className="size-8 flex-none rounded-full bg-surface" />
@@ -688,7 +690,7 @@ function PostComponent(props: PostComponentProps) {
                                                                         <PostMenuComponent post={discussionPost} small />
                                                                     </div>
                                                                     <div className="max-h-[9999px] text-[14px]/5 text-ink">
-                                                                        {isPostTextPending(discussionPost) ? <PendingPostContentComponent post={discussionPost} kind="text" /> : <p className="[word-break:break-word]">{messageLines.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}</p>}
+                                                                        {isPostTextPending(discussionPost) ? <PendingPostContentComponent post={discussionPost} kind="text" /> : <p className="[word-break:break-word]"><TaggedTextComponent lines={messageLines} /></p>}
                                                                     </div>
                                                                     {renderMedia(discussionPost, 'mt-2', 'max-h-80 max-w-full sm:max-w-74 size-auto rounded-2xl border border-line', 'w-full sm:max-w-74')}
                                                                     {commentIsRevealed ? renderRevealedBar(discussionPost) :                                                                     <div className="-ml-1.5 flex gap-4 text-[13px] text-ink-muted">
@@ -718,7 +720,7 @@ function PostComponent(props: PostComponentProps) {
                                             {!isBreakingChangeDisabled && <>
                                                 {discussReplyToPost && <div className="flex items-center gap-2 border-t border-line px-3 py-1.5 text-[13px] text-ink-muted">
                                                     {resolveDisplay(discussReplyToPost!.postId) === 'visible'
-                                                        ? <p className="min-w-0 flex-1 truncate">Replying to <span className="text-link">{getDisplayAddressShort(discussReplyToPost!.poster, postersRef.current[discussReplyToPost!.poster])}</span>: {getMessageLines(shownMessage(discussReplyToPost!)).messageLines[0]}</p>
+                                                        ? <p className="min-w-0 flex-1 truncate">Replying to <span className="text-link">{getDisplayAddressShort(discussReplyToPost!.poster, postersRef.current[discussReplyToPost!.poster])}</span>: {getTextWithDisplayTags(getMessageLines(shownMessage(discussReplyToPost!)).messageLines[0], postersRef.current)}</p>
                                                         : <p className="min-w-0 flex-1 truncate">Replying to: {placeholderText(discussReplyToPost!)}</p>}
                                                     <button type="button" aria-label="Cancel reply" title="Cancel reply" className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-full text-ink hover:bg-ink/10" onClick={() => setDiscussReplyToPostIdHandler(replyPost)}>
                                                         <CloseIcon className="size-3.5" />
@@ -727,7 +729,7 @@ function PostComponent(props: PostComponentProps) {
                                                 <div className="border-t border-line px-3 py-2">
                                                     {!sessionVerified ? <LoginPromptComponent action="comment" className="py-0" /> : <>
                                                         <OwnBanNoticeComponent postersAddress={postersAddress} className="mb-2" />
-                                                        <textarea
+                                                        <TagTextareaComponent
                                                             id={`post-input-${uniqueKey}-${replyPost.postId}`}
                                                             rows={2}
                                                             className="block w-full field-sizing-content min-h-[26px] max-h-[312px] resize-none bg-transparent py-1 text-[14px]/5 text-ink outline-none placeholder:text-ink-muted scrollbar-thin"

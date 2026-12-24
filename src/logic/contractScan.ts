@@ -97,6 +97,7 @@ export const getNewPost = async (
         mediaType: content ? content.mediaType.join(',') : '',
         mediaResolved: false,
         orphaned: false,
+        ...(content?.tags.length && { tags: content.tags }),
         ...(!content && { payloadPending: true }),
     };
 
@@ -114,6 +115,7 @@ export const withPostContent = (post: Post, payloadArgs: Uint8Array[] | undefine
         message: sanitizeStr(content.message),
         media: content.media.join(','),
         mediaType: content.mediaType.join(','),
+        ...(content.tags.length && { tags: content.tags }),
         messageResolved: false,
         mediaResolved: false,
         payloadPending: false,
@@ -219,6 +221,7 @@ export const getDeletedPost = (post: Post): Post => ({
     mediaType: '',
     mediaResolved: true,
     mediaItems: undefined,
+    tags: undefined,
     payloadPending: false,
 });
 

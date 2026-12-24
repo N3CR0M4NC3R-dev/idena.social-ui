@@ -1,6 +1,6 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
 import { publicKeyToAddress } from 'idena-sdk-js-lite';
-import { keccak256 } from 'js-sha3';
+import { keccak256 } from './keccak';
 import {
     checkParticipants,
     decodePrivateMessage,

@@ -1,5 +1,5 @@
 import { CallContractAttachment, contractArgumentFormat, privateKeyToAddress, Transaction, transactionType } from 'idena-sdk-js-lite';
-import { keccak256 } from 'js-sha3';
+import { keccak256 } from './keccak';
 import {
     findEvent,
     findIdentityEvent,
@@ -79,10 +79,16 @@ describe('post content', () => {
     const encode = (value: unknown) => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value));
 
     it('reads a post\'s message and media', () => {
-        expect(readPostContent(encode({ message: 'hi', replyToPostId: '1' }))).toEqual({ message: 'hi', media: [], mediaType: [] });
-        expect(readPostContent(encode({ media: ['ipfs://x'], mediaType: ['image/png'] }))).toEqual({ message: '', media: ['ipfs://x'], mediaType: ['image/png'] });
-        expect(readPostContent(encode({ message: 'hi', tags: ['a', 'b'] }))).toEqual({ message: 'hi', media: [], mediaType: [] });
-        expect(readPostContent(encode({ message: 'hi', tags: null }))).toEqual({ message: 'hi', media: [], mediaType: [] });
+        expect(readPostContent(encode({ message: 'hi', replyToPostId: '1' }))).toEqual({ message: 'hi', media: [], mediaType: [], tags: [] });
+        expect(readPostContent(encode({ media: ['ipfs://x'], mediaType: ['image/png'] }))).toEqual({ message: '', media: ['ipfs://x'], mediaType: ['image/png'], tags: [] });
+        expect(readPostContent(encode({ message: 'hi', tags: ['a', 'b'] }))).toEqual({ message: 'hi', media: [], mediaType: [], tags: [] });
+        expect(readPostContent(encode({ message: 'hi', tags: null }))).toEqual({ message: 'hi', media: [], mediaType: [], tags: [] });
+    });
+
+    it('reads the tagged addresses, each once and in lowercase, and leaves out what isn\'t one', () => {
+        const tagged = '0x' + 'ab'.repeat(20);
+
+        expect(readPostContent(encode({ message: 'hi', tags: [caller, 'alice', '0x' + 'AB'.repeat(20), tagged, '', '0x12'] }))?.tags).toEqual([caller, tagged]);
     });
 
     it('refuses what the contract refuses', () => {

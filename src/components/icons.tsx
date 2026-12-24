@@ -91,6 +91,15 @@ export function HeartIcon({ className, filled }: IconProps) {
     );
 }
 
+export function TagIcon({ className }: IconProps) {
+    return (
+        <svg {...svgProps} className={className}>
+            <circle cx="12" cy="12" r="3.5" />
+            <path d="M15.5 8.5v4.75c0 1.5 1 2.5 2.4 2.5s2.6-1.2 2.6-3.75a8.5 8.5 0 1 0-3.4 6.8" />
+        </svg>
+    );
+}
+
 export function TipIcon({ className }: IconProps) {
     return (
         <svg {...svgProps} className={className}>

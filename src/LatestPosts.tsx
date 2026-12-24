@@ -15,6 +15,7 @@ import { getDisplayTopic, getTopicChannelId, getTopicFromChannelId, isValidTopic
 import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
 import { getStoringVideoText } from './logic/storePacing';
 import OwnBanNoticeComponent from './components/OwnBanNoticeComponent';
+import TagTextareaComponent from './components/TagTextareaComponent';
 
 // The home feed, or with a topic in the URL (/topics/:topic) the feed of that topic's posts.
 function LatestPosts() {
@@ -115,7 +116,7 @@ function LatestPosts() {
             <ObjectUrlImageComponent className="size-10 rounded-full object-cover bg-surface flex-none" file={getProfilePic(postersRef.current[postersAddress.toLowerCase()])} />
             <div className="min-w-0 flex-1">
                 <OwnBanNoticeComponent postersAddress={postersAddress} className="mt-1 mb-1" />
-                <textarea
+                <TagTextareaComponent
                     key={composerLocation}
                     id={`post-input-${composerLocation}`}
                     rows={4}

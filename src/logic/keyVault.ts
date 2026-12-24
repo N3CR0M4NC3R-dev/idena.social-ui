@@ -1,5 +1,5 @@
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { sha3_256 } from 'js-sha3';
+import { sha3_256 } from '@noble/hashes/sha3';
 import { hexToUint8Array, toHexString } from 'idena-sdk-js-lite';
 import type { UnlockKey } from './signedTx';
 
@@ -29,6 +29,9 @@ const IV_BYTES = 12;
 const toBytes = (hex: string) => new Uint8Array(hexToUint8Array(hex));
 const toHex = (bytes: Uint8Array) => toHexString(bytes, false);
 
+// The key the Idena apps encrypt an exported key with.
+const hashPassword = (password: string) => new Uint8Array(sha3_256(new TextEncoder().encode(password)));
+
 const encryptAesGcm = async (rawKey: Uint8Array<ArrayBuffer>, plain: Uint8Array<ArrayBuffer>) => {
     const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['encrypt']);
     const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -50,12 +53,12 @@ const deriveWrappingKey = async (password: string, salt: Uint8Array<ArrayBuffer>
 
 // The plain private key (0x and hex) of a key the Idena apps exported. Throws when the password is wrong.
 export const unlockExportedKey = async ({ encryptedPrivateKey, password }: ExportedKey) =>
-    toHexString(await decryptAesGcm(new Uint8Array(sha3_256.array(password)), encryptedPrivateKey));
+    toHexString(await decryptAesGcm(hashPassword(password), encryptedPrivateKey));
 
 // A plain private key (0x and hex) exported with a password as the Idena apps do it: 120 hex characters, without 0x,
 // which they and unlockExportedKey open.
 export const exportPrivateKey = (privateKey: string, password: string) =>
-    encryptAesGcm(new Uint8Array(sha3_256.array(password)), toBytes(privateKey));
+    encryptAesGcm(hashPassword(password), toBytes(privateKey));
 
 // A new private key (0x and hex), for a new account.
 export const generatePrivateKey = () => toHexString(secp256k1.utils.randomSecretKey(), true);

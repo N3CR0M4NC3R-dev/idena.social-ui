@@ -183,6 +183,12 @@ describe('a post\'s page', () => {
         expect(await page('post/5')).toMatchObject({ description: 'A long read' });
     });
 
+    it('shows a tagged account\'s address short', async () => {
+        posts = [{ id: 5, message: `Hi @${BOB}!` }];
+
+        expect(await page('post/5')).toMatchObject({ description: 'Hi @0xb0b...0b0!' });
+    });
+
     it('can\'t be broken out of by a post\'s text', async () => {
         posts = [{ id: 5, message: '"><script>alert(1)</script> &lt;img src=x onerror=1&gt; $& $\' \u202egnp.exe' }];
 

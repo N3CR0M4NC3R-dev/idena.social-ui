@@ -1,4 +1,5 @@
 import { discussPrefix, zeroAddress } from '../App.exports';
+import type { Message } from './asyncUtils';
 
 // Moderation: what the UI hides, from the idena.social-mod contract and from the UI's own ban lists.
 // The rules are in docs/moderation.md. This module only imports constants, so it can be unit-tested
@@ -374,6 +375,12 @@ export const getPostHiddenStatus = (post: ModeratablePost, snapshot = liveSnapsh
 
     if (addressBan) return { kind: 'hidden', source: addressBan.source, reason: addressBan.source === 'contract' ? addressBan.reason : '' };
 };
+
+// Moderators hide a public message as a post; they can't read private ones.
+export const isPublicMessageHidden = (message: Pick<Message, 'kind' | 'messageId' | 'sender' | 'txHash' | 'timestamp'>) => message.kind === 'public' && !!getPostHiddenStatus({
+    postId: message.messageId, poster: message.sender, txHash: message.txHash, timestamp: message.timestamp,
+    isLike: false, postLevel: '', replyToPostId: '', channelPostId: '',
+});
 
 export type PostDisplay = 'visible' | 'placeholder' | 'removed';
 

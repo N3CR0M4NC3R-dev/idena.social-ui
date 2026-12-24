@@ -1,4 +1,4 @@
-import { sha3_256 } from 'js-sha3';
+import { createHash } from 'node:crypto';
 import { privateKeyToAddress, toHexString } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
 import type { WrappedKey } from './keyVault';
@@ -247,7 +247,7 @@ describe('logging in', () => {
     const keyAddress = privateKeyToAddress(privateKey).toLowerCase();
 
     // As the Idena apps export a key.
-    const exportKey = async (password: string) => toHexString(await encryptAESGCM(new Uint8Array(Buffer.from(privateKey.slice(2), 'hex')), new Uint8Array(sha3_256.array(password))), false);
+    const exportKey = async (password: string) => toHexString(await encryptAESGCM(new Uint8Array(Buffer.from(privateKey.slice(2), 'hex')), new Uint8Array(createHash('sha3-256').update(password).digest())), false);
 
     beforeEach(() => {
         vi.stubGlobal('window', globalThis);

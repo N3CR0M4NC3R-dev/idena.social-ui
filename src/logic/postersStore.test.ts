@@ -1,4 +1,4 @@
-import { getNameHolderWithRpc, getPosterPromise, getProfileWithRpc, getRobohash, type FetchedPoster, type Poster, type RpcClient } from './asyncUtils';
+import { findNamesWithRpc, getNameHolderWithRpc, getPosterPromise, getProfileWithRpc, getRobohash, type FetchedPoster, type Poster, type RpcClient } from './asyncUtils';
 import {
     completePoster, isPosterMissingOrStale, noteIncompletePoster, notePosterLookup, POSTER_RETRIES_PER_STEP, POSTER_RETRY_MAX_MS, POSTER_RETRY_MS, POSTER_TTL_MS,
     takePostersToRetry,
@@ -74,6 +74,31 @@ describe('getNameHolderWithRpc', () => {
             expect(await getNameHolderWithRpc(rpcClient, name)).toBe('');
         }
         expect(rpcClient).not.toHaveBeenCalled();
+    });
+});
+
+describe('findNamesWithRpc', () => {
+    const items = [
+        { key: 'alice', value: address },
+        { key: 'alicia', value: '0x' + 'AB'.repeat(20) },
+        { key: 'bob', value: address },
+    ];
+
+    it('gives the names that start with what was typed, reading on from there', async () => {
+        const rpcClient = vi.fn(async () => ({ result: { items } }));
+
+        expect(await findNamesWithRpc(rpcClient as unknown as RpcClient, 'ali', 6)).toEqual([
+            { name: 'alice', address },
+            { name: 'alicia', address: '0x' + 'ab'.repeat(20) },
+        ]);
+        // "n:ali", as the node keeps the map's keys
+        expect(rpcClient).toHaveBeenCalledWith('contract_iterateMap', [expect.any(String), 'n:', '0x6e3a616c69', 'string', 'string', 6], true);
+    });
+
+    it('gives none when the node can\'t say, or gives something else', async () => {
+        for (const answer of [networkError, { result: null }, { result: { items: null } }, { result: { items: [{ key: 'alice', value: 'x' }, { key: 'ali-', value: address }, {}] } }]) {
+            expect(await findNamesWithRpc((async () => answer) as RpcClient, 'ali', 6)).toEqual([]);
+        }
     });
 });
 

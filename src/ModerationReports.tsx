@@ -12,6 +12,7 @@ import { createPostDisplayResolverFromRefs, getPublicMessagesByTxHash } from './
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { getDisplayAddressShort, getDisplayTimeAgo, getIdentityStatus, getMessageLines } from './logic/utils';
 import PendingPostContentComponent from './components/PendingPostContentComponent';
+import TaggedTextComponent from './components/TaggedTextComponent';
 
 // Identities that passed a validation: the "validated reporters only" filter keeps their reports.
 const VALIDATED_STATES = new Set(['Newbie', 'Verified', 'Human']);
@@ -165,7 +166,7 @@ function ModerationReports() {
                 <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
                     {hidden
                         ? <p className="text-[13px] text-ink-muted">Hidden from others.</p>
-                        : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(publicMessage.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
+                        : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]"><TaggedTextComponent lines={getMessageLines(publicMessage.message).messageLines} /></p>}
                     <Link to={`/conversation/${publicMessage.conversationKey}`} className="mt-1 block text-[13px] text-link hover:underline">View the conversation</Link>
                 </div>
             );
@@ -181,7 +182,7 @@ function ModerationReports() {
         const mediaFiles = getPostMediaItems(post).map((item) => item.file);
         return (
             <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
-                {isPostTextPending(post) ? <PendingPostContentComponent post={post} kind="text" /> : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(post.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
+                {isPostTextPending(post) ? <PendingPostContentComponent post={post} kind="text" /> : <p className="line-clamp-6 text-[15px]/5 text-ink [word-break:break-word]"><TaggedTextComponent lines={getMessageLines(post.message).messageLines} /></p>}
                 {isPostMediaPending(post) && <div className="mt-2"><PendingPostContentComponent post={post} kind="media" className="w-full sm:max-w-100" /></div>}
                 {mediaFiles.length > 0 && <div className="mt-2">
                     <MediaGalleryComponent files={mediaFiles} singleClassName="max-h-60 max-w-full size-auto rounded-2xl border border-line" gridClassName="w-full sm:max-w-100" />

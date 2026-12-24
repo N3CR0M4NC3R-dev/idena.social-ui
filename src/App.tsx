@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
-import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc } from './logic/asyncUtils';
+import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
 import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, type DeleteMarker, type LikeAction } from './logic/contract';
 import { deletesStore, getDeletedPost, getDeleteKey, getLikeNotification, getLikeNotificationKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
 import * as preV7 from './logic/preV7';
@@ -43,11 +43,12 @@ import { cacheIgnore, isIgnored, loadIgnoresCache, MESSAGE_BEFORE_CONTRACT_V6, t
 import { cacheNotification, deleteNotification, loadNotificationsCache } from './logic/notificationsStore';
 import { cacheMessageReadStatus, loadMessageReadStatusCache } from './logic/messageReadStatusStore';
 import { addBlocksCapturedRange, clearBlocksCapturedRange, getBlocksCapturedRange, getBlocksCapturedRangeOverlapping } from './logic/blocksCapturedStore';
-import { getModeratorRole, getPostHiddenStatus, getVouchesGiven, moderationConfig, type ModeratorRole } from './logic/moderation';
+import { getModeratorRole, getPostHiddenStatus, getVouchesGiven, isPublicMessageHidden, moderationConfig, type ModeratorRole } from './logic/moderation';
 import { sendModerationCall, type PreparedModerationCall } from './logic/moderationActions';
 import ModalModerationComponent from './components/ModalModerationComponent';
 import { applyScannedTransaction, isModerationContractCall, loadModeration, pruneConfirmedTransactions, refreshModerationEpoch, setOwnReporter, syncModeration, syncModerationFromNode, syncModerationReports } from './logic/moderationSync';
 import { countNewReportGroups, notePostTxHash } from './logic/moderationReports';
+import { findTags, getTagStatus, resolveTags } from './logic/userTags';
 import { mergeLatestActivity } from './logic/latestActivity';
 import { getPostActivityKey, getTipActivityKey, mergeActivityFeed } from './logic/activityFeed';
 import { checkFullAccessNode, defaultNodeUrl, endSession, onLogoutElsewhere, readBrowsingNode, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress, type NodeAccess } from './logic/session';
@@ -212,6 +213,8 @@ function App() {
     const [submittingMessage, setSubmittingMessage] = useState<string>('');
     // While a long video's pieces are stored, before its post is sent: its composer, and how many are stored.
     const [storingPostMedia, setStoringPostMedia] = useState<{ location: string, done: number, total: number, hostedByPoster?: boolean }>();
+    // While the names a post or message tags are looked up, before it's sent.
+    const [resolvingTags, setResolvingTags] = useState<boolean>(false);
     const browserStateHistoryRef = useRef<Record<string, BrowserStateHistorySettings>>({});
     const postMediaAttachmentsRef = useRef<Record<string, PostMediaAttachment[] | undefined>>({});
     const tipsRef = useRef<Record<string, Tip>>({});
@@ -285,6 +288,27 @@ function App() {
         notificationsRef.current.set(notificationKey, newNotification);
         await cacheNotification(newNotification, owner);
         return true;
+    };
+
+    // A post lists you as tagged and its text is on IPFS, not read yet: it notifies you once the text has been read, if it
+    // does tag you. A text that can't be read is tried again in a later session.
+    const notifyOnceTextTags = async (newNotification: NotificationItem, owner: string) => {
+        const { postId } = newNotification;
+        const { message } = postsRef.current[postId];
+        const text = await getMessage(postId, message, rpcClientRef.current!);
+
+        // The post may have shown meanwhile, and its text been read for that.
+        if (postsRef.current[postId].message === message) {
+            if (text.message === TEXT_NOT_LOADED) return;
+            await resolveNewTextForPosts([Promise.resolve(text)], postsRef);
+        }
+
+        const post = postsRef.current[postId];
+        if (postersAddressRef.current !== owner || getPostHiddenStatus(post) || getTagStatus(post, owner) !== 'tagged') return;
+
+        if (await addNotification(newNotification, owner)) {
+            setUnreadNotifications((unread) => unread + 1);
+        }
     };
 
     // Drops the notification of something undone (an unliked like), and counts it off if it was unread. It's deleted from
@@ -806,6 +830,14 @@ function App() {
 
         const media = [...profileActivity.media, post.postId].sort((a, b) => (postsRef.current[b]?.timestamp ?? 0) - (postsRef.current[a]?.timestamp ?? 0));
         profileActivityRef.current[post.poster] = { ...profileActivity, media };
+    };
+
+    // A tagged account whose name isn't known yet, looked up when the tag is about to show.
+    const requestPoster = (address: string) => {
+        if (!rpcClientRef.current) return;
+
+        const posterPromise = getPosterPromise(address, postersRef, findPostsWithRef.current === 'indexer-api', rpcClientRef.current, indexerApiUrlRef);
+        if (posterPromise instanceof Promise) posterPromise.then(() => forceUpdate(), console.error);
     };
 
     const requestPostContent = (postId: string) => {
@@ -1677,6 +1709,13 @@ function App() {
                     });
 
                     for (let index = 0; index < newNotifications.length; index++) {
+                        const { type, postId } = newNotifications[index];
+                        if (type === 'tag' && getTagStatus(postsRef.current[postId], address) === 'unread') {
+                            // Not awaited: IPFS can be slow.
+                            notifyOnceTextTags(newNotifications[index], address).catch(console.error);
+                            continue;
+                        }
+
                         const added = await addNotification(newNotifications[index], address);
                         if (added) setUnreadNotifications(current => current + 1);
                     }
@@ -1990,6 +2029,13 @@ function App() {
                     const conversation = { participants, messages, kind: newMessage.kind };
                     conversationsRef.current = { ...conversationsRef.current, [conversationKey]: conversation };
 
+                    // Anyone who can read a message is notified of being tagged in it, also in others' public conversations.
+                    const loadedMessage = messagesRef.current[newMessage.messageId] ?? newMessage;
+                    if (newMessage.sender !== ownAddress && !newMessage.isLike && findTags(loadedMessage.message).includes(ownAddress) && !isPublicMessageHidden(newMessage)) {
+                        const added = await addNotification({ timestamp: newMessage.timestamp, postId: messagePrefix + newMessage.messageId, type: 'tag', read: false, messageId: newMessage.messageId }, address);
+                        if (added) setUnreadNotifications((unread) => unread + 1);
+                    }
+
                     if (!isParticipant) continue;
 
                     conversationKeys.push(conversationKey);
@@ -2049,8 +2095,8 @@ function App() {
     }, [submittingPost, submittingLike, submittingTip, submittingMessage]);
 
     useEffect(() => {
-        setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage || !!storingPostMedia);
-    }, [submittingPost, submittingLike, submittingTip, submittingMessage, storingPostMedia]);
+        setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage || !!storingPostMedia || resolvingTags);
+    }, [submittingPost, submittingLike, submittingTip, submittingMessage, storingPostMedia, resolvingTags]);
 
     const setPostMediaAttachmentHandler = async (attachmentId: string, pickedFile: File, ipfsUrl?: string) => {
         if (!ipfsUrl && pickedFile.size > MAX_PICKED_MEDIA_BYTES) {
@@ -2117,6 +2163,24 @@ function App() {
         }
     };
 
+    const lookUpName = (name: string) => getNameHolderWithRpc(rpcClientRef.current!, name);
+
+    // A composer's text as it's sent, its tags as addresses, and the accounts it tags. Undefined when it shouldn't be
+    // sent: the reason was alerted. No composer sends meanwhile, so that a second click doesn't send it twice.
+    const resolveTagsOrAlert = async (text: string) => {
+        if (!text.includes('@')) return { text, tags: [] };
+
+        setResolvingTags(true);
+        const resolved = await resolveTags(text, lookUpName).finally(() => setResolvingTags(false));
+
+        if ('error' in resolved) {
+            alert(resolved.error);
+            return;
+        }
+
+        return resolved;
+    };
+
     // What submitPostHandler would send for this composer, estimated without sending anything (RPC only).
     const estimatePostCostHandler = async (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => {
         const text = (document.getElementById(`post-input-${location}`) as HTMLTextAreaElement | null)?.value ?? '';
@@ -2132,11 +2196,18 @@ function App() {
             throw new Error(mediaError);
         }
 
+        const resolved = await resolveTags(text, lookUpName);
+
+        if ('error' in resolved) {
+            throw new Error(resolved.error);
+        }
+
         return estimatePostCost(rpcClientRef.current!, {
             from: postersAddress,
             contract: CONTRACT_ADDRESS,
             method: makePostMethod,
-            text,
+            text: resolved.text,
+            tags: resolved.tags,
             storeText: storeTextIpfs,
             attachments: postMediaAttachments,
             storeMedia: storeMediaIpfs,
@@ -2215,9 +2286,8 @@ function App() {
         const postMediaAttachments = postMediaAttachmentsRef.current[`post-${location}`] ?? [];
 
         const { inputText: textareaText, media, mediaType } = await getTextAndMediaForPost(postTextareaElement, postMediaAttachments);
-        let inputText = textareaText;
 
-        if (!inputText && !postMediaAttachments.length) {
+        if (!textareaText && !postMediaAttachments.length) {
             alert('No text or media provided!');
             return;
         }
@@ -2228,6 +2298,16 @@ function App() {
             alert(mediaError);
             return;
         }
+
+        // Before anything is stored and paid for.
+        const resolved = await resolveTagsOrAlert(textareaText);
+
+        if (!resolved) {
+            return;
+        }
+
+        const { tags } = resolved;
+        let inputText = resolved.text;
 
         // A stored media's IPFS url stays on its attachment, so that posting again after a failure doesn't store (and pay
         // for) it again; the cost preview leaves it out too.
@@ -2293,7 +2373,7 @@ function App() {
 
         setSubmittingPost(location);
 
-        alertIfNotSent('post', await submitPost(postersAddress, CONTRACT_ADDRESS, makePostMethod, inputText, media, mediaType, replyToPostId ?? null, channelId ?? null, getSigner(), rpcClientRef.current!));
+        alertIfNotSent('post', await submitPost(postersAddress, CONTRACT_ADDRESS, makePostMethod, inputText, media, mediaType, tags, replyToPostId ?? null, channelId ?? null, getSigner(), rpcClientRef.current!));
     };
 
     const submitLikeHandler = async (location: string, postId: string) => {
@@ -2355,6 +2435,14 @@ function App() {
             alert('No text or media provided!');
             return;
         }
+
+        const resolved = await resolveTagsOrAlert(inputText);
+
+        if (!resolved) {
+            return;
+        }
+
+        inputText = resolved.text;
 
         let textPassword = '';
         let mediaPassword = '';
@@ -2823,6 +2911,7 @@ function App() {
         isPostLikedByYou,
         retryPostMediaHandler,
         requestPostContent,
+        requestPoster,
         retryMessageMediaHandler,
         retryProfilePicHandler,
 

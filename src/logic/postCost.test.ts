@@ -63,7 +63,7 @@ describe('estimatePostCost', () => {
     it('estimates each file stored on IPFS and the post as it will be sent, sending nothing', async () => {
         const { rpcClient, calls } = fakeNode();
         const cost = await estimatePostCost(rpcClient, {
-            from, contract, method: 'makePost', text: 'hello', storeText: true,
+            from, contract, method: 'makePost', text: 'hello', tags: [], storeText: true,
             attachments: [{ file: file(1000) }, { file: file(10), ipfsUrl: 'ipfs://bafkreialreadythere' }, { file: file(2000) }],
             storeMedia: true, replyToPostId: '12', channelId: null,
         });
@@ -96,7 +96,7 @@ describe('estimatePostCost', () => {
     it('estimates no store for text kept in the post and media already on IPFS', async () => {
         const { rpcClient, calls } = fakeNode();
         const cost = await estimatePostCost(rpcClient, {
-            from, contract, method: 'makePost', text: 'hello', storeText: false,
+            from, contract, method: 'makePost', text: 'hello', tags: [], storeText: false,
             attachments: [{ file: file(10), ipfsUrl: 'ipfs://bafkreialreadythere' }],
             storeMedia: true, replyToPostId: null, channelId: null,
         });
@@ -121,7 +121,7 @@ describe('estimatePostCost', () => {
     it('estimates a store for each piece of a long video stored by the network, with the paced balance rule', async () => {
         const { rpcClient, calls } = fakeNode();
         const cost = await estimatePostCost(rpcClient, {
-            from, contract, method: 'makePost', text: 'hello', storeText: false,
+            from, contract, method: 'makePost', text: 'hello', tags: [], storeText: false,
             attachments: [videoAttachment(false)],
             storeMedia: true, replyToPostId: null, channelId: null,
         });
@@ -134,7 +134,7 @@ describe('estimatePostCost', () => {
 
         // storing media on IPFS or not is about other media
         const without = await estimatePostCost(fakeNode().rpcClient, {
-            from, contract, method: 'makePost', text: 'hello', storeText: false,
+            from, contract, method: 'makePost', text: 'hello', tags: [], storeText: false,
             attachments: [videoAttachment(false)],
             storeMedia: false, replyToPostId: null, channelId: null,
         });
@@ -144,7 +144,7 @@ describe('estimatePostCost', () => {
     it('estimates no store for a long video kept on the poster\'s node, even without storing media on IPFS', async () => {
         const { rpcClient, calls } = fakeNode();
         const cost = await estimatePostCost(rpcClient, {
-            from, contract, method: 'makePost', text: 'hello', storeText: true,
+            from, contract, method: 'makePost', text: 'hello', tags: [], storeText: true,
             attachments: [videoAttachment(true)],
             storeMedia: false, replyToPostId: null, channelId: null,
         });
@@ -158,13 +158,21 @@ describe('estimatePostCost', () => {
         expect(cost.most.toString()).toBe('0.003');
     });
 
+    it('counts the accounts the post tags', async () => {
+        const { rpcClient, calls } = fakeNode({});
+        await estimatePostCost(rpcClient, { from, contract, method: 'makePost', text: `hi @${from}`, tags: [from], storeText: false, attachments: [], storeMedia: false, replyToPostId: null, channelId: null });
+
+        const argument = JSON.parse(calls.find(({ method }) => method === 'contract_estimateCall')!.params[0].args[0].value);
+        expect(argument).toEqual({ message: `hi @${from}`, tags: [from] });
+    });
+
     it('fails with the contract\'s or the node\'s reason', async () => {
         const refused = fakeNode({ contract_estimateCall: { result: { success: false, error: 'some refusal' } } });
-        await expect(estimatePostCost(refused.rpcClient, { from, contract, method: 'makePost', text: 'hi', storeText: false, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
+        await expect(estimatePostCost(refused.rpcClient, { from, contract, method: 'makePost', text: 'hi', tags: [], storeText: false, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
             .rejects.toThrow('some refusal');
 
         const broke = fakeNode({ bcn_estimateTx: { error: { message: 'insufficient funds' } } });
-        await expect(estimatePostCost(broke.rpcClient, { from, contract, method: 'makePost', text: 'hi', storeText: true, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
+        await expect(estimatePostCost(broke.rpcClient, { from, contract, method: 'makePost', text: 'hi', tags: [], storeText: true, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
             .rejects.toThrow('insufficient funds');
     });
 });

@@ -1,11 +1,11 @@
-import { getDisplayAddressShort, getDisplayDateTime, getDisplayTimeAgo, getIdentityStatus, getMessageLines, getProfilePic, likeEmoji } from "../logic/utils";
+import { getDisplayAddressShort, getDisplayDateTime, getDisplayTimeAgo, getIdentityStatus, getMessageLines, getProfilePic, getTextWithDisplayTags, likeEmoji } from "../logic/utils";
 import { initDomSettings, messagePrefix, SET_NEW_POSTS_ADDED_DELAY, type MouseEventLocal, type PostDomSettings } from "../App.exports";
 import { useAppContext } from "../AppContext";
-import { getChildPostIds, getMediaFile, getPlaceholderPoster, hasRetryableMediaError, type Message } from "../logic/asyncUtils";
+import { getChildPostIds, getMediaFile, getPlaceholderPoster, hasRetryableMediaError } from "../logic/asyncUtils";
 import * as preV7 from "../logic/preV7";
 import { getMediaKind } from "../logic/media";
 import { useLocation, useNavigate } from "react-router";
-import { Fragment, useReducer } from "react";
+import { useReducer } from "react";
 import MediaComponent from "./MediaComponent";
 import MediaRetryButtonComponent from "./MediaRetryButtonComponent";
 import OneOnOneConversationHeaderComponent from "./OneOnOneConversationHeaderComponent";
@@ -16,7 +16,9 @@ import LoginPromptComponent from './LoginPromptComponent';
 import { CloseIcon, HeartIcon, ReplyIcon } from "./icons";
 import { cacheMessageReadStatus } from "../logic/messageReadStatusStore";
 import BannedLabelComponent from './BannedLabelComponent';
-import { getAddressBan, getPostHiddenStatus, isAddressBanned, moderationConfig } from '../logic/moderation';
+import TaggedTextComponent from './TaggedTextComponent';
+import TagTextareaComponent from './TagTextareaComponent';
+import { getAddressBan, isAddressBanned, isPublicMessageHidden, moderationConfig } from '../logic/moderation';
 
 type ConversationComponentProps = {
     conversationKey: string,
@@ -163,12 +165,7 @@ function ConversationComponent(props: ConversationComponentProps) {
     };
 
     const conversation = conversationsRef.current[conversationKey];
-    // Moderators hide a public message as a post; they can't read private ones.
-    const isHiddenPublicMessage = (message: Message) => message.kind === 'public' && !!getPostHiddenStatus({
-        postId: message.messageId, poster: message.sender, txHash: message.txHash, timestamp: message.timestamp,
-        isLike: false, postLevel: '', replyToPostId: '', channelPostId: '',
-    });
-    const messages = conversation.messages.map((messageId) => messagesRef.current[messageId]).filter(message => message && !message.isLike && !isHiddenPublicMessage(message));
+    const messages = conversation.messages.map((messageId) => messagesRef.current[messageId]).filter(message => message && !message.isLike && !isPublicMessageHidden(message));
     const participants = conversation.participants;
     // Fixed when the conversation started (getConversationKey): replies are of its kind.
     const kind = conversation.kind;
@@ -268,10 +265,10 @@ function ConversationComponent(props: ConversationComponentProps) {
                                     {awaitingReplyToMessage ?
                                         <p className="min-w-0 truncate">Reply to message loading...</p>
                                         :
-                                        <p className="min-w-0 truncate">{getMessageLines(replyToMessage.message).messageLines[0]}</p>
+                                        <p className="min-w-0 truncate">{getTextWithDisplayTags(getMessageLines(replyToMessage.message).messageLines[0], postersRef.current)}</p>
                                     }
                                 </div>}
-                                <p className={`max-w-full rounded-3xl px-4 py-2.5 text-[15px]/5 [word-break:break-word] empty:hidden ${isOwnMessage ? 'rounded-br-md bg-bubble-own text-btn-ink' : 'rounded-bl-md bg-bubble text-ink'}`}>{messageLines.map((line, i, arr) => <Fragment key={i}>{line}{arr.length - 1 !== i && <br />}</Fragment>)}</p>
+                                <p className={`max-w-full rounded-3xl px-4 py-2.5 text-[15px]/5 [word-break:break-word] empty:hidden ${isOwnMessage ? 'rounded-br-md bg-bubble-own text-btn-ink' : 'rounded-bl-md bg-bubble text-ink'}`}><TaggedTextComponent lines={messageLines} /></p>
                                 {messageMedia && (hasRetryableMediaError(message) ? <div className={`flex max-w-full flex-wrap items-center gap-x-3 gap-y-2 ${isOwnMessage ? 'flex-row-reverse' : ''}`}>
                                     {messageMedia}
                                     <MediaRetryButtonComponent onRetry={() => retryMessageMediaHandler(message.messageId)} />
@@ -299,13 +296,13 @@ function ConversationComponent(props: ConversationComponentProps) {
             {(isParticipant || !sessionVerified) && <div className="flex flex-col gap-2 border-t border-line px-4 py-3">
                 {isPublicRequest && <p className="text-[13px] text-ink-muted">You're named in this public conversation. Anyone can read it, and what you send here.</p>}
                 {discussReplyToPost && <div className="flex items-center gap-2 text-[13px] text-ink-muted">
-                    <p className="min-w-0 flex-1 truncate">Replying to {getDisplayAddressShort(discussReplyToPost!.sender, postersRef.current[discussReplyToPost!.sender])}: {getMessageLines(discussReplyToPost!.message).messageLines[0]}</p>
+                    <p className="min-w-0 flex-1 truncate">Replying to {getDisplayAddressShort(discussReplyToPost!.sender, postersRef.current[discussReplyToPost!.sender])}: {getTextWithDisplayTags(getMessageLines(discussReplyToPost!.message).messageLines[0], postersRef.current)}</p>
                     <button type="button" aria-label="Cancel reply" title="Cancel reply" className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-full hover:bg-ink/10" onClick={() => setDiscussReplyToPostIdHandler(conversationKey)}>
                         <CloseIcon className="size-3.5" />
                     </button>
                 </div>}
                 {!sessionVerified ? <LoginPromptComponent action="reply" className="py-0" /> : <>
-                    <textarea
+                    <TagTextareaComponent
                         id={`message-input-${conversationKey}`}
                         rows={2}
                         className="field-sizing-content max-h-[312px] min-h-[44px] w-full resize-none rounded-2xl bg-field px-4 py-2.5 text-[15px]/5 outline-none scrollbar-thin placeholder:text-ink-muted focus:ring-1 focus:ring-accent"

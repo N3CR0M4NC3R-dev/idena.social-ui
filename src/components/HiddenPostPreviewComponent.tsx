@@ -4,6 +4,7 @@ import { showNeedsProofNotice } from '../App.exports';
 import { getPostMediaItems } from '../logic/asyncUtils';
 import { getDisplayAddressShort, getDisplayTimeAgo, getMessageLines } from '../logic/utils';
 import MediaGalleryComponent from './MediaGalleryComponent';
+import TaggedTextComponent from './TaggedTextComponent';
 
 type HiddenPostPreviewComponentProps = {
     postId: string,
@@ -53,7 +54,7 @@ function HiddenPostPreviewComponent(props: HiddenPostPreviewComponentProps) {
                     : showNeedsProofNotice}
             </p>
             {revealed && <div className="mt-1 rounded-xl bg-ink/[0.04] px-3 py-2">
-                {loading ? <p className="text-[13px] text-ink-muted">Loading…</p> : <p className="text-[15px]/5 text-ink [word-break:break-word]">{getMessageLines(post.message).messageLines.map((line, i, lines) => <span key={i}>{line}{i < lines.length - 1 && <br />}</span>)}</p>}
+                {loading ? <p className="text-[13px] text-ink-muted">Loading…</p> : <p className="text-[15px]/5 text-ink [word-break:break-word]"><TaggedTextComponent lines={getMessageLines(post.message).messageLines} /></p>}
                 {mediaFiles.length > 0 && <div className="mt-2">
                     <MediaGalleryComponent files={mediaFiles} singleClassName="max-h-80 max-w-full size-auto rounded-2xl border border-line" gridClassName="w-full sm:max-w-100" />
                 </div>}

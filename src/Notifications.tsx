@@ -1,15 +1,16 @@
+import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useAppContext } from './AppContext';
 import { type NotificationItem } from './App.exports';
 import PostComponent from './components/PostComponent';
 import ObjectUrlImageComponent from './components/ObjectUrlImageComponent';
 import PageHeaderComponent from './components/PageHeaderComponent';
-import { BellIcon, HeartIcon, ReplyIcon, TipIcon } from './components/icons';
-import { getNotificationKey, getProfilePic, getSpotlightPostDetails } from './logic/utils';
+import { BellIcon, HeartIcon, ReplyIcon, TagIcon, TipIcon } from './components/icons';
+import { getMessageLines, getNotificationKey, getProfilePic, getSpotlightPostDetails, getTextWithDisplayTags } from './logic/utils';
 import { cacheNotification } from './logic/notificationsStore';
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { createPostDisplayResolverFromRefs, isSpotlightShown } from './logic/postDisplay';
-import { getPostHiddenStatus } from './logic/moderation';
+import { getPostHiddenStatus, isPublicMessageHidden } from './logic/moderation';
 
 const sortFn = (a: NotificationItem, b: NotificationItem) => b.timestamp - a.timestamp;
 
@@ -24,6 +25,7 @@ function Notifications() {
         unreadNotificationsThisVisitRef,
         markAllNotificationsRead,
         tipsRef,
+        messagesRef,
         postersAddress,
     } = useAppContext();
 
@@ -34,6 +36,11 @@ function Notifications() {
     // No activity for hidden replies and comments, even ones shown as placeholders, or for posts in removed threads.
     // Likes and tips still count, but what they're on can be removed.
     const isNotificationShown = (notification: NotificationItem) => {
+        if (notification.messageId) {
+            const message = messagesRef.current[notification.messageId];
+            return !message || !isPublicMessageHidden(message);
+        }
+
         const post = postsRef.current[notification.postId];
         if (!post) return true;
         const spotlightPost = post.isLike ? postsRef.current[post.replyToPostId] : post;
@@ -63,6 +70,47 @@ function Notifications() {
         locationKey,
     );
 
+    const markRead = (notificationKey: string, notification: NotificationItem) => {
+        if (notification.read !== false) return;
+        unreadNotificationsThisVisitRef.current.add(notificationKey);
+        const newNotification = { ...notification, read: true };
+        notificationsRef.current.set(notificationKey, newNotification);
+        cacheNotification(newNotification, postersAddress);
+    };
+
+    // What happened, who did it, and below it what it was about.
+    const renderNotification = (key: string, notificationKey: string, icon: ReactNode, message: string, from: string, fromState: string, content: ReactNode) =>
+        <li key={key} className={unreadNotificationsThisVisitRef.current.has(notificationKey) ? 'bg-btn/50' : ''}>
+            <div className="flex gap-3 px-4 pt-3">
+                <div className="w-10 flex-none flex justify-end">
+                    {icon}
+                </div>
+                <p className="min-w-0 flex-1 pt-1 text-[15px]/5 text-ink [word-break:break-word]">{message} from <Link to={`/profile/${from}`} className="group inline-flex items-center gap-1 align-top"><ObjectUrlImageComponent file={getProfilePic(postersRef.current[from], fromState)} className="size-5 flex-none rounded-full bg-surface object-cover group-hover:opacity-85" /></Link></p>
+            </div>
+            {content}
+        </li>;
+
+    // Tagged in a message: its first line, which opens its conversation.
+    const renderMessageNotification = (notificationKey: string, notification: NotificationItem) => {
+        const message = messagesRef.current[notification.messageId!];
+        // Not read yet by the scan, or private and you're logged in without your key.
+        if (!message) return null;
+
+        markRead(notificationKey, notification);
+
+        return renderNotification(
+            notificationKey,
+            notificationKey,
+            <TagIcon className="size-7 text-link" />,
+            `You were tagged in a ${message.kind === 'public' ? 'public ' : ''}message`,
+            message.sender,
+            message.sendersDetails_atTimeOfMessage.state,
+            <div className="border-b border-line pt-1 pr-4 pb-3 pl-[68px]">
+                <Link to={`/conversation/${message.conversationKey}`} className="block truncate text-[15px]/5 text-ink-muted hover:underline">{getTextWithDisplayTags(getMessageLines(message.message).messageLines[0], postersRef.current)}</Link>
+            </div>,
+        );
+    };
+
     return (<>
         <PageHeaderComponent
             title="Notifications"
@@ -72,6 +120,8 @@ function Notifications() {
             {
                 visibleNotificationKeys.map((notificationKey: string) => {
                     const notification = notificationsRef.current.get(notificationKey)!;
+                    if (notification.messageId) return renderMessageNotification(notificationKey, notification);
+
                     const { postId, type: postType, tipTxHash } = notification;
                     const post = postsRef.current[postId];
                     const spotlightPost = post?.isLike ? postsRef.current[post.replyToPostId] : post;
@@ -103,12 +153,13 @@ function Notifications() {
                     } else if (postType === 'reply') {
                         notificationMessage = 'Your post has received a reply';
                         notificationIcon = <ReplyIcon className="size-7 text-comment" />;
+                    } else if (postType === 'tag') {
+                        notificationMessage = `You were tagged in a ${post.postLevel.toLowerCase()}`;
+                        notificationIcon = <TagIcon className="size-7 text-link" />;
                     } else {
                         notificationMessage = `You have received an interaction`;
                         notificationIcon = <BellIcon className="size-7 text-ink" />;
                     }
-
-                    const notificationFromPic = getProfilePic(postersRef.current[notificationFrom], notificationFromState);
 
                     const {
                         replyPostId,
@@ -122,30 +173,25 @@ function Notifications() {
                         return null;
                     }
 
-                    if (notification.read === false) {
-                        unreadNotificationsThisVisitRef.current.add(notificationKey);
-                        const newNotification = { ...notification, read: true };
-                        notificationsRef.current.set(notificationKey, newNotification);
-                        cacheNotification(newNotification, postersAddress);
-                    }
+                    markRead(notificationKey, notification);
 
                     const addedUniquity = postType === 'tip' ? `-${tipTxHash}` : post.isLike ? `-${post.postId}` : '';
                     const postItemKeyUnique = postItemKey + addedUniquity;
 
-                    return <li key={postItemKeyUnique} className={unreadNotificationsThisVisitRef.current.has(notificationKey) ? 'bg-btn/50' : ''}>
-                        <div className="flex gap-3 px-4 pt-3">
-                            <div className="w-10 flex-none flex justify-end">
-                                {notificationIcon}
-                            </div>
-                            <p className="min-w-0 flex-1 pt-1 text-[15px]/5 text-ink [word-break:break-word]">{notificationMessage} from <Link to={`/profile/${notificationFrom}`} className="group inline-flex items-center gap-1 align-top"><ObjectUrlImageComponent file={notificationFromPic} className="size-5 flex-none rounded-full bg-surface object-cover group-hover:opacity-85" /></Link></p>
-                        </div>
+                    return renderNotification(
+                        postItemKeyUnique,
+                        notificationKey,
+                        notificationIcon,
+                        notificationMessage,
+                        notificationFrom,
+                        notificationFromState,
                         <PostComponent
                             uniqueKey={postItemKeyUnique}
                             postId={parentPost.postId}
                             spotlightReplyPostId={replyPostId}
                             spotlightDiscussionPostId={discussionPostId}
-                        />
-                    </li>;
+                        />,
+                    );
                 })}
         </ul>
         {hasMore && <div ref={sentinelRef} className="h-px" aria-hidden="true" />}

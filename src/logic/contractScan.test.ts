@@ -140,6 +140,18 @@ describe('posts', () => {
         expect(withPostContent(newPost!, undefined)).toBeUndefined();
     });
 
+    it('keeps the accounts a post lists as tagged, also once its payload is fetched', async () => {
+        const content = { message: 'ipfs://cid', tags: [someoneElse] };
+        const { newPost } = await getNewPost(makePostTx(5, { content }), '', 'discuss:', ref({}));
+        const { newPost: pending } = await getNewPost(makePostTx(5), '', 'discuss:', ref({}));
+        const { newPost: untagged } = await getNewPost(makePostTx(5, { content: { message: 'hi' } }), '', 'discuss:', ref({}));
+
+        expect(newPost!.tags).toEqual([someoneElse]);
+        expect(pending!.tags).toBeUndefined();
+        expect(withPostContent(pending!, postArgs(content))!.tags).toEqual([someoneElse]);
+        expect(untagged!).not.toHaveProperty('tags');
+    });
+
     it('recognises a post already read', async () => {
         const posts = ref<Record<string, Post>>({ '6': { postId: '6' } as Post });
         expect((await getNewPost(makePostTx(6, { content: { message: 'x' } }), '', 'discuss:', posts)).continued).toBe('already-captured');
@@ -161,11 +173,12 @@ describe('deletes', () => {
     });
 
     it('removes what a deleted post held, keeping its place in its thread', () => {
-        const post = { postId: '7', poster, message: 'hello', media: 'ipfs://a', mediaType: 'image/png', replyToPostId: '3', postLevel: 'Reply', payloadPending: true } as Post;
+        const post = { postId: '7', poster, message: 'hello', media: 'ipfs://a', mediaType: 'image/png', replyToPostId: '3', postLevel: 'Reply', payloadPending: true, tags: [someoneElse] } as Post;
         const deleted = getDeletedPost(post);
 
         expect(deleted).toMatchObject({ postId: '7', poster, replyToPostId: '3', postLevel: 'Reply', deleted: true, message: '', media: '', mediaType: '', payloadPending: false });
         expect(deleted.mediaItems).toBeUndefined();
+        expect(deleted.tags).toBeUndefined();
     });
 
     it('refuses a delete without its event', async () => {

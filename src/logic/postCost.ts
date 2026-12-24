@@ -54,6 +54,7 @@ type PostCostInput = {
     contract: string,
     method: string,
     text: string,
+    tags: string[],
     storeText: boolean,
     attachments: PostMediaAttachment[],
     storeMedia: boolean,
@@ -116,7 +117,7 @@ export const getMostNeeded = (storeFees: Decimal[], postMaxFee: Decimal, amount:
 // Estimates what submitPostHandler will send, without sending anything. ipfs_cid gives the CID ipfs_add will, without
 // storing the file, so each storeToIpfs transaction and the post's own argument are the ones that will be sent.
 export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInput): Promise<PostCost> => {
-    const { from, contract, method, text, storeText, attachments, storeMedia, replyToPostId, channelId } = input;
+    const { from, contract, method, text, tags, storeText, attachments, storeMedia, replyToPostId, channelId } = input;
 
     const storeFees: Decimal[] = [];
     let longVideo = false;
@@ -156,7 +157,7 @@ export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInpu
         mediaType.push(attachment.file.type);
     }
 
-    const { txAmount, args } = getMakePostTransactionPayload(method, message, replyToPostId, channelId, media, mediaType);
+    const { txAmount, args } = getMakePostTransactionPayload(method, message, replyToPostId, channelId, media, mediaType, tags);
 
     // The same dry run makeCallTransaction sends the post after, so its max fee is the one sent.
     const { fee: postFee, maxFee: postMaxFee } = await estimateContractCall(rpcClient, { from, contract, method, amount: txAmount.toNumber(), args });

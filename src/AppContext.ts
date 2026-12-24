@@ -88,6 +88,7 @@ export type AppContextValue = {
     getPostLikes: (postId: string) => Post[],
     isPostLikedByYou: (postId: string) => boolean,
     requestPostContent: (postId: string) => void,
+    requestPoster: (address: string) => void,
     retryMessageMediaHandler: (messageId: string) => Promise<boolean>,
     retryProfilePicHandler: (address: string) => Promise<boolean>,
 

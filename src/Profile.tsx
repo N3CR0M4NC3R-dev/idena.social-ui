@@ -9,7 +9,7 @@ import MediaRetryButtonComponent from "./components/MediaRetryButtonComponent";
 import ObjectUrlImageComponent from "./components/ObjectUrlImageComponent";
 import PageHeaderComponent from "./components/PageHeaderComponent";
 import { ExternalLinkIcon, FlagIcon, MessagesIcon, SpinnerIcon } from "./components/icons";
-import { keccak256 } from "js-sha3";
+import { keccak256 } from "./logic/keccak";
 import { useEffect, useReducer, useState } from "react";
 import { describeAddressBanEnd, getAddressBan, isAddressBanned, moderationConfig, type ModeratorRole } from "./logic/moderation";
 

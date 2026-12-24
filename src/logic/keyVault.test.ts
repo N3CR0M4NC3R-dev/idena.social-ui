@@ -1,5 +1,5 @@
+import { createHash } from 'node:crypto';
 import { secp256k1 } from '@noble/curves/secp256k1';
-import { sha3_256 } from 'js-sha3';
 import { hexToUint8Array, toHexString } from 'idena-sdk-js-lite';
 import { exportPrivateKey, forgetUnlockedKey, generatePrivateKey, getUnlockedKey, onKeyShared, opensWrappedKey, parseWrappedKey, requestKeyFromOtherTabs, serializeWrappedKey, setUnlockedKey, shareUnlockedKey, takeReloadHandoff, UNLOCK_HANDOFF, unlockExportedKey, unlockWrappedKey, unwrapPrivateKey, wrapPrivateKey, WRAP_ITERATIONS } from './keyVault';
 
@@ -71,7 +71,7 @@ describe('saving a key encrypted with your password', () => {
     it('opens a key as the Idena apps export it', async () => {
         const key = new Uint8Array(32).fill(0x22);
         const iv = new Uint8Array(12).fill(7);
-        const aesKey = await crypto.subtle.importKey('raw', new Uint8Array(sha3_256.array('pw')), 'AES-GCM', false, ['encrypt']);
+        const aesKey = await crypto.subtle.importKey('raw', new Uint8Array(createHash('sha3-256').update('pw').digest()), 'AES-GCM', false, ['encrypt']);
         const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, key));
         const encryptedPrivateKey = `${toHexString(iv, false)}${toHexString(ciphertext, false)}`;
 
@@ -87,7 +87,7 @@ describe('saving a key encrypted with your password', () => {
 
         // Opened the Idena apps' way: AES-GCM with the password's sha3-256, the 12-byte IV first.
         const bytes = hexToUint8Array(encryptedPrivateKey);
-        const aesKey = await crypto.subtle.importKey('raw', new Uint8Array(sha3_256.array('pw')), 'AES-GCM', false, ['decrypt']);
+        const aesKey = await crypto.subtle.importKey('raw', new Uint8Array(createHash('sha3-256').update('pw').digest()), 'AES-GCM', false, ['decrypt']);
         const plain = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.slice(0, 12) }, aesKey, bytes.slice(12)));
         expect(toHexString(plain, true)).toBe(privateKey);
 

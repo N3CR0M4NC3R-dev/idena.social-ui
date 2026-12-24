@@ -2,7 +2,7 @@ import { secp256k1 } from '@noble/curves/secp256k1';
 import { hkdf } from '@noble/hashes/hkdf';
 import { sha256 } from '@noble/hashes/sha2';
 import { hexToUint8Array } from 'idena-sdk-js-lite';
-import { keccak256 } from 'js-sha3';
+import { keccak256 } from './keccak';
 
 // The content of a message sent to contract v7: the bytes sendMessage and sendPublicMessage take as their second
 // argument. The contract never reads them, so the format is the UI's own, and a new version byte can change it without

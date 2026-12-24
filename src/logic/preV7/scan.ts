@@ -1,8 +1,8 @@
-import { decrypt } from 'eciesjs';
 import { hexToUint8Array } from 'idena-sdk-js-lite';
-import { keccak256 } from 'js-sha3';
 import type { EventTransaction } from '../../App.exports';
 import { identityStateConversion, type Message, type Post, type Tip } from '../asyncUtils';
+import { decrypt } from '../ecies';
+import { keccak256 } from '../keccak';
 import { cacheMessage } from '../messagesStore';
 import { cachePost } from '../postsStore';
 import type { UnlockKey } from '../signedTx';

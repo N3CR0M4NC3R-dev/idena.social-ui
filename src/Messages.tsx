@@ -9,6 +9,7 @@ import MediaComponent from "./components/MediaComponent";
 import PageHeaderComponent from "./components/PageHeaderComponent";
 import ComposerToolbarComponent from "./components/ComposerToolbarComponent";
 import LoginPromptComponent from './components/LoginPromptComponent';
+import TagTextareaComponent from './components/TagTextareaComponent';
 import { CloseIcon, UserPlusIcon } from "./components/icons";
 import { getMediaKind } from "./logic/media";
 import { useInfiniteScroll } from "./logic/useInfiniteScroll";
@@ -211,7 +212,7 @@ function Messages() {
                         </div>)}
                     </div>
                 </div>}
-                <textarea
+                <TagTextareaComponent
                     id='message-input-main'
                     rows={4}
                     className="field-sizing-content max-h-[520px] min-h-[104px] w-full resize-none rounded-2xl bg-field px-4 py-3 text-[15px]/5 outline-none scrollbar-thin placeholder:text-ink-muted focus:ring-1 focus:ring-accent"

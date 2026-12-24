@@ -1,7 +1,6 @@
 import Decimal from "decimal.js";
 import imageType from 'image-type';
 import isSvg from 'is-svg';
-import { decrypt, encrypt } from "eciesjs";
 import { calculateMaxFee, cleanDisplayText, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, isValidAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey } from "./utils";
 import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, publicKeyToAddress, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
 // Inlined as a data URL: it stands in for media that failed to load, often because the network is down, so it must load without it.
@@ -12,6 +11,7 @@ import { cacheAnyMessage } from "./messagesStore";
 import { isAddressBanned } from "./moderation";
 import { getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
 import { readRawTxPayload, readRpcTxPayload, tipToBaseUnits, type PayloadExpectation } from "./contract";
+import { decrypt, encrypt } from "./ecies";
 import { encodePrivateMessage, encodePublicMessage, type MessageBody, type MessageKind } from "./messageFormat";
 import { ERROR_LOADING_MEDIA_FILE_NAME, getAvMediaType, getMediaKind, sniffMediaFormat, splitPostMedia, withoutMediaDetails } from "./media";
 
@@ -54,6 +54,8 @@ export type Post = {
     deleted?: boolean,
     // Hidden or deleted when scanned: its text and media are fetched from its payload when it shows.
     payloadPending?: boolean,
+    // The accounts it lists as tagged: what counts is its text (getTagStatus in userTags.ts).
+    tags?: string[],
 };
 // cid is empty for media stored in the post itself.
 export type MediaItem = { file: File, cid: string };
@@ -382,6 +384,9 @@ export const getChildPostIds = (parentId: string, postsTreeRef: Record<string, s
     return childPostIds;
 };
 
+// Shown for a text that couldn't be read from IPFS.
+export const TEXT_NOT_LOADED = 'Issue loading message from IPFS';
+
 export type MessagePromise = Promise<{ id: string, message: string }>;
 export const getMessage = async (id: string, message: string, rpcClient: RpcClient, textPassword?: string): MessagePromise => {
     if (message.startsWith('ipfs://')) {
@@ -389,7 +394,7 @@ export const getMessage = async (id: string, message: string, rpcClient: RpcClie
         const { result: getCidResult } = await rpcClient('ipfs_get', [cid], true);
 
         if (!getCidResult) {
-            message = 'Issue loading message from IPFS';
+            message = TEXT_NOT_LOADED;
             return { id, message };
         }
 
@@ -775,6 +780,19 @@ export const getNameHolderWithRpc = async (rpcClient: RpcClient, name: string) =
     return holder === undefined || isValidAddress(holder) ? holder : '';
 };
 
+// Names that start with prefix, in alphabetical order, with the addresses that hold them: the node goes through the map
+// in the order of its keys, from the one given on. Empty when it couldn't be read, as from a node without this method.
+export const findNamesWithRpc = async (rpcClient: RpcClient, prefix: string, limit: number): Promise<{ name: string, address: string }[]> => {
+    const startKey = toHexString(new TextEncoder().encode(`n:${prefix}`), true);
+    const { result } = await rpcClient('contract_iterateMap', [PROFILE_CONTRACT_ADDRESS, 'n:', startKey, 'string', 'string', limit], true);
+    const items: { key?: unknown, value?: unknown }[] = Array.isArray(result?.items) ? result.items : [];
+
+    return items.flatMap(({ key: name, value: address }) =>
+        typeof name === 'string' && isProfileName(name) && name.startsWith(prefix) && typeof address === 'string' && isValidAddress(address)
+            ? [{ name, address: address.toLowerCase() }]
+            : []);
+};
+
 // A part that couldn't be read is undefined, so that the poster lookup keeps what it knew before (completePoster).
 export const getProfileTextWithRpc = async (rpcClient: RpcClient, address: string) => {
     const [ name, bio, pictureUrl ] = await Promise.all([
@@ -938,13 +956,14 @@ export const submitPost = async (
     inputPost: string,
     media: string[],
     mediaType: string[],
+    tags: string[],
     replyToPostId: string | null,
     channelId: string | null,
     signer: TxSigner,
     rpcClient: RpcClient,
 ) => {
-    const { txAmount, args, payload } = getMakePostTransactionPayload(makePostMethod, inputPost, replyToPostId, channelId, media, mediaType);
-    const inputPostLength = inputPost.length + JSON.stringify(media).length;
+    const { txAmount, args, payload } = getMakePostTransactionPayload(makePostMethod, inputPost, replyToPostId, channelId, media, mediaType, tags);
+    const inputPostLength = inputPost.length + JSON.stringify(media).length + JSON.stringify(tags).length;
 
     return makeCallTransaction(
         postersAddress,

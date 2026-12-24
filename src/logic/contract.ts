@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import { CallContractAttachment, hexToUint8Array, Transaction, transactionType } from 'idena-sdk-js-lite';
-import { keccak256 } from 'js-sha3';
+import { keccak256 } from './keccak';
+import { toTagList } from './userTags';
 
 // The idena.social contract the app uses, v7, and how it's read: its events carry ids and addresses only, and a post's
 // or message's content is read from the transaction's payload, after checking the transaction is the one the events
@@ -177,7 +178,8 @@ export const readRawTxPayload = (raw: unknown, expected: PayloadExpectation) => 
     }
 };
 
-export type PostContent = { message: string, media: string[], mediaType: string[] };
+// tags: the accounts its text tags (userTags.ts), as the post lists them.
+export type PostContent = { message: string, media: string[], mediaType: string[], tags: string[] };
 
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string');
 
@@ -203,7 +205,7 @@ export const readPostContent = (arg: Uint8Array | undefined): PostContent | unde
     if (!message.length && !media.length) return;
     if (media.length !== mediaType.length) return;
 
-    return { message, media, mediaType };
+    return { message, media, mediaType, tags: toTagList(Array.isArray(tags) ? tags : []) };
 };
 
 // The contract takes tips in base units (1 iDNA = 10^18) as 1 to 30 digits. A tip typed in iDNA as the contract takes it,

@@ -1,6 +1,6 @@
 import { getNameHolderWithRpc, getProfileTextWithRpc } from '../logic/asyncUtils';
 import { getMediaNoun } from '../logic/media';
-import { getDisplayAddress, isValidLowerCaseAddress } from '../logic/utils';
+import { getDisplayAddress, getTextWithDisplayTags, isValidLowerCaseAddress } from '../logic/utils';
 import { findPostImage, readIpfs, readVideoThumbnail } from './images';
 import { findPost, isAccountHidden, readPoster, type FoundPost } from './lookup';
 import { LookupFailedError, type Sources } from './sources';
@@ -63,7 +63,7 @@ export const getPostPreview = async (sources: Sources, siteUrl: string, postId: 
 
     return {
         title: `${author}${post.topic ? ` in r/${post.topic}` : ''} on Idena Social`,
-        description: toDescription(text) || (post.media.length ? capitalize(getMediaNoun(post.media[0].mediaType)) : ''),
+        description: toDescription(getTextWithDisplayTags(text)) || (post.media.length ? capitalize(getMediaNoun(post.media[0].mediaType)) : ''),
         url: `${siteUrl}/post/${postId}`,
         imageUrl: hasPicture ? siteUrl + postImagePath(postId) : getAuthorImageUrl(siteUrl, post.poster, post.isHuman, profile),
         imageAlt: hasPicture ? `${image ? 'Image' : 'Video'} posted by ${author}` : `Profile picture of ${author}`,

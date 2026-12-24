@@ -1,5 +1,5 @@
 import { CallContractAttachment, contractArgumentFormat, privateKeyToAddress, publicKeyToAddress, Transaction, transactionType } from 'idena-sdk-js-lite';
-import { keccak256 } from 'js-sha3';
+import { keccak256 } from './keccak';
 import { getPayloadWithIndexerApiOrRpc, getPubkeyWithRpc, type RpcClient } from './asyncUtils';
 
 const contract = '0x' + '33'.repeat(20);
