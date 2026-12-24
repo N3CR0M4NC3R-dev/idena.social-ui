@@ -1,7 +1,7 @@
 import { Link, Navigate, Outlet, useLocation, useMatch, useNavigate, useParams } from "react-router";
 import { useAppContext } from "./AppContext";
-import { type Poster, getPosterPromise } from "./logic/asyncUtils";
-import { getDisplayAddress, getIdentityStatus, getProfilePic, isProfilePicUnavailable } from "./logic/utils";
+import { type Poster, getNameHolderWithRpc, getPosterPromise } from "./logic/asyncUtils";
+import { getDisplayAddress, getIdentityStatus, getProfilePic, isProfilePicUnavailable, isValidAddress } from "./logic/utils";
 import { CANNOT_EDIT_PROFILE, getEditStanding } from "./logic/profileEdit";
 import { zeroAddress, type MouseEventLocal } from "./App.exports";
 import LdsSpinnerComponent from "./components/LdsSpinnerComponent";
@@ -151,11 +151,78 @@ function ProfileTabComponent(props: ProfileTabComponentProps) {
     );
 }
 
+const NAME_LOOKUP_RETRY_MS = 5_000;
+
+// Names looked up since the app opened, so that going back to a profile shows it at once.
+const nameHolders = new Map<string, string>();
+
+// A profile link with a name in place of the address: the profile of whoever holds the name now. It's looked up each
+// time, as a name can be given up and claimed by someone else.
+function ProfileByNameComponent({ name, profilePath }: { name: string, profilePath: string }) {
+    const navigate = useNavigate();
+    const { rpcClientRef } = useAppContext();
+    const [holder, setHolder] = useState(() => nameHolders.get(name));
+
+    // Undefined on App's first render, which creates it.
+    const rpcClient = rpcClientRef.current;
+
+    useEffect(() => {
+        if (!rpcClient) return;
+
+        let ignore = false;
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+        const lookUp = async () => {
+            const foundHolder = await getNameHolderWithRpc(rpcClient, name);
+            if (ignore) return;
+
+            if (foundHolder === undefined) {
+                retryTimer = setTimeout(lookUp, NAME_LOOKUP_RETRY_MS);
+                return;
+            }
+
+            nameHolders.set(name, foundHolder);
+            setHolder(foundHolder);
+        };
+        lookUp();
+
+        return () => {
+            ignore = true;
+            clearTimeout(retryTimer);
+        };
+    }, [rpcClient, name]);
+
+    if (holder) {
+        return <ProfileByAddressComponent address={holder} profilePath={profilePath} />;
+    }
+
+    return (<>
+        <PageHeaderComponent title="Profile" onBack={() => navigate(-1)} />
+        {holder === undefined ? <LdsSpinnerComponent /> : <p className="px-8 py-6 text-center text-[15px] text-ink-muted">This profile couldn't be found.</p>}
+    </>);
+}
+
+// The link's :address can be a name too. Its tabs get the address from the outlet's context, not from the link.
 function Profile() {
-    const { address } = useParams();
+    const addressOrName = useParams().address!.toLowerCase();
+    const subTab = useMatch('/profile/:address/:subTab')?.params.subTab;
+    const { pathname } = useLocation();
+
+    const profilePath = `/profile/${encodeURIComponent(addressOrName)}`;
+    const canonicalPath = subTab ? `${profilePath}/${subTab.toLowerCase()}` : profilePath;
+
+    if (pathname !== canonicalPath) {
+        return <Navigate to={canonicalPath} replace />;
+    }
+
+    return isValidAddress(addressOrName)
+        ? <ProfileByAddressComponent address={addressOrName} profilePath={profilePath} />
+        : <ProfileByNameComponent key={addressOrName} name={addressOrName} profilePath={profilePath} />;
+}
+
+function ProfileByAddressComponent({ address, profilePath }: { address: string, profilePath: string }) {
     const navigate = useNavigate();
     const location = useLocation();
-    const subTab = useMatch('/profile/:address/:subTab')?.params.subTab;
     const [editProfileLoading, setEditProfileLoading] = useState(false);
     const [, forceUpdate] = useReducer((x: number) => x + 1, 0);
 
@@ -176,19 +243,15 @@ function Profile() {
         retryProfilePicHandler,
     } = useAppContext();
 
-    const profilePath = `/profile/${encodeURIComponent(address!.toLowerCase())}`;
-    const canonicalPath = subTab ? `${profilePath}/${subTab.toLowerCase()}` : profilePath;
-    const isCanonicalPath = location.pathname === canonicalPath;
-
-    const shownPoster = isCanonicalPath ? postersRef.current[address!] : undefined;
+    const shownPoster = postersRef.current[address];
     // Asked on every render: App creates the RPC client after its first one, and a stale poster is fetched again.
-    const posterPromise = isCanonicalPath ? getPosterPromise(
-        address!,
+    const posterPromise = getPosterPromise(
+        address,
         postersRef,
         findPostsWithRef.current === 'indexer-api',
         rpcClientRef.current!,
         indexerApiUrlRef,
-    ) : undefined;
+    );
 
     // Shows the poster as soon as it's fetched. A failed fetch leaves it as it was, and the next render tries again.
     useEffect(() => {
@@ -203,10 +266,6 @@ function Profile() {
             ignore = true;
         };
     }, [posterPromise]);
-
-    if (!isCanonicalPath) {
-        return <Navigate to={canonicalPath} replace />;
-    }
 
     const poster = shownPoster ?? {} as Poster;
 
@@ -285,7 +344,7 @@ function Profile() {
                 <ProfileTabComponent label="Tips" isActive={location.pathname === `${profilePath}/tips`} onClick={(e) => handleClickAddress(e, `${profilePath}/tips`)} />
                 <ProfileTabComponent label="Media" isActive={location.pathname === `${profilePath}/media`} onClick={(e) => handleClickAddress(e, `${profilePath}/media`)} />
             </div>
-            <Outlet />
+            <Outlet context={address} />
         </>}
     </>);
 }

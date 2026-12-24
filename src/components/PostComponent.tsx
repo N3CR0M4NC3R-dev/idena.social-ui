@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useReducer, type FocusEventHandler, type ReactNode } from 'react';
+import { Fragment, useEffect, useReducer, useState, type FocusEventHandler, type ReactNode } from 'react';
 import { getChildPostIds, getPostMediaItems, hasPostVideoError, hasRetryablePostMediaError, isPostMediaPending, isPostTextPending, type Post } from '../logic/asyncUtils';
 import * as preV7 from '../logic/preV7';
 import MediaGalleryComponent from './MediaGalleryComponent';
@@ -19,6 +19,7 @@ import { createPostDisplayResolverFromRefs } from '../logic/postDisplay';
 import OwnBanNoticeComponent from './OwnBanNoticeComponent';
 import PostMenuComponent from './PostMenuComponent';
 import PendingPostContentComponent from './PendingPostContentComponent';
+import SendTipComponent from './SendTipComponent';
 import { getStoringVideoText } from '../logic/storePacing';
 
 const avatarClassName = 'flex-none cursor-pointer rounded-full bg-surface object-cover hover:opacity-85';
@@ -68,7 +69,6 @@ function PostComponent(props: PostComponentProps) {
         setBrowserStateHistorySettings,
         handleOpenLikesModal,
         handleOpenTipsModal,
-        handleOpenSendTipModal,
         handleOpenAddMediaModal,
         handleOpenRpcMakePostModal,
         handleExpandImageModal,
@@ -89,6 +89,8 @@ function PostComponent(props: PostComponentProps) {
     } = useAppContext();
 
     const [, forceUpdate] = useReducer(x => x + 1, 0);
+    // The post, reply or comment whose tip area is open: one at a time.
+    const [tipToPostId, setTipToPostId] = useState<string>();
 
     const { key: locationKey } = location;
 
@@ -374,6 +376,30 @@ function PostComponent(props: PostComponentProps) {
         await submitLikeHandler(location, likedPostId);
     };
 
+    const canTip = (tipToPost: Post) => !inputPostDisabled && !preV7.isId(tipToPost.postId) && !tipToPost.deleted;
+
+    const toggleSendTipHandler = (e: MouseEventLocal, tipToPost: Post) => {
+        e.stopPropagation();
+
+        if (loginMethod === 'none') {
+            openLogin();
+            return;
+        }
+
+        if (!canTip(tipToPost)) {
+            return;
+        }
+
+        setTipToPostId((current) => current === tipToPost.postId ? undefined : tipToPost.postId);
+    };
+
+    const renderSendTip = (tipToPost: Post, className: string) => tipToPostId === tipToPost.postId && canTip(tipToPost) && <SendTipComponent
+        location={`${uniqueKey}-${tipToPost.postId}`}
+        postId={tipToPost.postId}
+        onClose={() => setTipToPostId((current) => current === tipToPost.postId ? undefined : current)}
+        className={className}
+    />;
+
     const likeLabel = (likedPostId: string) => isPostLikedByYou(likedPostId) ? 'Unlike' : 'Like';
 
     // Clicking a post, reply or comment opens its own page. A slow press, such as selecting text, doesn't, and nor do
@@ -483,12 +509,13 @@ function PostComponent(props: PostComponentProps) {
                             {replyLikes.length ? <button type="button" className={actionCountClassName} onClick={(e) => handleOpenLikesModal(e, replyLikes)}>{replyLikes.length}<span className="sr-only"> likes</span></button> : null}
                         </div>
                         <div className={`flex items-center ${isPostOutlet ? '' : 'flex-1'} ${postTips.totalAmount ? 'text-tip' : ''}`}>
-                            <button type="button" aria-label="Tip" title="Tip" className={`${actionButtonClassName} hover:bg-tip/20 hover:text-tip ${submittingTip === `${uniqueKey}-${post.postId}` ? 'bg-tip/10 text-tip' : ''}`} onClick={(e) => handleOpenSendTipModal(e, `${uniqueKey}-${post.postId}`, post)}>
+                            <button type="button" aria-label="Tip" title="Tip" aria-expanded={tipToPostId === post.postId} className={`${actionButtonClassName} hover:bg-tip/20 hover:text-tip ${submittingTip === `${uniqueKey}-${post.postId}` ? 'bg-tip/10 text-tip' : ''}`} onClick={(e) => toggleSendTipHandler(e, post)}>
                                 <TipIcon className={isPostOutlet ? 'size-[22.5px]' : 'size-[18.75px]'} />
                             </button>
                             {postTips.totalAmount ? <button type="button" className={actionCountClassName} onClick={(e) => handleOpenTipsModal(e, postTips.tips)}>{getDisplayTipAmount(postTips.totalAmount)} iDNA</button> : null}
                         </div>
                     </div>}
+                    {!isRevealed && renderSendTip(post, `basis-full ${isPostOutlet ? 'border-t border-line py-3' : 'pt-1 pb-2'}`)}
                     {!isBreakingChangeDisabled && showReplyInput && !isRevealed && <div className={`basis-full cursor-auto ${isPostOutlet ? 'border-t border-line pt-1 pb-3' : 'pb-2'}`} onClick={(e) => e.stopPropagation()}>
                         {!sessionVerified ? <LoginPromptComponent action="reply" className="mt-1" /> : <>
                             <OwnBanNoticeComponent postersAddress={postersAddress} className="mt-2" />
@@ -603,12 +630,13 @@ function PostComponent(props: PostComponentProps) {
                                                     {likesForReplyPost.length ? <button type="button" className={actionCountClassName} onClick={(e) => handleOpenLikesModal(e, likesForReplyPost)}>{likesForReplyPost.length}<span className="sr-only"> likes</span></button> : null}
                                                 </div>
                                                 <div className={`flex flex-1 items-center ${postTips.totalAmount ? 'text-tip' : ''}`}>
-                                                    <button type="button" aria-label="Tip" title="Tip" className={`${actionButtonClassName} hover:bg-tip/20 hover:text-tip ${submittingTip === `${uniqueKey}-${replyPost.postId}` ? 'bg-tip/10 text-tip' : ''}`} onClick={(e) => handleOpenSendTipModal(e, `${uniqueKey}-${replyPost.postId}`, replyPost)}>
+                                                    <button type="button" aria-label="Tip" title="Tip" aria-expanded={tipToPostId === replyPost.postId} className={`${actionButtonClassName} hover:bg-tip/20 hover:text-tip ${submittingTip === `${uniqueKey}-${replyPost.postId}` ? 'bg-tip/10 text-tip' : ''}`} onClick={(e) => toggleSendTipHandler(e, replyPost)}>
                                                         <TipIcon className="size-[18.75px]" />
                                                     </button>
                                                     {postTips.totalAmount ? <button type="button" className={actionCountClassName} onClick={(e) => handleOpenTipsModal(e, postTips.tips)}>{getDisplayTipAmount(postTips.totalAmount)} iDNA</button> : null}
                                                 </div>
                                             </div>}
+                                            {!replyIsRevealed && renderSendTip(replyPost, 'pt-1 pb-2')}
                                         </>}
                                         {/* Clicks in the comments don't open the reply's page: a comment opens its own. Its own background keeps a
                                             spotlighted reply's highlight off its comments. */}
@@ -674,12 +702,13 @@ function PostComponent(props: PostComponentProps) {
                                                                             {likesForDiscussionPost.length ? <button type="button" className="-ml-0.5 cursor-pointer hover:underline" onClick={(e) => handleOpenLikesModal(e, likesForDiscussionPost)}>{likesForDiscussionPost.length}<span className="sr-only"> likes</span></button> : null}
                                                                         </div>
                                                                         <div className={`flex items-center ${postTips.totalAmount ? 'text-tip' : ''}`}>
-                                                                            <button type="button" aria-label="Tip" title="Tip" className={`${commentActionButtonClassName} hover:bg-tip/20 hover:text-tip ${submittingTip === `${uniqueKey}-${discussionPost.postId}` ? 'bg-tip/10 text-tip' : ''}`} onClick={(e) => handleOpenSendTipModal(e, `${uniqueKey}-${discussionPost.postId}`, discussionPost)}>
+                                                                            <button type="button" aria-label="Tip" title="Tip" aria-expanded={tipToPostId === discussionPost.postId} className={`${commentActionButtonClassName} hover:bg-tip/20 hover:text-tip ${submittingTip === `${uniqueKey}-${discussionPost.postId}` ? 'bg-tip/10 text-tip' : ''}`} onClick={(e) => toggleSendTipHandler(e, discussionPost)}>
                                                                                 <TipIcon className="size-4" />
                                                                             </button>
                                                                             {postTips.totalAmount ? <button type="button" className="-ml-0.5 cursor-pointer hover:underline" onClick={(e) => handleOpenTipsModal(e, postTips.tips)}>{getShortDisplayTipAmount(postTips.totalAmount)}<span className="sr-only"> iDNA</span></button> : null}
                                                                         </div>
                                                                     </div>}
+                                                                    {!commentIsRevealed && renderSendTip(discussionPost, 'pt-1 pb-1')}
                                                                 </div>
                                                             </div>}
                                                         </li>

@@ -15,7 +15,6 @@ import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { defaultProfileActivity, discussPrefix, messagePrefix, modalClassNames, termsOfServiceUrl, thisChannelId, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type LongVideoHosting, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
 import { AppContext, type AppContextValue } from './AppContext';
 import ModalLikesTipsComponent from './components/ModalLikesTipsComponent';
-import ModalSendTipComponent from './components/ModalSendTipComponent';
 import ModalAddMediaComponent from './components/ModalAddMediaComponent';
 import ModalRpcMakePostComponent from './components/ModalRpcMakePostComponent';
 import ModalExpandImageComponent from './components/ModalExpandImageComponent';
@@ -217,7 +216,6 @@ function App() {
     const postMediaAttachmentsRef = useRef<Record<string, PostMediaAttachment[] | undefined>>({});
     const tipsRef = useRef<Record<string, Tip>>({});
     const postTipsRef = useRef<Record<string, PostTips>>({});
-    const [idenaWalletBalance, setIdenaWalletBalance] = useState<string>('0');
     const postLatestActivityRef = useRef({} as Record<string, number>);
     const [latestConversationActivity, setLatestConversationActivity] = useState<string[]>([]);
     const conversationsRef = useRef<Record<string, Conversation>>({});
@@ -247,7 +245,6 @@ function App() {
     const [modalOpen, setModalOpen] = useState<string>('');
     const modalLikePostsRef = useRef<(Post | Message)[]>([]);
     const modalTipsRef = useRef<Tip[]>([]);
-    const modalSendTipRef = useRef<{ location: string, postId: string }>(undefined);
     const modalAddMediaRef = useRef<string>('');
     const [longVideoHosting, setLongVideoHosting] = useState<LongVideoHosting>();
     const [longVideoPick, setLongVideoPick] = useState<{ attachmentId: string, file: File }>();
@@ -2482,32 +2479,6 @@ function App() {
         setModalOpen('tips');
     };
 
-    const handleOpenSendTipModal = (e: MouseEventLocal, location: string, tipToPost: Post) => {
-        e.stopPropagation();
-
-        if (loginMethod === 'none') {
-            openLogin();
-            return;
-        }
-
-        const isBreakingChangeDisabled = preV7.isId(tipToPost.postId) || !!tipToPost.deleted;
-
-        if (inputPostDisabled || submitting || isBreakingChangeDisabled) {
-            return;
-        }
-
-        (async function() {
-            const { result: getBalanceResult } = await rpcClientRef.current!('dna_getBalance', [postersAddress]);
-            if (!getBalanceResult) {
-                return;
-            }
-            setIdenaWalletBalance(getBalanceResult.balance);
-        })();
-
-        modalSendTipRef.current = { location, postId: tipToPost.postId };
-        setModalOpen('sendTip');
-    };
-
     const handleOpenAddMediaModal = (e: MouseEventLocal, location: string, source: string) => {
         e.stopPropagation();
 
@@ -2844,6 +2815,7 @@ function App() {
         submittingMessage,
         submitPostHandler,
         submitLikeHandler,
+        submitSendTipHandler,
         submitDeletePostHandler,
         submitMessageHandler,
         submitMessageLikeHandler,
@@ -2856,7 +2828,6 @@ function App() {
 
         handleOpenLikesModal,
         handleOpenTipsModal,
-        handleOpenSendTipModal,
         handleOpenAddMediaModal,
         handleOpenRpcMakePostModal,
         handleOpenRpcSendMessageModal,
@@ -2890,7 +2861,7 @@ function App() {
                         </span>
                         <span className="-mt-2 text-[13px]/4 text-ink-muted short:-mt-1 xl:hidden">v{__APP_VERSION__}</span>
                     </Link>
-                    <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
+                    <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} postersName={postersRef.current[postersAddress.toLowerCase()]?.name} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="sidebar" />
                     <section className="mt-14 hidden flex-none xl:block" aria-label="Blockchain">
                         <ScanBlocksComponent
                             currentBlockCaptured={currentBlockCaptured}
@@ -3002,7 +2973,7 @@ function App() {
                 </div>
             </aside>
             <div className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-canvas/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md sm:hidden">
-                <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
+                <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} postersName={postersRef.current[postersAddress.toLowerCase()]?.name} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
             </div>
             <ScrollToTopButtonComponent variant="fab" className="fixed right-4 bottom-[calc(69px+env(safe-area-inset-bottom))] z-30 sm:bottom-6 lg:hidden" />
             <div onClick={(e) => e.stopPropagation()}>
@@ -3017,7 +2988,6 @@ function App() {
                     </button>
                     {modalOpen === 'likes' && <ModalLikesTipsComponent heading={'Likes'} modalItemsRef={modalLikePostsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'tips' && <ModalLikesTipsComponent heading={'Tips'} modalItemsRef={modalTipsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'sendTip' && <ModalSendTipComponent modalSendTipRef={modalSendTipRef} idenaWalletBalance={idenaWalletBalance} submitSendTipHandler={submitSendTipHandler} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'addMedia' && <ModalAddMediaComponent modalAddMediaRef={modalAddMediaRef} freeSlots={getFreeMediaSlots(modalAddMediaRef.current)} addMediaHandler={addMediaHandler} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} closeModal={() => setModalOpen((open) => open === 'addMedia' ? '' : open)} />}
                     {modalOpen === 'longVideo' && longVideoPick && <ModalLongVideoComponent key={longVideoPick.attachmentId + longVideoPick.file.name} attachmentId={longVideoPick.attachmentId} file={longVideoPick.file} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} onPrepared={longVideoPreparedHandler} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'longVideoStore' && longVideoHosting && <ModalLongVideoStoreComponent

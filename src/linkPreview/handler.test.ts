@@ -321,6 +321,32 @@ describe('a profile\'s page', () => {
     });
 });
 
+describe('a profile\'s page by name', () => {
+    beforeEach(() => {
+        states[ALICE] = 'Human';
+        profiles = { 'n:alice': ALICE, [`a:${ALICE}`]: 'alice', [`b:${ALICE}`]: 'Builds things', [`p:${ALICE}`]: 'ipfs://QmPicture' };
+    });
+
+    it.each(['alice', 'Alice'])('shows what the address\'s does for %s, and keeps the name in its link', async (name) => {
+        const byAddress = await page(`profile/${ALICE}`);
+
+        expect(await page(`profile/${name}`)).toMatchObject({ ...byAddress, body: expect.any(String), title: 'alice (0xa1a1a...1a1a1) on Idena Social', url: 'https://idena.social/profile/alice', maxAge: '600' });
+    });
+
+    it('shows the site\'s preview when nobody holds the name, and looks again soon', async () => {
+        expect(await page('profile/nobody')).toMatchObject({ isDefault: true, maxAge: '60' });
+    });
+
+    it('shows the site\'s preview when the name can\'t be looked up, or its holder is banned', async () => {
+        failing = ['n:'];
+        expect(await page('profile/alice')).toMatchObject({ isDefault: true, maxAge: '60' });
+
+        failing = [];
+        bans[`b:${ALICE}`] = { moderator: BOB, epoch: 240, permanent: true };
+        expect(await page('profile/alice')).toMatchObject({ isDefault: true });
+    });
+});
+
 describe('a long video', () => {
     const JPEG = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5];
     // An "ftyp" box is all of the video readLongVideo looks at.
@@ -390,7 +416,7 @@ describe('pictures', () => {
     });
 });
 
-it.each(['/', '/preview/page/post/0', '/preview/page/post/v6:12', '/preview/page/post/5/x', '/preview/image/ipfs/QmImage', '/preview/page/profile/0x12'])('answers %s with not found, asking nothing', async (rawPath) => {
+it.each(['/', '/preview/page/post/0', '/preview/page/post/v6:12', '/preview/page/post/5/x', '/preview/image/ipfs/QmImage', '/preview/page/profile/me', `/preview/page/profile/${ALICE.slice(0, -1)}`, '/preview/image/profile/alice'])('answers %s with not found, asking nothing', async (rawPath) => {
     expect(await handler({ rawPath })).toMatchObject({ statusCode: 404 });
     expect(requests).toEqual([]);
 });

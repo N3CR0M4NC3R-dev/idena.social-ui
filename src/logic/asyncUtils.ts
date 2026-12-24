@@ -668,7 +668,7 @@ export const getPosterPromise = (
             })
             .finally(() => {
                 delete postersInFlight[address];
-                // Not for a malformed address (a mistyped profile link), which never loads.
+                // Not for a malformed address, which never loads.
                 if (isValidAddress(address)) notePosterLookup(address, postersRef.current[address]);
             });
         postersInFlight[address] = posterPromise;
@@ -745,17 +745,18 @@ export const getPosterWithIndexerApi = async (indexerApiUrl: string, posterAddre
 };
 
 // idena-profile contract (github.com/truongfelix/idena-profile), mainnet. Maps keyed by address: 'a:' name, 'b:' bio,
-// 'p:' picture ("ipfs://<cid>").
+// 'p:' picture ("ipfs://<cid>"). Keyed by name: 'n:' the address that holds it.
 export const PROFILE_CONTRACT_ADDRESS = '0xd558483330925f169bbe692d8ea15b2faa83c17f';
 const PROFILE_NAME_REGEX = /^[a-z0-9_]{3,20}$/;
+export const isProfileName = (name: string) => PROFILE_NAME_REGEX.test(name);
 const PROFILE_BIO_MAX_LENGTH = 160;
 const PROFILE_BIO_MAX_LINE_BREAKS = 4;
 const PROFILE_PICTURE_MAX_BYTES = 32 * 1024;
 const PROFILE_PICTURE_MAX_SIDE = 256;
 
 // Returns '' when unset (the node answers "data is nil"), and undefined when the read failed.
-const tryReadProfileMapWithRpc = async (rpcClient: RpcClient, map: string, address: string) => {
-    const key = toHexString(new TextEncoder().encode(address.toLowerCase()), true);
+const tryReadProfileMapWithRpc = async (rpcClient: RpcClient, map: string, addressOrName: string) => {
+    const key = toHexString(new TextEncoder().encode(addressOrName.toLowerCase()), true);
     const { result, error } = await rpcClient('contract_readMap', [PROFILE_CONTRACT_ADDRESS, map, key, 'string'], true);
 
     if (typeof result === 'string') return result;
@@ -765,6 +766,14 @@ const tryReadProfileMapWithRpc = async (rpcClient: RpcClient, map: string, addre
 // Returns '' when unset and on a failed read.
 export const readProfileMapWithRpc = async (rpcClient: RpcClient, map: string, address: string) =>
     (await tryReadProfileMapWithRpc(rpcClient, map, address)) ?? '';
+
+// The address that holds a name: '' when nobody does, and undefined when it couldn't be read.
+export const getNameHolderWithRpc = async (rpcClient: RpcClient, name: string) => {
+    if (!isProfileName(name)) return '';
+
+    const holder = await tryReadProfileMapWithRpc(rpcClient, 'n:', name);
+    return holder === undefined || isValidAddress(holder) ? holder : '';
+};
 
 // A part that couldn't be read is undefined, so that the poster lookup keeps what it knew before (completePoster).
 export const getProfileTextWithRpc = async (rpcClient: RpcClient, address: string) => {
@@ -776,7 +785,7 @@ export const getProfileTextWithRpc = async (rpcClient: RpcClient, address: strin
 
     return {
         // Tested apart: the regex would accept the string "undefined".
-        name: name === undefined ? undefined : PROFILE_NAME_REGEX.test(name) ? name : '',
+        name: name === undefined ? undefined : isProfileName(name) ? name : '',
         bio: bio === undefined ? undefined : cleanBio(bio),
         pictureUrl,
     };

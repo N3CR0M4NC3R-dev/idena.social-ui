@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import process from 'node:process';
-import { getProfilePictureWithRpc, getProfileTextWithRpc } from '../logic/asyncUtils';
+import { getProfilePictureWithRpc, getProfileTextWithRpc, isProfileName } from '../logic/asyncUtils';
 import { defaultNodeApiKey, defaultNodeUrl } from '../logic/session';
 import { isValidLowerCaseAddress } from '../logic/utils';
 import { readPostImage, type PreviewImage } from './images';
@@ -12,7 +12,7 @@ import { withPreviewTags, type Preview } from './tags';
 // The link preview server: an AWS Lambda behind idena.social's CloudFront (idena.social-infra, website-stack.ts), which
 // sends it crawlers asking for a post or profile, and everyone asking for a preview's picture.
 //
-// - /preview/page/post/<id>, /preview/page/profile/<address>: index.html with the page's preview tags.
+// - /preview/page/post/<id>, /preview/page/profile/<address or name>: index.html with the page's preview tags.
 // - /preview/image/post/<id>, /preview/image/profile/<address>: the picture those tags name. Only a visible post's or
 //   account's: it isn't a way to fetch any file from IPFS.
 //
@@ -115,7 +115,8 @@ export const handler = async ({ rawPath }: LambdaRequest): Promise<LambdaRespons
     const [ , kind, subject, typedId ] = /^\/preview\/(page|image)\/(post|profile)\/([^/]+)$/.exec(rawPath) ?? [];
     const id = typedId?.toLowerCase();
 
-    if (!id || !(subject === 'post' ? isPostId(id) : isValidLowerCaseAddress(id))) return notFound;
+    // Pictures are only linked to by address.
+    if (!id || !(subject === 'post' ? isPostId(id) : isValidLowerCaseAddress(id) || (kind === 'page' && isProfileName(id)))) return notFound;
 
     if (kind === 'image') {
         const sources = createSources(SOURCES_CONFIG, IMAGE_DEADLINE_MS);

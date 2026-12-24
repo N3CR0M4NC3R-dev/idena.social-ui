@@ -1,4 +1,4 @@
-import { useLocation, useParams } from 'react-router';
+import { useLocation, useOutletContext } from 'react-router';
 import { useAppContext } from './AppContext';
 import PostComponent from './components/PostComponent';
 import SortPostsByComponent from './components/SortPostsByComponent';
@@ -7,7 +7,7 @@ import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
 
 function ProfilePosts() {
     const location = useLocation();
-    const { address } = useParams();
+    const address = useOutletContext<string>();
 
     const { key: locationKey } = location;
 

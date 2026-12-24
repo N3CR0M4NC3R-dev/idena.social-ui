@@ -1,4 +1,4 @@
-import { useLocation, useParams } from 'react-router';
+import { useLocation, useOutletContext } from 'react-router';
 import { useAppContext } from './AppContext';
 import { defaultProfileActivity } from './App.exports';
 import PostComponent from './components/PostComponent';
@@ -8,7 +8,7 @@ import { createPostDisplayResolverFromRefs, isSpotlightShown } from './logic/pos
 
 function ProfileComments() {
 
-    const address = useParams().address!;
+    const address = useOutletContext<string>();
 
     const {
         postsRef,

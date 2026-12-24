@@ -1,4 +1,4 @@
-import { getPosterPromise, getProfileWithRpc, getRobohash, type FetchedPoster, type Poster, type RpcClient } from './asyncUtils';
+import { getNameHolderWithRpc, getPosterPromise, getProfileWithRpc, getRobohash, type FetchedPoster, type Poster, type RpcClient } from './asyncUtils';
 import {
     completePoster, isPosterMissingOrStale, noteIncompletePoster, notePosterLookup, POSTER_RETRIES_PER_STEP, POSTER_RETRY_MAX_MS, POSTER_RETRY_MS, POSTER_TTL_MS,
     takePostersToRetry,
@@ -51,6 +51,29 @@ describe('getProfileWithRpc', () => {
 
         const notIpfs = await getProfileWithRpc(fakeRpcClient({ 'a:': dataIsNil, 'b:': dataIsNil, 'p:': { result: 'https://example.com/a.webp' } }), address);
         expect(notIpfs.picture).toBeNull();
+    });
+});
+
+describe('getNameHolderWithRpc', () => {
+    it('gives the address that holds the name', async () => {
+        expect(await getNameHolderWithRpc(fakeRpcClient({ 'n:': { result: address } }), 'alice')).toBe(address);
+    });
+
+    it('gives an empty string when nobody does', async () => {
+        expect(await getNameHolderWithRpc(fakeRpcClient({ 'n:': dataIsNil }), 'alice')).toBe('');
+    });
+
+    it('gives undefined when it couldn\'t be read', async () => {
+        expect(await getNameHolderWithRpc(fakeRpcClient({ 'n:': networkError }), 'alice')).toBeUndefined();
+    });
+
+    it('doesn\'t ask for what can\'t be a name', async () => {
+        const rpcClient = vi.fn() as unknown as RpcClient;
+
+        for (const name of ['al', 'al-ice', address.slice(0, -1)]) {
+            expect(await getNameHolderWithRpc(rpcClient, name)).toBe('');
+        }
+        expect(rpcClient).not.toHaveBeenCalled();
     });
 });
 

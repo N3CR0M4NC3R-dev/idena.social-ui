@@ -1,6 +1,6 @@
-import { getProfileTextWithRpc } from '../logic/asyncUtils';
+import { getNameHolderWithRpc, getProfileTextWithRpc } from '../logic/asyncUtils';
 import { getMediaNoun } from '../logic/media';
-import { getDisplayAddress } from '../logic/utils';
+import { getDisplayAddress, isValidLowerCaseAddress } from '../logic/utils';
 import { findPostImage, readIpfs, readVideoThumbnail } from './images';
 import { findPost, isAccountHidden, readPoster, type FoundPost } from './lookup';
 import { LookupFailedError, type Sources } from './sources';
@@ -73,7 +73,19 @@ export const getPostPreview = async (sources: Sources, siteUrl: string, postId: 
     };
 };
 
-export const getProfilePreview = async (sources: Sources, siteUrl: string, address: string): Promise<Preview | undefined> => {
+// The address of a profile's link, which can have the name in its place. Undefined when nobody holds the name.
+const readProfileAddress = async (sources: Sources, addressOrName: string) => {
+    if (isValidLowerCaseAddress(addressOrName)) return addressOrName;
+
+    const holder = await getNameHolderWithRpc(sources.rpcClient, addressOrName);
+    if (holder === undefined) throw new LookupFailedError('node: the name\'s holder');
+    return holder || undefined;
+};
+
+export const getProfilePreview = async (sources: Sources, siteUrl: string, addressOrName: string): Promise<Preview | undefined> => {
+    const address = await readProfileAddress(sources, addressOrName);
+    if (!address) return;
+
     const [ hidden, profile, { result: identity, error } ] = await Promise.all([
         isAccountHidden(sources, address),
         getProfileTextWithRpc(sources.rpcClient, address),
@@ -87,7 +99,7 @@ export const getProfilePreview = async (sources: Sources, siteUrl: string, addre
     return {
         title: `${profile.name ? `${profile.name} (${shortAddress})` : shortAddress} on Idena Social`,
         description: toDescription(profile.bio ?? '') || 'Posts, replies and media on Idena Social.',
-        url: `${siteUrl}/profile/${address}`,
+        url: `${siteUrl}/profile/${addressOrName}`,
         imageUrl: getAuthorImageUrl(siteUrl, address, identity?.state === 'Human', profile),
         imageAlt: `Profile picture of ${profile.name || shortAddress}`,
         largeImage: false,

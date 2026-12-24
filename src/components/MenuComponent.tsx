@@ -4,6 +4,7 @@ import { ActivityIcon, BellIcon, HomeIcon, LogInIcon, MessagesIcon, ProfileIcon,
 type MenuComponentProps = {
     loggedIn: boolean,
     postersAddress: string,
+    postersName?: string,
     unreadNotifications: number,
     unreadMessages: number,
     showModeration: boolean,
@@ -16,6 +17,7 @@ function MenuComponent(props: MenuComponentProps) {
     const {
         loggedIn,
         postersAddress,
+        postersName,
         unreadNotifications,
         unreadMessages,
         showModeration,
@@ -26,6 +28,9 @@ function MenuComponent(props: MenuComponentProps) {
     const { pathname } = useLocation();
 
     const profilePath = `/profile/${postersAddress.toLowerCase()}`;
+    // A profile's link can have its name in place of the address.
+    const [ , section, shownProfile ] = pathname.toLowerCase().split('/');
+    const isOwnProfile = section === 'profile' && !!shownProfile && [postersAddress.toLowerCase(), postersName].includes(shownProfile);
 
     const menuItems = !loggedIn ? [
         { to: '/', label: 'Home', Icon: HomeIcon, active: pathname === '/' },
@@ -37,7 +42,7 @@ function MenuComponent(props: MenuComponentProps) {
         { to: '/', label: 'Home', Icon: HomeIcon, active: pathname === '/' },
         { to: '/activity', label: 'Activity', Icon: ActivityIcon, active: pathname === '/activity' },
         { to: '/topics', label: 'Topics', Icon: TopicsIcon, active: pathname === '/topics' || pathname.startsWith('/topics/') },
-        { to: profilePath, label: 'Profile', Icon: ProfileIcon, active: !!postersAddress && pathname.toLowerCase().startsWith(profilePath.toLowerCase()) },
+        { to: profilePath, label: 'Profile', Icon: ProfileIcon, active: isOwnProfile },
         { to: '/messages', label: 'Messages', Icon: MessagesIcon, active: pathname === '/messages' || pathname.startsWith('/conversation/'), badgeCount: unreadMessages },
         { to: '/notifications', label: 'Notifications', Icon: BellIcon, active: pathname === '/notifications', badgeCount: unreadNotifications },
         ...(showModeration ? [{ to: '/moderation', label: 'Moderation', Icon: ShieldIcon, active: pathname === '/moderation' || pathname.startsWith('/moderation/'), badgeCount: newReportGroups }] : []),

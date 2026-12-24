@@ -78,6 +78,8 @@ export type AppContextValue = {
     submitPostHandler: (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     // Toggles your like.
     submitLikeHandler: (location: string, postId: string) => Promise<void>,
+    // tipAmount: in iDNA, as typed.
+    submitSendTipHandler: (location: string, tipToPostId: string, tipAmount: string) => Promise<void>,
     submitDeletePostHandler: (postId: string) => Promise<void>,
     submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     submitMessageLikeHandler: (emoji: string, location: string, recipients: string[], kind: MessageKind, replyToMessageId: string) => Promise<void>,
@@ -91,7 +93,6 @@ export type AppContextValue = {
 
     handleOpenLikesModal: (e: MouseEventLocal, likes: (Post | Message)[]) => void,
     handleOpenTipsModal: (e: MouseEventLocal, txHashes: string[]) => void,
-    handleOpenSendTipModal: (e: MouseEventLocal, location: string, tipToPost: Post) => void,
     handleOpenAddMediaModal: (e: MouseEventLocal, location: string, source: string) => void,
     handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => void,
     handleOpenRpcSendMessageModal: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string) => void,
