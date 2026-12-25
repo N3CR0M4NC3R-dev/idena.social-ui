@@ -11,8 +11,8 @@ type SendTipComponentProps = {
     className?: string,
 };
 
-// The area under a post's tip icon. Choosing an amount doesn't send it: a tip can't be taken back, and a login with a
-// private key signs without asking again.
+// The area under a post's tip icon. Choosing an amount doesn't send it: a tip can't be taken back. Send Tip shows what it
+// costs first (showsCost); closing that window keeps this area and its amount.
 function SendTipComponent({ location, postId, onClose, className = '' }: SendTipComponentProps) {
 
     const { postersAddress, rpcClientRef, submitting, submitSendTipHandler } = useAppContext();
@@ -44,8 +44,8 @@ function SendTipComponent({ location, postId, onClose, className = '' }: SendTip
 
     const handleSend = async () => {
         setSending(true);
-        await submitSendTipHandler(location, postId, tipAmount);
-        onClose();
+        await submitSendTipHandler(location, postId, tipAmount, onClose);
+        setSending(false);
     };
 
     const renderOption = (label: string, isSelected: boolean, onSelect: () => void) => (

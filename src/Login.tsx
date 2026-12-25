@@ -8,6 +8,7 @@ import ModalCreateAccountComponent from './components/ModalCreateAccountComponen
 import { getRpcClient } from './logic/asyncUtils';
 import { clearBlocksCapturedRange } from './logic/blocksCapturedStore';
 import { setUnlockedKey, wrapPrivateKey } from './logic/keyVault';
+import { MAX_INLINE_MEDIA_KB } from './logic/media';
 import { checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, isLoginAddress, normalizeUrl, persistAddressSession, persistKeySession, persistNodeSession, readLoginPrefill } from './logic/session';
 
 function AdvancedSettings({ id, open, onToggle, children }: { id: string, open: boolean, onToggle: () => void, children: React.ReactNode }) {
@@ -249,7 +250,7 @@ function Login() {
             <div>
                 <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={!!busy} onClick={() => setCreatingAccount(true)}>Create account</button>
             </div>
-            <p className="text-[13px] text-ink-muted">Your private key, exported with a password from the Idena app. This browser signs your transactions and sends them through the node set under Advanced Settings, which the app also browses with. Media in posts are limited to 5 KB.</p>
+            <p className="text-[13px] text-ink-muted">Your private key, exported with a password from the Idena app. This browser signs your transactions and sends them through the node set under Advanced Settings, which the app also browses with. Media in posts are limited to {MAX_INLINE_MEDIA_KB.key} KB.</p>
             <form className="flex flex-col gap-3" onSubmit={(e) => {
                 e.preventDefault();
                 submitKey();
@@ -302,7 +303,7 @@ function Login() {
                 </div>
             </form>
         </section> : <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-address" className="flex flex-col gap-3 border-b border-line px-4 py-4">
-            <p className="text-[13px] text-ink-muted">Your address, without your key. The app browses with the node set under Advanced Settings, and each transaction opens in a new tab in the Idena Web App set there, for you to sign. Allow pop-ups for this site. Messages aren't available, as they need your private key, and media in posts are limited to 5 KB.</p>
+            <p className="text-[13px] text-ink-muted">Your address, without your key. The app browses with the node set under Advanced Settings, and each transaction opens in a new tab in the Idena Web App set there, for you to sign. Allow pop-ups for this site. Messages aren't available, as they need your private key, and media in posts are limited to {MAX_INLINE_MEDIA_KB.address} KB.</p>
             <form className="flex flex-col gap-3" onSubmit={(e) => {
                 e.preventDefault();
                 submitAddress();

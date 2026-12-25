@@ -72,6 +72,7 @@ function PostComponent(props: PostComponentProps) {
         handleOpenLikesModal,
         handleOpenTipsModal,
         handleOpenAddMediaModal,
+        showsCost,
         handleOpenRpcMakePostModal,
         handleExpandImageModal,
         retryPostMediaHandler,
@@ -355,12 +356,20 @@ function PostComponent(props: PostComponentProps) {
     const localSubmitPostHandler = async (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => {
         e.stopPropagation();
 
-        loginMethod === 'rpc' ? handleOpenRpcMakePostModal(e, location, replyToPostId, channelId) : submitPostHandler(location, replyToPostId, channelId);
+        const onSend = () => {
+            const post = postsRef.current[location];
+            if (post) {
+                setDiscussReplyToPostIdHandler(post);
+            }
+        };
 
-        const post = postsRef.current[location];
-        if (post) {
-            setDiscussReplyToPostIdHandler(post);
+        if (showsCost) {
+            handleOpenRpcMakePostModal(e, location, replyToPostId, channelId, onSend);
+            return;
         }
+
+        submitPostHandler(location, replyToPostId, channelId);
+        onSend();
     };
 
     const localSubmitLikeHandler = async (e: MouseEventLocal, location: string, likedPostId: string) => {

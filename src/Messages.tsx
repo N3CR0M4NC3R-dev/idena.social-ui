@@ -25,7 +25,6 @@ function Messages() {
 
     const {
         submitMessageHandler,
-        loginMethod,
         sessionVerified,
         canUseMessages,
         postersRef,
@@ -38,6 +37,7 @@ function Messages() {
         handleOpenAddMediaModal,
         handleSubmitPubkeyModal,
         lookUpPubkey,
+        showsCost,
         handleOpenRpcSendMessageModal,
         messagingDisabled,
         findPostsWithRef,
@@ -140,9 +140,15 @@ function Messages() {
             return;
         }
 
-        setRecipients([]);
+        const onSend = () => setRecipients([]);
 
-        loginMethod === 'rpc' ? handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId) : submitMessageHandler(location, recipients, kind, replyToMessageId);
+        if (showsCost) {
+            handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId, onSend);
+            return;
+        }
+
+        submitMessageHandler(location, recipients, kind, replyToMessageId);
+        onSend();
     };
 
     const removeRecipient = (recipient: string) => {

@@ -1,7 +1,8 @@
 import Decimal from 'decimal.js';
 import { privateKeyToAddress, Transaction, transactionType } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
-import { findBuiltTx, forgetSentNonces, getMaxFeeFromRawTxReceipt, sendSignedCall, sendSignedTx, sendViaIdenaApp, WEB_APP_TAB_BLOCKED, type BuiltTx, type TxFields } from './signedTx';
+import { findBuiltTx, forgetSentNonces, getFallbackMaxFee, getMaxFeeFromRawTxReceipt, sendSignedCall, sendSignedTx, sendViaIdenaApp, WEB_APP_TAB_BLOCKED, WEB_APP_TX_TOO_LARGE, type BuiltTx, type TxFields } from './signedTx';
+import { MAX_INLINE_MEDIA_KB } from './media';
 import { getMakePostTransactionPayload } from './utils';
 
 const privateKey = `0x${'11'.repeat(32)}`;
@@ -22,6 +23,12 @@ const postReceipt = {
     actionResult: { success: true, subActionResults: [{ success: true, inputAction: { gasLimit: 20000 } }, { success: true, inputAction: { gasLimit: 2000000 } }] },
 };
 
+// A post holding an image of that many KB, in base64.
+const imagePostFields = (kb: number, text = 'x'): TxFields => {
+    const { payload } = getMakePostTransactionPayload('makePost', text, '104', null, ['A'.repeat(Math.ceil(kb * 1024 / 3) * 4)], ['image/webp']);
+    return { ...fields, payload: payload.toBytes() };
+};
+
 type Answers = Partial<Record<string, (params: unknown[]) => unknown>>;
 
 const fakeNode = (answers: Answers = {}) => {
@@ -32,6 +39,7 @@ const fakeNode = (answers: Answers = {}) => {
         dna_getBalance: () => ({ result: { balance: '24', mempoolNonce: state.mempoolNonce } }),
         dna_epoch: () => ({ result: { epoch: state.epoch } }),
         bcn_estimateRawTx: () => ({ result: { receipt: postReceipt } }),
+        bcn_feePerGas: () => ({ result: '142857142857100' }),
         bcn_sendRawTx: () => ({ result: `0xhash${calls.filter((call) => call.method === 'bcn_sendRawTx').length}` }),
     };
 
@@ -87,6 +95,52 @@ describe('sendSignedCall', () => {
 
         expect(await sendSignedCall(rpcClient, from, unlockKey, fields, new Decimal('5.6'))).toEqual({ error: 'insufficient funds' });
         expect(sent()[0].maxFee?.toString()).toBe('5600000000000000000');
+    });
+
+    // The post above needs 4.922907 iDNA, and is sent with twice that when the balance holds it.
+    const withBalance = (balance: string) => fakeNode({ dna_getBalance: () => ({ result: { balance, mempoolNonce: 0 } }) });
+
+    it('caps the max fee to a balance that holds what the call needs, but not twice that', async () => {
+        const { rpcClient, calls, sent } = withBalance('7.123456789012345678');
+
+        expect(await sendSignedCall(rpcClient, from, unlockKey, fields, new Decimal(9))).toEqual({ txHash: '0xhash1' });
+        // The dry run too: the node refuses one with a max fee the balance doesn't hold.
+        const probe = Transaction.fromHex(calls.find((call) => call.method === 'bcn_estimateRawTx')!.params[0] as string);
+        expect(probe.maxFee?.toString()).toBe('7123456789012345678');
+        expect(sent()[0].maxFee?.toString()).toBe('7123456789012345678');
+    });
+
+    it('leaves the amount sent out of the balance the max fee is capped to', async () => {
+        const { rpcClient, sent } = withBalance('9');
+
+        await sendSignedCall(rpcClient, from, unlockKey, { ...fields, amount: new Decimal(2) }, new Decimal(9));
+        expect(sent()[0].maxFee?.toString()).toBe('7000000000000000000');
+    });
+
+    it('sends nothing when the balance holds too little, and says how much it must hold', async () => {
+        const { rpcClient, calls } = withBalance('5.999');
+
+        expect(await sendSignedCall(rpcClient, from, unlockKey, fields, new Decimal(9))).toEqual({ error: 'Your balance must hold at least 6.16 iDNA for it, and holds 5.99.' });
+        expect(calls.map((call) => call.method)).not.toContain('bcn_sendRawTx');
+    });
+});
+
+describe('getFallbackMaxFee', () => {
+    // The gas mainnet's dry runs gave (2026-12-25): the size fee's, and the least gas limit the call runs with.
+    it.each([
+        ['a text post', fields, 1420 + 15186],
+        ['a 10 KB image', imagePostFields(10), 138590 + 26856],
+        ['a 30 KB image', imagePostFields(30), 411660 + 49416],
+    ])('covers what %s needs twice, without asking for much more', async (_, postFields, neededGas) => {
+        const maxFee = await getFallbackMaxFee(fakeNode().rpcClient, postFields);
+        const needed = new Decimal(neededGas).mul('142857142857100').div(1e18);
+
+        expect(maxFee.div(needed).toNumber()).toBeGreaterThanOrEqual(2);
+        expect(maxFee.div(needed).toNumber()).toBeLessThan(2.7);
+    });
+
+    it('fails when the node doesn\'t answer', async () => {
+        await expect(getFallbackMaxFee(fakeNode({ bcn_feePerGas: () => ({ error: new Error('offline') }) }).rpcClient, fields)).rejects.toThrow();
     });
 });
 
@@ -226,6 +280,14 @@ describe('sendViaIdenaApp', () => {
         await sendViaIdenaApp(rpcClient, from, 'https://web.example.com', fields, new Decimal(1));
 
         expect(opened.map((url) => Transaction.fromHex(new URL(url).searchParams.get('tx')!).nonce)).toEqual([1, 1]);
+    });
+
+    it('takes the largest image an address login allows, and opens nothing for a transaction too long for the Web App\'s URL', async () => {
+        const { rpcClient } = fakeNode(lastBlock);
+
+        expect(await sendViaIdenaApp(rpcClient, from, 'https://app.idena.io', imagePostFields(MAX_INLINE_MEDIA_KB.address, 'x'.repeat(2000)), new Decimal(50))).toHaveProperty('built');
+        expect(await sendViaIdenaApp(rpcClient, from, 'https://app.idena.io', imagePostFields(12), new Decimal(50))).toEqual({ error: WEB_APP_TX_TOO_LARGE });
+        expect(opened).toHaveLength(1);
     });
 
     it('says so when the browser blocks the tab, or the node doesn\'t answer', async () => {

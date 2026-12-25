@@ -51,7 +51,7 @@ function ConversationComponent(props: ConversationComponentProps) {
         sessionVerified,
         submitMessageHandler,
         submitMessageLikeHandler,
-        loginMethod,
+        showsCost,
         handleOpenRpcSendMessageModal,
         handleOpenLikesModal,
         handleSubmitPubkeyModal,
@@ -127,12 +127,20 @@ function ConversationComponent(props: ConversationComponentProps) {
             return;
         }
 
-        loginMethod === 'rpc' ? handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId) : submitMessageHandler(location, recipients, kind, replyToMessageId);
+        const onSend = () => {
+            const conversation = conversationsRef.current[location];
+            if (conversation) {
+                setDiscussReplyToPostIdHandler(location);
+            }
+        };
 
-        const conversation = conversationsRef.current[location];
-        if (conversation) {
-            setDiscussReplyToPostIdHandler(location);
+        if (showsCost) {
+            handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId, onSend);
+            return;
         }
+
+        submitMessageHandler(location, recipients, kind, replyToMessageId);
+        onSend();
     };
 
     const localSubmitLikeHandler = async (location: string, recipients: string[], replyToMessageId: string) => {

@@ -1,19 +1,20 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
-import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
+import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, buildMessageBody, getLikeCall, getSendTipCall, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
 import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, type DeleteMarker, type LikeAction } from './logic/contract';
 import { deletesStore, getDeletedPost, getDeleteKey, getLikeNotification, getLikeNotificationKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
 import * as preV7 from './logic/preV7';
 import type { MessageBody, MessageKind, MessageReader } from './logic/messageFormat';
 import { hexToUint8Array } from 'idena-sdk-js-lite';
-import { encryptAESGCM, extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getMaxPostMedia, hasLongVideo, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable, str2bytes } from './logic/utils';
+import { extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getMaxPostMedia, hasLongVideo, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable, str2bytes } from './logic/utils';
 import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { defaultProfileActivity, discussPrefix, messagePrefix, modalClassNames, termsOfServiceUrl, thisChannelId, zeroAddress, type ModerationRequest, type BrowserStateHistorySettings, type Conversation, type EventTransaction, type LongVideoHosting, type MouseEventLocal, type PostFinderTransaction, type NotificationItem, type PostMediaAttachment, type ProfileActivity, type TransactionCached } from './App.exports';
 import { AppContext, type AppContextValue } from './AppContext';
+import ModalSendCostComponent, { type SendToConfirm } from './components/ModalSendCostComponent';
 import ModalLikesTipsComponent from './components/ModalLikesTipsComponent';
 import ModalAddMediaComponent from './components/ModalAddMediaComponent';
 import ModalRpcMakePostComponent from './components/ModalRpcMakePostComponent';
@@ -30,11 +31,11 @@ import ModalLongVideoStoreComponent from './components/ModalLongVideoStoreCompon
 import { sendProfileCall, type PreparedProfileCall } from './logic/profileEdit';
 import ScrollToTopButtonComponent from './components/ScrollToTopButtonComponent';
 import { CloseIcon, DocumentIcon } from './components/icons';
-import { getMediaKind, getMediaNoun, MAX_POST_MEDIA_ITEMS, sniffMediaFormat } from './logic/media';
+import { getMediaKind, getMediaNoun, MAX_INLINE_MEDIA_KB, MAX_POST_MEDIA_ITEMS, sniffMediaFormat } from './logic/media';
 import { buildFirstPiece, buildLongVideoList } from './logic/longVideo';
 import { getFeePerGas, waitForStoreRoom } from './logic/storePacing';
 import type { PreparedLongVideo } from './logic/longVideoPrepare';
-import { estimatePostCost } from './logic/postCost';
+import { estimateMessageCost, estimatePostCost, estimateSendCost } from './logic/postCost';
 import { cachePost, loadPostsCache } from './logic/postsStore';
 import { loadTipsCache } from './logic/tipsStore';
 import { cacheAnyMessage, loadMessagesCache, publicMessagesStore } from './logic/messagesStore';
@@ -90,8 +91,6 @@ const MODERATION_STARTUP_WAIT_MS = 5000;
 // then the indexer has listed the transactions mined before the block scanner started reading their receipts.
 const MODERATION_RPC_HANDOVER_MS = 2 * 60 * 1000;
 const MAX_POST_MEDIA_BYTES = 900_000;
-// Media stored in the post itself, when logged in with a private key or address: the restricted node can't store files on IPFS.
-const MAX_POST_MEDIA_BYTES_INLINE = 1024 * 5;
 const MAX_PICKED_MEDIA_BYTES = 10_000_000;
 
 const toIndexerApiError = (error: unknown) => error instanceof IndexerRateLimitedError ? 'indexer api rate limited' : 'indexer api unavailable';
@@ -156,6 +155,8 @@ function App() {
     // Logged in and checked: the key unlocks to your address, or your node proved it owns its address. Logged in with
     // your address, there's nothing to check, and nothing is proven.
     const [sessionVerified, setSessionVerified] = useState<boolean>(initSession.loginMethod === 'address');
+    // Logged in with a private key or address, media always go in the transaction: the restricted node can't store files on IPFS.
+    const maxInlineMediaKb = MAX_INLINE_MEDIA_KB[loginMethod === 'none' ? 'key' : loginMethod];
     const canUseMessages = loginMethod === 'key' || loginMethod === 'rpc';
     const webAppUrl = initSession.loginMethod === 'address' ? initSession.webAppUrl : '';
     // Gives the plain key messages are encrypted and decrypted with, and transactions signed with when logged in with a
@@ -251,8 +252,9 @@ function App() {
     const modalAddMediaRef = useRef<string>('');
     const [longVideoHosting, setLongVideoHosting] = useState<LongVideoHosting>();
     const [longVideoPick, setLongVideoPick] = useState<{ attachmentId: string, file: File }>();
-    const modalRpcMakePostRef = useRef<{ location: string, replyToPostId?: string, channelId?: string }>({ location: '' });
-    const modalRpcSendMessageRef = useRef<{ location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string }>({ location: '', recipients: [], kind: 'private' });
+    const modalRpcMakePostRef = useRef<{ location: string, replyToPostId?: string, channelId?: string, onSend?: () => void }>({ location: '' });
+    const [sendToConfirm, setSendToConfirm] = useState<SendToConfirm>();
+    const modalRpcSendMessageRef = useRef<{ location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: () => void }>({ location: '', recipients: [], kind: 'private' });
     const modalExpandImageRef = useRef<{ items: MediaItem[], index: number }>({ items: [], index: 0 });
     const modalSubmitPubkeyRef = useRef<{ address: string }>({ address: '' });
     const modalModerationRef = useRef<ModerationRequest>({ kind: 'moderate', address: '' });
@@ -2119,8 +2121,8 @@ function App() {
             return;
         }
 
-        if (loginMethod !== 'rpc' && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > MAX_POST_MEDIA_BYTES_INLINE) {
-            alert(`5KB${attachments.length ? ' in total' : ''} is the maximum media size unless you log in with your own node, for media of up to 900 KB each and longer videos in pieces.`);
+        if (loginMethod !== 'rpc' && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > maxInlineMediaKb * 1024) {
+            alert(`${maxInlineMediaKb} KB${attachments.length ? ' in total' : ''} is the maximum media size unless you log in with your own node, for media of up to 900 KB each and longer videos in pieces.`);
             return;
         }
 
@@ -2158,8 +2160,8 @@ function App() {
             return getMediaTooLargeMessage(tooLargeAttachment.file);
         }
 
-        if (!storeMediaIpfs && getInlineMediaBytes(postMediaAttachments) > MAX_POST_MEDIA_BYTES_INLINE) {
-            return `5KB${postMediaAttachments.length > 1 ? ' in total' : ''} is the maximum media size when storing on the blockchain. Store media on IPFS instead.`;
+        if (!storeMediaIpfs && getInlineMediaBytes(postMediaAttachments) > maxInlineMediaKb * 1024) {
+            return `${maxInlineMediaKb} KB${postMediaAttachments.length > 1 ? ' in total' : ''} is the maximum media size when storing on the blockchain. Store media on IPFS instead.`;
         }
     };
 
@@ -2181,7 +2183,12 @@ function App() {
         return resolved;
     };
 
-    // What submitPostHandler would send for this composer, estimated without sending anything (RPC only).
+    // Whether posts, messages, likes and tips show what they cost before they're sent: with your own node, where you also
+    // choose what goes on IPFS, and with your private key. (With an address, the Idena Web App shows the
+    // max fee when you sign.)
+    const showsCost = loginMethod === 'rpc' || loginMethod === 'key';
+
+    // What submitPostHandler would send for this composer, estimated without sending anything.
     const estimatePostCostHandler = async (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => {
         const text = (document.getElementById(`post-input-${location}`) as HTMLTextAreaElement | null)?.value ?? '';
         const postMediaAttachments = postMediaAttachmentsRef.current[`post-${location}`] ?? [];
@@ -2203,6 +2210,7 @@ function App() {
         }
 
         return estimatePostCost(rpcClientRef.current!, {
+            signer: getSigner(),
             from: postersAddress,
             contract: CONTRACT_ADDRESS,
             method: makePostMethod,
@@ -2213,6 +2221,42 @@ function App() {
             storeMedia: storeMediaIpfs,
             replyToPostId: replyToPostId ?? null,
             channelId: channelId ?? null,
+        });
+    };
+
+    // What submitMessageHandler would send for this composer, estimated without sending anything.
+    const estimateMessageCostHandler = async (location: string, recipients: string[], kind: MessageKind, replyToMessageId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => {
+        const text = (document.getElementById(`message-input-${location}`) as HTMLTextAreaElement | null)?.value ?? '';
+        const postMediaAttachments = postMediaAttachmentsRef.current[`message-${location}`] ?? [];
+
+        if (!text && !postMediaAttachments.length) {
+            throw new Error('No text or media provided.');
+        }
+
+        const mediaError = getRpcPostMediaError(postMediaAttachments, storeMediaIpfs);
+
+        if (mediaError) {
+            throw new Error(mediaError);
+        }
+
+        const resolved = await resolveTags(text, lookUpName);
+
+        if ('error' in resolved) {
+            throw new Error(resolved.error);
+        }
+
+        return estimateMessageCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method: getMessageMethod(kind) }, async (store) => {
+            const body = await buildMessageBody({
+                text: resolved.text,
+                media: postMediaAttachments[0],
+                kind,
+                replyToMessageId: getReplyToMessageId(replyToMessageId),
+                storeText: storeTextIpfs,
+                storeMedia: storeMediaIpfs,
+                store,
+            });
+
+            return buildMessageContent(kind, postersAddress, recipients, body!, unlockKey, postersRef);
         });
     };
 
@@ -2386,11 +2430,29 @@ function App() {
             return;
         }
 
-        const method = isPostLikedByYou(postId) ? unlikeMethod : likeMethod;
+        const unlike = isPostLikedByYou(postId);
+        const method = unlike ? unlikeMethod : likeMethod;
 
-        setSubmittingLike(location);
+        await sendOrShowCost({
+            what: unlike ? 'unlike' : 'like',
+            estimateCost: () => estimateSendCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method, ...getLikeCall(method, postId) }),
+            submit: async () => {
+                setSubmittingLike(location);
 
-        alertIfNotSent(method === likeMethod ? 'like' : 'unlike', await submitLike(postersAddress, CONTRACT_ADDRESS, method, postId, getSigner(), rpcClientRef.current!));
+                alertIfNotSent(unlike ? 'unlike' : 'like', await submitLike(postersAddress, CONTRACT_ADDRESS, method, postId, getSigner(), rpcClientRef.current!));
+            },
+        });
+    };
+
+    // A like or tip shows its cost in a window first, whose button sends it, where the login shows costs.
+    const sendOrShowCost = async (send: SendToConfirm) => {
+        if (!showsCost) {
+            await send.submit();
+            return;
+        }
+
+        setSendToConfirm(send);
+        setModalOpen('sendCost');
     };
 
     const submitDeletePostHandler = async (postId: string) => {
@@ -2408,15 +2470,29 @@ function App() {
         alertIfNotSent('delete', await submitDeletePost(postersAddress, CONTRACT_ADDRESS, deletePostMethod, postId, getSigner(), rpcClientRef.current!));
     };
 
-    const submitSendTipHandler = async (location: string, tipToPostId: string, tipAmount: string) => {
+    // onSend runs once the tip is sent, or refused, and not when you close the window with its cost.
+    const submitSendTipHandler = async (location: string, tipToPostId: string, tipAmount: string, onSend: () => void) => {
         if (!nodeAvailable) {
             alert('Node unavailable, cannot tip!');
             return;
         }
 
-        setSubmittingTip(location);
+        const call = getSendTipCall(sendTipMethod, tipToPostId, tipAmount);
 
-        alertIfNotSent('tip', await submitSendTip(postersAddress, CONTRACT_ADDRESS, sendTipMethod, tipToPostId, tipAmount, getSigner(), rpcClientRef.current!));
+        if (!call) {
+            return;
+        }
+
+        await sendOrShowCost({
+            what: 'tip',
+            estimateCost: () => estimateSendCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method: sendTipMethod, ...call }),
+            submit: async () => {
+                setSubmittingTip(location);
+
+                alertIfNotSent('tip', await submitSendTip(postersAddress, CONTRACT_ADDRESS, sendTipMethod, tipToPostId, tipAmount, getSigner(), rpcClientRef.current!));
+                onSend();
+            },
+        });
     };
 
     const submitMessageHandler = async (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => {
@@ -2427,89 +2503,40 @@ function App() {
 
         const messageTextareaElement = document.getElementById(`message-input-${location}`) as HTMLTextAreaElement;
         const postMediaAttachments = postMediaAttachmentsRef.current[`message-${location}`] ?? [];
-        const postMediaAttachment = postMediaAttachments[0];
 
-        let { inputText, media, mediaType } = await getTextAndMediaForPost(messageTextareaElement, postMediaAttachments);
-
-        if (!inputText && !postMediaAttachment) {
+        if (!messageTextareaElement.value && !postMediaAttachments.length) {
             alert('No text or media provided!');
             return;
         }
 
-        const resolved = await resolveTagsOrAlert(inputText);
+        const mediaError = loginMethod === 'rpc' ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
+
+        if (mediaError) {
+            alert(mediaError);
+            return;
+        }
+
+        // Before anything is stored and paid for.
+        const resolved = await resolveTagsOrAlert(messageTextareaElement.value);
 
         if (!resolved) {
             return;
         }
 
-        inputText = resolved.text;
-
-        let textPassword = '';
-        let mediaPassword = '';
-
-        // A public message's text and media go to IPFS unencrypted, as a post's.
-        const isPublic = kind === 'public';
-
-        if (loginMethod === 'rpc' && storeTextIpfs && inputText) {
-
-            const textBytes = str2bytes(inputText);
-
-            const rawSecretKey = crypto.getRandomValues(new Uint8Array(32));
-
-            // @ts-ignore: Uint8Array.toBase64 not recognized yet
-            textPassword = isPublic ? '' : rawSecretKey.toBase64();
-
-            const combined = isPublic ? textBytes : await encryptAESGCM(textBytes, rawSecretKey);
-
-            const cidAddress = await storeFileToIpfs(rpcClientRef.current!, combined, postersAddressRef.current);
-
-            if (!cidAddress) {
-                alert('Something went wrong. Probably you have insufficient iDNA.');
-            }
-            
-            inputText = cidAddress!;
-        }
-
-        if (loginMethod === 'rpc' && postMediaAttachment && !postMediaAttachment.ipfsUrl) {
-            if (storeMediaIpfs) {
-                if (postMediaAttachment.file.size > MAX_POST_MEDIA_BYTES) {
-                    alert(getMediaTooLargeMessage(postMediaAttachment.file));
-                    return;
-                }
-
-                const fileBytes = new Uint8Array(await postMediaAttachment.file.arrayBuffer());
-
-                const rawSecretKey = crypto.getRandomValues(new Uint8Array(32));
-
-                // @ts-ignore: Uint8Array.toBase64 not recognized yet
-                mediaPassword = isPublic ? '' : rawSecretKey.toBase64();
-
-                const combined = isPublic ? fileBytes : await encryptAESGCM(fileBytes, rawSecretKey);
-
-                const cidAddress = await storeFileToIpfs(rpcClientRef.current!, combined, postersAddressRef.current);
-
-                if (!cidAddress) {
-                    alert('Something went wrong. Probably you have insufficient iDNA.');
-                }
-
-                media = [cidAddress!];
-                mediaType = [postMediaAttachment.file.type];
-            } else {
-                if (postMediaAttachment.file.size > MAX_POST_MEDIA_BYTES_INLINE) {
-                    alert('5KB is the maximum size when storing on the blockchain. Store media on IPFS instead.');
-                    return;
-                }
-            }
-        }
-
-        const body: MessageBody = {
-            text: inputText,
-            textPassword: textPassword || undefined,
+        const body = await buildMessageBody({
+            text: resolved.text,
+            media: postMediaAttachments[0],
+            kind,
             replyToMessageId: getReplyToMessageId(replyToMessageId),
-            media: media[0] || undefined,
-            mediaType: mediaType[0] || undefined,
-            mediaPassword: mediaPassword || undefined,
-        };
+            storeText: loginMethod === 'rpc' && !!storeTextIpfs,
+            storeMedia: loginMethod === 'rpc' && !!storeMediaIpfs,
+            store: (bytes) => storeFileToIpfs(rpcClientRef.current!, bytes, postersAddressRef.current),
+        });
+
+        if (!body) {
+            alert('Something went wrong. Probably you have insufficient iDNA.');
+            return;
+        }
 
         const content = await buildMessageContentOrAlert(kind, recipients, body);
         if (!content) return;
@@ -2532,12 +2559,20 @@ function App() {
         const likedMessageId = getReplyToMessageId(replyToMessageId);
         if (!likedMessageId) return;
 
-        const content = await buildMessageContentOrAlert(kind, recipients, { text: emoji, replyToMessageId: likedMessageId });
-        if (!content) return;
+        const body: MessageBody = { text: emoji, replyToMessageId: likedMessageId };
 
-        setSubmittingLike(location);
+        await sendOrShowCost({
+            what: 'like',
+            estimateCost: () => estimateMessageCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method: getMessageMethod(kind) }, () => buildMessageContent(kind, postersAddress, recipients, body, unlockKey, postersRef)),
+            submit: async () => {
+                const content = await buildMessageContentOrAlert(kind, recipients, body);
+                if (!content) return;
 
-        alertIfNotSent('like', await submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!));
+                setSubmittingLike(location);
+
+                alertIfNotSent('like', await submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!));
+            },
+        });
     };
 
     const getMessageMethod = (kind: MessageKind) => kind === 'public' ? sendPublicMessageMethod : sendMessageMethod;
@@ -2594,7 +2629,7 @@ function App() {
         setModalOpen('addMedia');
     };
 
-    const handleOpenRpcMakePostModal = (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => {
+    const handleOpenRpcMakePostModal = (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string, onSend?: () => void) => {
         e.stopPropagation();
 
         if (!nodeAvailable) {
@@ -2610,11 +2645,11 @@ function App() {
             return;
         }
 
-        modalRpcMakePostRef.current = { location, replyToPostId, channelId };
+        modalRpcMakePostRef.current = { location, replyToPostId, channelId, onSend };
         setModalOpen('rpcMakePost');
     };
 
-    const handleOpenRpcSendMessageModal = (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string) => {
+    const handleOpenRpcSendMessageModal = (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: () => void) => {
         if (!nodeAvailable) {
             alert('Node unavailable, cannot message!');
             return;
@@ -2624,7 +2659,7 @@ function App() {
             return;
         }
 
-        modalRpcSendMessageRef.current = { location, recipients, kind, replyToMessageId };
+        modalRpcSendMessageRef.current = { location, recipients, kind, replyToMessageId, onSend };
         setModalOpen('rpcSendMessage');
     };
 
@@ -2918,6 +2953,7 @@ function App() {
         handleOpenLikesModal,
         handleOpenTipsModal,
         handleOpenAddMediaModal,
+        showsCost,
         handleOpenRpcMakePostModal,
         handleOpenRpcSendMessageModal,
         handleExpandImageModal,
@@ -3093,8 +3129,9 @@ function App() {
                         closeModal={() => setModalOpen('')}
                     />}
                     {modalOpen === 'longVideoKeepCopy' && longVideoHosting && <ModalLongVideoKeepCopyComponent video={longVideoHosting} rpcClientRef={rpcClientRef} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} longVideo={hasLongVideo(postMediaAttachmentsRef.current[`post-${modalRpcMakePostRef.current.location}`])} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} canStoreOnIpfs={loginMethod === 'rpc'} longVideo={hasLongVideo(postMediaAttachmentsRef.current[`post-${modalRpcMakePostRef.current.location}`])} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} canStoreOnIpfs={loginMethod === 'rpc'} estimateMessageCostHandler={estimateMessageCostHandler} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'sendCost' && sendToConfirm && <ModalSendCostComponent send={sendToConfirm} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'expandImage' && <ModalExpandImageComponent modalExpandImageRef={modalExpandImageRef} />}
                     {modalOpen === 'submitPubkey' && <ModalSubmitPubkeyComponent modalSubmitPubkeyRef={modalSubmitPubkeyRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'moderation' && <ModalModerationComponent

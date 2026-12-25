@@ -6,6 +6,7 @@ type RpcPostMessageUIComponentProps = {
     setStoreTextIpfs: React.Dispatch<React.SetStateAction<boolean>>,
     storeMediaIpfs: boolean,
     setStoreMediaIpfs: React.Dispatch<React.SetStateAction<boolean>>,
+    hideStoreText?: boolean,
     hideStoreMedia?: boolean,
     localSubmitHandler: () => void,
     submitText: string,
@@ -21,6 +22,7 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
         setStoreTextIpfs,
         storeMediaIpfs,
         setStoreMediaIpfs,
+        hideStoreText,
         hideStoreMedia,
         localSubmitHandler,
         submitText,
@@ -38,7 +40,7 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
 
     return (<>
         <div className="text-[15px]/5">
-            <div className="flex items-center gap-3 py-3">
+            {!hideStoreText && <div className="flex items-center gap-3 py-3">
                 <label htmlFor="textIpfs" className="min-w-0 flex-1 cursor-pointer">Store text on IPFS</label>
                 <div className="group grid size-5 flex-none grid-cols-1">
                     <input
@@ -55,7 +57,7 @@ function RpcPostMessageUIComponent(props: RpcPostMessageUIComponentProps) {
                         <path d="M3 7H11" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="opacity-0 group-has-indeterminate:opacity-100" />
                     </svg>
                 </div>
-            </div>
+            </div>}
             {!hideStoreMedia && <div className="flex items-center gap-3 py-3">
                 <label htmlFor="mediaIpfs" className="min-w-0 flex-1 cursor-pointer">Store media on IPFS</label>
                 <div className="group grid size-5 flex-none grid-cols-1">

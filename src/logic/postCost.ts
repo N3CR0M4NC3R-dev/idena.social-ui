@@ -1,11 +1,12 @@
 import Decimal from 'decimal.js';
-import { StoreToIpfsAttachment, toHexString, transactionType } from 'idena-sdk-js-lite';
+import { StoreToIpfsAttachment, toHexString, transactionType, type CallContractAttachment } from 'idena-sdk-js-lite';
 import type { PostMediaAttachment } from '../App.exports';
-import { estimateContractCall, type RpcClient } from './asyncUtils';
+import { estimateContractCall, type RpcClient, type StoreFile } from './asyncUtils';
 import { buildFirstPiece, buildLongVideoList, PLACEHOLDER_CID } from './longVideo';
 import type { PreparedLongVideo } from './longVideoPrepare';
+import { estimateSignedCall, type CallContractArg, type TxSigner } from './signedTx';
 import { MAX_FEE_RISE } from './storePacing';
-import { fileToDataUrl, getBase64FromDataUrl, getMakePostTransactionPayload, str2bytes } from './utils';
+import { fileToDataUrl, getBase64FromDataUrl, getMakePostTransactionPayload, getSendMessageTransactionPayload, str2bytes } from './utils';
 
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
 
@@ -38,7 +39,10 @@ export const cidToBytes = (cid: string) => {
     return Uint8Array.from(bytes);
 };
 
-// What a post made with RPC costs, in iDNA. The fees are about what is taken; most is what the balance must hold for
+// Fees are shown rounded up, so that they don't look lower than they are.
+export const formatFee = (value: Decimal) => value.toSignificantDigits(3, Decimal.ROUND_UP).toFixed();
+
+// What a post, message, like or tip costs, in iDNA. The fees are about what is taken; most is what the balance must hold for
 // the node to take every transaction (getMostNeeded).
 export type PostCost = {
     storeFees: Decimal[],
@@ -49,7 +53,9 @@ export type PostCost = {
     balance: Decimal,
 };
 
+// signer: your own node or your key. With an address, the Idena Web App shows the max fee when you sign.
 type PostCostInput = {
+    signer: TxSigner,
     from: string,
     contract: string,
     method: string,
@@ -114,10 +120,55 @@ export const getMostNeeded = (storeFees: Decimal[], postMaxFee: Decimal, amount:
     return storeTotal.add(largest).mul(MAX_FEE_RISE).add(postMaxFee).add(amount);
 };
 
+type SendCostInput = {
+    signer: TxSigner,
+    from: string,
+    contract: string,
+    method: string,
+    txAmount: Decimal,
+    args: CallContractArg[],
+    payload: CallContractAttachment,
+    storeFees?: Decimal[],
+    longVideo?: boolean,
+};
+
+// The cost of a contract call, by the same dry run makeCallTransaction sends it after, and of the files stored first.
+// Nothing is sent. Throws with the contract's or the node's reason.
+export const estimateSendCost = async (rpcClient: RpcClient, input: SendCostInput): Promise<PostCost> => {
+    const { signer, from, contract, method, txAmount, args, payload, storeFees = [], longVideo = false } = input;
+    const getTotal = (fee: Decimal) => storeFees.reduce((sum, storeFee) => sum.add(storeFee), fee).add(txAmount);
+
+    // Nothing is stored on IPFS with a key: the restricted node can't.
+    if (signer.loginMethod === 'key') {
+        const { fee, leastBalance, balance } = await estimateSignedCall(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to: contract, amount: txAmount, payload: payload.toBytes() });
+
+        return { storeFees, postFee: fee, amount: txAmount, total: getTotal(fee), most: leastBalance, balance };
+    }
+
+    const { fee, maxFee } = await estimateContractCall(rpcClient, { from, contract, method, amount: txAmount.toNumber(), args });
+    const { balance } = await rpcResult(rpcClient, 'dna_getBalance', [from]);
+
+    return { storeFees, postFee: fee, amount: txAmount, total: getTotal(fee), most: getMostNeeded(storeFees, maxFee, txAmount, longVideo), balance: new Decimal(balance) };
+};
+
+// Estimates what submitMessageHandler will send, without sending anything. buildContent makes the message's content as
+// it does, given what stores a file on IPFS: here nothing is, and a real CID's length stands in for the file's.
+export const estimateMessageCost = async (rpcClient: RpcClient, input: { signer: TxSigner, from: string, contract: string, method: string }, buildContent: (store: StoreFile) => Promise<Uint8Array>) => {
+    const storeFees: Decimal[] = [];
+
+    const content = await buildContent(async (bytes) => {
+        storeFees.push(await estimateStoreFee(rpcClient, input.from, bytes.length));
+
+        return `ipfs://${PLACEHOLDER_CID}`;
+    });
+
+    return estimateSendCost(rpcClient, { ...input, ...getSendMessageTransactionPayload(input.method, content), storeFees });
+};
+
 // Estimates what submitPostHandler will send, without sending anything. ipfs_cid gives the CID ipfs_add will, without
 // storing the file, so each storeToIpfs transaction and the post's own argument are the ones that will be sent.
 export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInput): Promise<PostCost> => {
-    const { from, contract, method, text, tags, storeText, attachments, storeMedia, replyToPostId, channelId } = input;
+    const { signer, from, contract, method, text, tags, storeText, attachments, storeMedia, replyToPostId, channelId } = input;
 
     const storeFees: Decimal[] = [];
     let longVideo = false;
@@ -157,21 +208,7 @@ export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInpu
         mediaType.push(attachment.file.type);
     }
 
-    const { txAmount, args } = getMakePostTransactionPayload(method, message, replyToPostId, channelId, media, mediaType, tags);
+    const call = getMakePostTransactionPayload(method, message, replyToPostId, channelId, media, mediaType, tags);
 
-    // The same dry run makeCallTransaction sends the post after, so its max fee is the one sent.
-    const { fee: postFee, maxFee: postMaxFee } = await estimateContractCall(rpcClient, { from, contract, method, amount: txAmount.toNumber(), args });
-
-    const { balance } = await rpcResult(rpcClient, 'dna_getBalance', [from]);
-
-    const storeTotal = storeFees.reduce((sum, fee) => sum.add(fee), new Decimal(0));
-
-    return {
-        storeFees,
-        postFee,
-        amount: txAmount,
-        total: storeTotal.add(postFee).add(txAmount),
-        most: getMostNeeded(storeFees, postMaxFee, txAmount, longVideo),
-        balance: new Decimal(balance),
-    };
+    return estimateSendCost(rpcClient, { signer, from, contract, method, ...call, storeFees, longVideo });
 };

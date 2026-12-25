@@ -1,9 +1,15 @@
 import { useState } from 'react';
 import RpcPostMessageUIComponent from './RpcPostMessageUIComponent';
+import SendCostComponent from './SendCostComponent';
 import type { MessageKind } from '../logic/messageFormat';
+import type { PostCost } from '../logic/postCost';
+import { useSendCost } from '../logic/useSendCost';
 
 type ModalRpcSendMessageComponentProps = {
-    modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; kind: MessageKind; replyToMessageId?: string; }>,
+    modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; kind: MessageKind; replyToMessageId?: string; onSend?: () => void; }>,
+    // Logged in with your own node. With your private key, everything goes in the transaction.
+    canStoreOnIpfs: boolean,
+    estimateMessageCostHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
     submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     closeModal: () => void,
 };
@@ -12,16 +18,24 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
 
     const {
         modalRpcSendMessageRef,
+        canStoreOnIpfs,
+        estimateMessageCostHandler,
         submitMessageHandler,
         closeModal,
     } = props;
 
-    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(true);
-    const [storeMediaIpfs, setStoreMediaIpfs] = useState<boolean>(true);
+    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(canStoreOnIpfs);
+    const [storeMediaIpfs, setStoreMediaIpfs] = useState<boolean>(canStoreOnIpfs);
+
+    const sendCost = useSendCost(`${storeTextIpfs}-${storeMediaIpfs}`, () => {
+        const { location, recipients, kind, replyToMessageId } = modalRpcSendMessageRef.current;
+        return estimateMessageCostHandler(location, recipients, kind, replyToMessageId, storeTextIpfs, storeMediaIpfs);
+    });
 
     const localSubmitMessageHandler = () => {
-        const { location, recipients, kind, replyToMessageId } = modalRpcSendMessageRef.current;
+        const { location, recipients, kind, replyToMessageId, onSend } = modalRpcSendMessageRef.current;
         submitMessageHandler(location, recipients, kind, replyToMessageId, storeTextIpfs, storeMediaIpfs);
+        onSend?.();
         closeModal();
     };
 
@@ -36,9 +50,14 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
                     setStoreTextIpfs={setStoreTextIpfs}
                     storeMediaIpfs={storeMediaIpfs}
                     setStoreMediaIpfs={setStoreMediaIpfs}
+                    hideStoreText={!canStoreOnIpfs}
+                    hideStoreMedia={!canStoreOnIpfs}
                     localSubmitHandler={localSubmitMessageHandler}
                     submitText={'Send'}
-                />
+                    submitDisabled={!sendCost.cost || sendCost.insufficient}
+                >
+                    <SendCostComponent what="message" sendCost={sendCost} />
+                </RpcPostMessageUIComponent>
             </div>
         </div>
     </>);

@@ -43,9 +43,9 @@ function LatestPosts() {
         browserStateHistoryRef,
         setBrowserStateHistorySettings,
         handleOpenAddMediaModal,
+        showsCost,
         handleOpenRpcMakePostModal,
         postMediaAttachmentsRef,
-        loginMethod,
         sessionVerified,
         postersAddress,
     } = useAppContext();
@@ -140,7 +140,7 @@ function LatestPosts() {
                         onAddImage={(e) => handleOpenAddMediaModal(e, composerLocation, 'post')}
                         onRemoveImage={(e) => removeMediaHandler(e, composerLocation)}
                         submitText={storingPostMedia?.location === composerLocation ? getStoringVideoText(storingPostMedia) : submittingPost === composerLocation ? 'Posting...' : 'Post'}
-                        onSubmit={(e) => loginMethod === 'rpc' ? handleOpenRpcMakePostModal(e, composerLocation, undefined, composerChannelId) : submitPostHandler(composerLocation, undefined, composerChannelId)}
+                        onSubmit={(e) => showsCost ? handleOpenRpcMakePostModal(e, composerLocation, undefined, composerChannelId) : submitPostHandler(composerLocation, undefined, composerChannelId)}
                         submitDisabled={inputPostDisabled || submitting}
                         hint="Your post will take time to display due to blockchain acceptance."
                     />

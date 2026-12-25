@@ -1,15 +1,15 @@
 import Decimal from "decimal.js";
 import imageType from 'image-type';
 import isSvg from 'is-svg';
-import { calculateMaxFee, cleanDisplayText, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, isValidAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey } from "./utils";
-import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, publicKeyToAddress, toHexString, Transaction, transactionType, type TransactionTypeValue } from "idena-sdk-js-lite";
+import { cleanDisplayText, encryptAESGCM, fileToDataUrl, getBase64FromDataUrl, getMakePostTransactionPayload, getSendMessageTransactionPayload, hex2str, isValidAddress, sanitizeStr, decryptAESGCM, extractSenderInfoFromRawTx, extractPubkeyAddressFromPrivateKey, str2bytes } from "./utils";
+import { BlockBody, CallContractAttachment, contractArgumentFormat, hexToUint8Array, publicKeyToAddress, toHexString, transactionType } from "idena-sdk-js-lite";
 // Inlined as a data URL: it stands in for media that failed to load, often because the network is down, so it must load without it.
 import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
 import { cachePoster, completePoster, isPosterMissingOrStale, noteIncompletePoster, notePosterLookup } from "./postersStore";
 import { cachePost } from "./postsStore";
 import { cacheAnyMessage } from "./messagesStore";
 import { isAddressBanned } from "./moderation";
-import { getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
+import { getFallbackMaxFee, getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
 import { readRawTxPayload, readRpcTxPayload, tipToBaseUnits, type PayloadExpectation } from "./contract";
 import { decrypt, encrypt } from "./ecies";
 import { encodePrivateMessage, encodePublicMessage, type MessageBody, type MessageKind } from "./messageFormat";
@@ -129,31 +129,6 @@ export const getRpcClient = (nodeDetails: NodeDetails, setNodeAvailable: React.D
         }
     };
 export type RpcClient = ReturnType<typeof getRpcClient>;
-
-
-type GetMaxFeeData = {
-        from: string,
-        to: string,
-        type: TransactionTypeValue,
-        amount: number,
-        payload: any,
-}
-export const getMaxFee = async (rpcClient: RpcClient, data: GetMaxFeeData) => {
-    try {
-        const params: any = data;
-        if (data.payload) params.payload = toHexString(data.payload);
-        params.useProto = true;
-
-        const { result: getMaxFeeResult } = await rpcClient('bcn_getRawTx', [params]);
-
-        const tx = new Transaction().fromBytes(hexToUint8Array(getMaxFeeResult));
-
-        return tx.maxFee!.toString(10);
-    } catch (error) {
-        console.error(error);
-        return (0).toString();
-    }
-};
 
 // The indexer (api.idena.io) counts requests per IP in fixed 30 s windows and answers 429 once over its limit, or 503 when its
 // own request queue is full; neither comes with a Retry-After. So all indexer requests share this queue: at most
@@ -963,7 +938,6 @@ export const submitPost = async (
     rpcClient: RpcClient,
 ) => {
     const { txAmount, args, payload } = getMakePostTransactionPayload(makePostMethod, inputPost, replyToPostId, channelId, media, mediaType, tags);
-    const inputPostLength = inputPost.length + JSON.stringify(media).length + JSON.stringify(tags).length;
 
     return makeCallTransaction(
         postersAddress,
@@ -974,27 +948,16 @@ export const submitPost = async (
         txAmount,
         args,
         payload,
-        inputPostLength,
     );
 };
 
-// amount: in iDNA, as typed. Exactly the tip is sent, in base units.
-export const submitSendTip = async (
-    postersAddress: string,
-    contractAddress: string,
-    sendTipMethod: string,
-    postId: string,
-    amount: string,
-    signer: TxSigner,
-    rpcClient: RpcClient,
-): Promise<SentTx> => {
+// A tip's call, for its cost and for sending it. amount: in iDNA, as typed; exactly it is sent, in base units. Undefined
+// when it isn't a valid tip.
+export const getSendTipCall = (sendTipMethod: string, postId: string, amount: string) => {
     const tip = tipToBaseUnits(amount);
 
-    if (!tip) {
-        return { error: 'A tip is more than 0 iDNA, with up to 18 decimal places.' };
-    }
+    if (!tip) return;
 
-    const txAmount = tip.amount;
     const args = [
         {
             format: contractArgumentFormat.String,
@@ -1006,15 +969,34 @@ export const submitSendTip = async (
     payload.setArgs(args);
     payload.method = sendTipMethod;
 
+    return { txAmount: tip.amount, args, payload };
+};
+
+// amount: in iDNA, as typed.
+export const submitSendTip = async (
+    postersAddress: string,
+    contractAddress: string,
+    sendTipMethod: string,
+    postId: string,
+    amount: string,
+    signer: TxSigner,
+    rpcClient: RpcClient,
+): Promise<SentTx> => {
+    const call = getSendTipCall(sendTipMethod, postId, amount);
+
+    if (!call) {
+        return { error: 'A tip is more than 0 iDNA, with up to 18 decimal places.' };
+    }
+
     return makeCallTransaction(
         postersAddress,
         contractAddress,
         sendTipMethod,
         signer,
         rpcClient,
-        txAmount,
-        args,
-        payload,
+        call.txAmount,
+        call.args,
+        call.payload,
     );
 };
 
@@ -1027,7 +1009,6 @@ export const submitMessage = async (
     rpcClient: RpcClient,
 ) => {
     const { txAmount, args, payload } = getSendMessageTransactionPayload(sendMessageMethod, content);
-    const inputMessageLength = content.length;
 
     return makeCallTransaction(
         postersAddress,
@@ -1038,7 +1019,6 @@ export const submitMessage = async (
         txAmount,
         args,
         payload,
-        inputMessageLength,
     );
 };
 
@@ -1055,6 +1035,15 @@ export const u64Arg = (index: number, value: string): CallContractArg => {
     return { format: contractArgumentFormat.Hex, index, value: toHexString(bytes, true) };
 };
 
+// A like's or unlike's call, for its cost and for sending it.
+export const getLikeCall = (method: string, postId: string) => {
+    const args = [u64Arg(0, postId)];
+    const payload = new CallContractAttachment({ method });
+    payload.setArgs(args);
+
+    return { txAmount: new Decimal(0), args, payload };
+};
+
 export const submitLike = async (
     postersAddress: string,
     contractAddress: string,
@@ -1063,11 +1052,9 @@ export const submitLike = async (
     signer: TxSigner,
     rpcClient: RpcClient,
 ) => {
-    const args = [u64Arg(0, postId)];
-    const payload = new CallContractAttachment({ method });
-    payload.setArgs(args);
+    const { txAmount, args, payload } = getLikeCall(method, postId);
 
-    return makeCallTransaction(postersAddress, contractAddress, method, signer, rpcClient, new Decimal(0), args, payload);
+    return makeCallTransaction(postersAddress, contractAddress, method, signer, rpcClient, txAmount, args, payload);
 };
 
 export const submitDeletePost = async (
@@ -1139,7 +1126,6 @@ export const makeCallTransaction = async (
     txAmount: Decimal,
     args: CallContractArg[],
     payload: CallContractAttachment,
-    inputPostLength = 0,
 ): Promise<SentTx> => {
     if (signer.loginMethod === 'rpc') {
         const amount = txAmount.toNumber();
@@ -1171,20 +1157,14 @@ export const makeCallTransaction = async (
 
     // Used only when the node's dry run of the signed call fails, and always for the Web App, which signs it as it is:
     // the restricted node has no contract_estimateCall, and runs an unsigned call as the zero address.
-    const maxFeeResult = await getMaxFee(rpcClient, {
-        from,
-        to,
-        type: transactionType.CallContractTx,
-        amount: txAmount.toNumber(),
-        payload,
-    });
+    const fields = { type: transactionType.CallContractTx, to, amount: txAmount, payload: payload.toBytes() };
+    let fallbackMaxFee: Decimal;
 
-    if (new Decimal(maxFeeResult).isZero()) {
+    try {
+        fallbackMaxFee = await getFallbackMaxFee(rpcClient, fields);
+    } catch {
         return { error: 'The node did not answer. Please try again.' };
     }
-
-    const fallbackMaxFee = new Decimal(calculateMaxFee(maxFeeResult, inputPostLength).maxFeeDecimal);
-    const fields = { type: transactionType.CallContractTx, to, amount: txAmount, payload: payload.toBytes() };
 
     if (signer.loginMethod === 'address') {
         return sendViaIdenaApp(rpcClient, from, signer.webAppUrl, fields, fallbackMaxFee);
@@ -1439,6 +1419,65 @@ export const getPubkeyWithRpc = async (rpcClient: RpcClient, address: string, se
     } while (token);
 
     return txHash && blockHash ? getSenderPubkeyWithRpc(rpcClient, address, txHash, blockHash) : '';
+};
+
+// Stores a file on IPFS and gives its url, or undefined when it couldn't.
+export type StoreFile = (bytes: Uint8Array) => Promise<string | undefined>;
+
+type MessageBodyInput = {
+    text: string,
+    // A file, or media already on IPFS.
+    media?: { file: File, ipfsUrl?: string },
+    kind: MessageKind,
+    replyToMessageId?: string,
+    storeText: boolean,
+    storeMedia: boolean,
+    store: StoreFile,
+};
+
+// A message's body from its composer. Its text and media are in it, or stored on IPFS first, encrypted there unless the
+// message is public. undefined when one couldn't be stored.
+export const buildMessageBody = async ({ text, media, kind, replyToMessageId, storeText, storeMedia, store }: MessageBodyInput): Promise<MessageBody | undefined> => {
+    const storeFile = async (bytes: Uint8Array<ArrayBuffer>) => {
+        if (kind === 'public') {
+            return { url: await store(bytes), password: undefined };
+        }
+
+        const rawSecretKey = crypto.getRandomValues(new Uint8Array(32));
+
+        // @ts-ignore: Uint8Array.toBase64 not recognized yet
+        return { url: await store(await encryptAESGCM(bytes, rawSecretKey)), password: rawSecretKey.toBase64() as string };
+    };
+
+    const body: MessageBody = { text, replyToMessageId };
+
+    if (storeText && text) {
+        const { url, password } = await storeFile(new Uint8Array(str2bytes(text)));
+
+        if (!url) return;
+
+        body.text = url;
+        body.textPassword = password;
+    }
+
+    if (media) {
+        body.mediaType = media.file.type;
+
+        if (media.ipfsUrl) {
+            body.media = media.ipfsUrl;
+        } else if (storeMedia) {
+            const { url, password } = await storeFile(new Uint8Array(await media.file.arrayBuffer()));
+
+            if (!url) return;
+
+            body.media = url;
+            body.mediaPassword = password;
+        } else {
+            body.media = getBase64FromDataUrl(await fileToDataUrl(media.file)).base64Media;
+        }
+    }
+
+    return body;
 };
 
 export const buildMessageContent = async (

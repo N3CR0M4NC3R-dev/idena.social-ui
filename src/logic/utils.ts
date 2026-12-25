@@ -125,19 +125,6 @@ export function getMessageLines(message?: string, calculateViewMoreIndex = false
     return { messageLines, textOverflows, truncatedMessageLines };
 }
 
-export function calculateMaxFee(maxFeeResult: string, inputPostLength: number) {
-    const perCharMaxFeeDivisor = 200;
-    const maxFeeResultMultiplier = 2;
-    const totalMaxFeeMultiplier = 10;
-
-    const maxFeeDecimal = new Decimal(maxFeeResult).mul(maxFeeResultMultiplier).div(new Decimal(dnaBase));
-    const additionalPerCharFee = maxFeeDecimal.div(perCharMaxFeeDivisor).mul(inputPostLength);
-    const maxFeeCalculated = maxFeeDecimal.add(additionalPerCharFee).mul(totalMaxFeeMultiplier);
-    const maxFeeCalculatedDna = maxFeeCalculated.mul(new Decimal(dnaBase));
-
-    return { maxFeeDecimal: maxFeeCalculated.toString(), maxFeeDna: maxFeeCalculatedDna.toString() };
-}
-
 export function dna2num(dna: string | number) {
     return Number((new Decimal(dna).div(new Decimal(dnaBase))).toString());
 }

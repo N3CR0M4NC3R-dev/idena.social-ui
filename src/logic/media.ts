@@ -83,6 +83,12 @@ export const getMediaNoun = (type: string) => ({ image: 'image', video: 'video',
 // The most media a post holds. Further ones a post was made with (not from this app) aren't shown.
 export const MAX_POST_MEDIA_ITEMS = 5;
 
+// The most media, in KB and in total, that a post or message holds in its transaction rather than on IPFS, by how you're
+// logged in. It costs about 7 times what IPFS does. The network itself takes about 170 KB with twice the fee as max fee.
+// - rpc and key: a choice, as 30 KB cost about 64 iDNA (2026-12-25), shown before it's sent (useSendCost.ts).
+// - address: the Idena Web App gets the transaction in its URL, which leaves room for about 2,000 bytes of text.
+export const MAX_INLINE_MEDIA_KB = { rpc: 30, key: 30, address: 10 };
+
 // The contract emits a post's media and their types each joined with commas (AssemblyScript's Array.toString).
 // An "ipfs://<cid>", inline base64 or a MIME type has no comma, so splitting gets the lists back.
 export const splitPostMedia = (media: string, mediaType = '') => {

@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import { toHexString, Transaction, type ContractArgumentFormatValue, type TransactionTypeValue } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
+import { getFeePerGas } from './storePacing';
 import { dnaBase } from './utils';
 
 export type CallContractArg = {
@@ -81,7 +82,8 @@ const SENT_NONCE_MEMORY_MS = 60_000;
 const sentNonces = new Map<string, { epoch: number, nonce: number, at: number }>();
 
 // The nonce and epoch for the next transaction from `address`: one past the node's mempool, or past the last one this
-// browser sent, whichever is higher. Nonces restart every epoch. undefined when the node doesn't answer.
+// browser sent, whichever is higher. Nonces restart every epoch. Also its confirmed balance, in iDNA, which is what the
+// node checks a transaction's amount and max fee against. undefined when the node doesn't answer.
 export const getNextNonce = async (rpcClient: RpcClient, address: string) => {
     const [ { result: balance }, { result: epochResult } ] = await Promise.all([
         rpcClient('dna_getBalance', [address]),
@@ -97,7 +99,7 @@ export const getNextNonce = async (rpcClient: RpcClient, address: string) => {
     const sentRecently = !!sent && sent.epoch === epoch && Date.now() - sent.at < SENT_NONCE_MEMORY_MS;
     const nonce = Math.max(balance.mempoolNonce + 1, sentRecently ? sent.nonce + 1 : 0);
 
-    return { nonce, epoch };
+    return { nonce, epoch, balance: balance.balance === undefined ? undefined : new Decimal(balance.balance) };
 };
 
 export const forgetSentNonces = () => sentNonces.clear();
@@ -179,6 +181,28 @@ export const estimateTxFee = async (rpcClient: RpcClient, from: string, fields: 
     return new Decimal(result.txFee);
 };
 
+// idena-go's size fee (fee_calc.go): 10 gas per byte of the signed transaction, whose signature adds 67 bytes.
+const GAS_PER_BYTE = 10;
+const SIGNATURE_BYTES = 67;
+// The gas a call to the contract needs besides, promises' reservations included: at most 10% of its size gas (the
+// contract parses a post's JSON), and 17,440 on top, over every method on mainnet (2026-12-25).
+const CALL_GAS_PER_SIZE_GAS = 0.1;
+const CALL_GAS = 20_000;
+
+// The max fee for a contract call without a dry run: twice what its size and the contract take at most, as the gas price
+// may change before the call is in a block. Throws when the node doesn't answer.
+export const getFallbackMaxFee = async (rpcClient: RpcClient, fields: TxFields) => {
+    const feePerGas = await getFeePerGas(rpcClient);
+    const sizeGas = (buildTransaction(fields, 1, 0, PROBE_MAX_FEE).toBytes().length + SIGNATURE_BYTES) * GAS_PER_BYTE;
+    const gas = new Decimal(sizeGas).mul(1 + CALL_GAS_PER_SIZE_GAS).add(CALL_GAS);
+
+    return gas.mul(feePerGas).div(dnaBase).mul(2).toDecimalPlaces(6, Decimal.ROUND_UP);
+};
+
+// How far above what the call needs now its max fee must be, for a call to be sent when the balance doesn't hold twice
+// that: a full block raises the gas price by 12.5% (idena-go's calculateNextBlockFeePerGas).
+const LEAST_MAX_FEE_RISE = 1.25;
+
 type EstimateRawTxResult = { receipt?: CallReceipt };
 
 // The max fee for a call from bcn_estimateRawTx's dry run. Its receipt also gives the least gas limit the call runs
@@ -194,9 +218,50 @@ export const getMaxFeeFromRawTxReceipt = (receipt: CallReceipt) => {
     return new Decimal(receipt.txFee).add(receipt.minGasLimitCost).mul(2).toDecimalPlaces(6, Decimal.ROUND_UP);
 };
 
+// The node's dry run of a signed call with this max fee.
+const dryRunSigned = (rpcClient: RpcClient, key: string, fields: TxFields, { nonce, epoch }: { nonce: number, epoch: number }, maxFee: Decimal) =>
+    rpcClient('bcn_estimateRawTx', [signTransaction(key, fields, nonce, epoch, maxFee)]) as Promise<{ result?: EstimateRawTxResult, error?: unknown }>;
+
+// What the balance must hold, in iDNA, for a call to be sent with less than the max fee its dry run gives, twice its need.
+const getLeastBalance = (maxFee: Decimal, amount: Decimal) => maxFee.div(2).mul(LEAST_MAX_FEE_RISE).add(amount);
+
+// About the fee a call signed with the key you logged in with takes, and what the balance must hold for sendSignedCall
+// to send it, in iDNA, without sending it. Throws with the contract's or the node's reason.
+export const estimateSignedCall = async (rpcClient: RpcClient, from: string, unlockKey: UnlockKey, fields: TxFields) => {
+    const key = await unlock(unlockKey);
+    if (!key) throw new Error(KEY_LOCKED);
+
+    const [ next, fallbackMaxFee ] = await Promise.all([
+        getNextNonce(rpcClient, from),
+        getFallbackMaxFee(rpcClient, fields).catch(() => undefined),
+    ]);
+
+    if (!next?.balance || !fallbackMaxFee) throw new Error(NODE_NO_ANSWER);
+
+    const { balance } = next;
+    const spendable = balance.sub(fields.amount);
+
+    // The node dry-runs no call whose max fee the balance doesn't hold, so its size gives about what it takes.
+    if (spendable.lt(fallbackMaxFee.div(2))) {
+        return { fee: fallbackMaxFee.div(2), leastBalance: getLeastBalance(fallbackMaxFee, fields.amount), balance };
+    }
+
+    const { result, error } = await dryRunSigned(rpcClient, key, fields, next, Decimal.min(fallbackMaxFee, spendable));
+
+    if (error || !result?.receipt) throw new Error(getErrorMessage(error, NODE_NO_ANSWER));
+
+    return {
+        fee: getMaxFeeFromReceipt(result.receipt).fee,
+        leastBalance: getLeastBalance(getMaxFeeFromRawTxReceipt(result.receipt), fields.amount),
+        balance,
+    };
+};
+
 // Signs a contract call with the key you logged in with and sends it. The node's dry run of the signed call (it runs it
 // as its signer; an unsigned one runs as the zero address) sets the max fee, and a call it refuses isn't sent. When the
 // dry run itself fails, the call is sent with fallbackMaxFee, and the node's answer to sending it says whether it can be.
+// The node refuses a max fee the balance doesn't hold, though only the fee used is taken, so both are capped to the
+// balance as long as it still holds what the call needs, with some room.
 export const sendSignedCall = (rpcClient: RpcClient, from: string, unlockKey: UnlockKey, fields: TxFields, fallbackMaxFee: Decimal) => enqueue(async (): Promise<SentTx> => {
     const key = await unlock(unlockKey);
     if (!key) return { error: KEY_LOCKED };
@@ -204,16 +269,27 @@ export const sendSignedCall = (rpcClient: RpcClient, from: string, unlockKey: Un
     const next = await getNextNonce(rpcClient, from);
     if (!next) return { error: NODE_NO_ANSWER };
 
-    let maxFee = fallbackMaxFee;
+    const spendable = next.balance?.sub(fields.amount);
+    // Half of fallbackMaxFee is about what the call needs. With less than that, the node says there isn't enough.
+    let maxFee = spendable && spendable.gte(fallbackMaxFee.div(2)) ? Decimal.min(fallbackMaxFee, spendable) : fallbackMaxFee;
 
-    const probe = signTransaction(key, fields, next.nonce, next.epoch, fallbackMaxFee);
-    const { result, error } = await rpcClient('bcn_estimateRawTx', [probe]) as { result?: EstimateRawTxResult, error?: unknown };
+    const { result, error } = await dryRunSigned(rpcClient, key, fields, next, maxFee);
 
     if (!error && result?.receipt) {
         try {
             maxFee = getMaxFeeFromRawTxReceipt(result.receipt);
         } catch (refusal) {
             return { error: getErrorMessage(refusal, 'The contract refused the call.') };
+        }
+
+        if (spendable?.lt(maxFee)) {
+            const leastBalance = getLeastBalance(maxFee, fields.amount);
+
+            if (next.balance!.lt(leastBalance)) {
+                return { error: `Your balance must hold at least ${leastBalance.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA for it, and holds ${next.balance!.toDecimalPlaces(2, Decimal.ROUND_DOWN)}.` };
+            }
+
+            maxFee = spendable;
         }
     }
 
@@ -226,6 +302,10 @@ export const WEB_APP_CONFIRM_TIMEOUT_MS = 10 * 60 * 1000;
 const WEB_APP_POLL_MS = 10_000;
 const TXS_AT_ONCE = 10;
 
+// The Web App's host answers 414 to a longer URL: 32,000 characters pass and 36,000 don't (2026-12-25).
+const WEB_APP_MAX_URL_CHARS = 32_000;
+
+export const WEB_APP_TX_TOO_LARGE = 'It\'s too large for the Idena Web App. Use smaller media or a shorter text.';
 export const WEB_APP_TAB_BLOCKED = 'Your browser blocked the Idena Web App tab. Allow pop-ups for this site, then try again.';
 
 // Opens a transaction, unsigned, in the Idena Web App (logged in with your address). Its /dna/raw page signs it as it
@@ -247,8 +327,14 @@ export const sendViaIdenaApp = async (rpcClient: RpcClient, from: string, webApp
     const txHex = buildTransaction(fields, next.nonce, next.epoch, maxFee).toHex(true);
     const callbackUrl = `${window.location.origin}/confirm-tx.html`;
 
+    const url = `${webAppUrl}/dna/raw?tx=${txHex}&callback_format=html&callback_url=${encodeURIComponent(callbackUrl)}`;
+
+    if (url.length > WEB_APP_MAX_URL_CHARS) {
+        return { error: WEB_APP_TX_TOO_LARGE };
+    }
+
     // Not opened with noopener, which always returns null: a blocked tab couldn't be told apart.
-    const tab = window.open(`${webAppUrl}/dna/raw?tx=${txHex}&callback_format=html&callback_url=${encodeURIComponent(callbackUrl)}`, '_blank');
+    const tab = window.open(url, '_blank');
 
     if (!tab) {
         return { error: WEB_APP_TAB_BLOCKED };

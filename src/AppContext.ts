@@ -76,10 +76,10 @@ export type AppContextValue = {
     submittingTip: string,
     submittingMessage: string,
     submitPostHandler: (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
-    // Toggles your like.
+    // Toggles your like, or opens a window with its cost first.
     submitLikeHandler: (location: string, postId: string) => Promise<void>,
-    // tipAmount: in iDNA, as typed.
-    submitSendTipHandler: (location: string, tipToPostId: string, tipAmount: string) => Promise<void>,
+    // tipAmount: in iDNA, as typed. Opens a window with its cost first, or sends it; onSend runs once it's sent.
+    submitSendTipHandler: (location: string, tipToPostId: string, tipAmount: string, onSend: () => void) => Promise<void>,
     submitDeletePostHandler: (postId: string) => Promise<void>,
     submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     submitMessageLikeHandler: (emoji: string, location: string, recipients: string[], kind: MessageKind, replyToMessageId: string) => Promise<void>,
@@ -95,8 +95,11 @@ export type AppContextValue = {
     handleOpenLikesModal: (e: MouseEventLocal, likes: (Post | Message)[]) => void,
     handleOpenTipsModal: (e: MouseEventLocal, txHashes: string[]) => void,
     handleOpenAddMediaModal: (e: MouseEventLocal, location: string, source: string) => void,
-    handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => void,
-    handleOpenRpcSendMessageModal: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string) => void,
+    // Whether what you send shows its cost in a window first. For posts and messages, it's one of the two below, whose
+    // onSend runs once you send it from there and not when you close it. Likes and tips open theirs by themselves.
+    showsCost: boolean,
+    handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string, onSend?: () => void) => void,
+    handleOpenRpcSendMessageModal: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: () => void) => void,
     handleExpandImageModal: (e: MouseEventLocal, items: MediaItem[], index: number) => void,
     handleOpenLongVideoHostingModal: (e: MouseEventLocal, modal: 'longVideoStore' | 'longVideoKeepCopy', video: LongVideoHosting) => void,
     handleSubmitPubkeyModal: (e: MouseEventLocal, address: string) => void,
