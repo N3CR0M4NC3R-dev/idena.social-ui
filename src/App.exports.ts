@@ -73,9 +73,9 @@ export type ModerationRequest =
     | { kind: 'reportPost', hash: string, author: string, message?: boolean }
     | { kind: 'vouch' | 'withdrawVouch' | 'revokeVouches', address: string };
 
-// The look of the app's modals (react-modal): full screen on phones, a centered card from sm up.
+// The look of the app's modals (react-modal): a centered card, as tall as its content, with a margin around it on phones too.
 export const modalClassNames = {
     overlay: 'fixed inset-0 z-50 bg-overlay',
-    content: 'absolute inset-0 overflow-y-auto overscroll-contain scrollbar-thin bg-canvas outline-none sm:inset-auto sm:top-1/2 sm:left-1/2 sm:max-h-[90vh] sm:max-w-[calc(100vw-2rem)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl',
+    content: 'absolute top-1/2 left-1/2 max-h-[90dvh] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain scrollbar-thin rounded-2xl bg-canvas outline-none',
     closeButton: 'sticky top-2 mt-2 ml-2 -mb-11 hover:bg-ink/10',
 };

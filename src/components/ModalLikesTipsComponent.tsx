@@ -37,7 +37,7 @@ function ModalLikesTipsComponent(props: ModalLikesTipsComponentProps) {
             <div className="sticky top-0 z-[5] flex h-[53px] items-center bg-canvas/65 pl-14 pr-4 backdrop-blur-md">
                 <h2 className="truncate text-xl/6 font-extrabold">{heading}</h2>
             </div>
-            <ul className="max-h-[calc(100dvh-53px)] overflow-y-auto scrollbar-thin pb-2 sm:max-h-[min(25rem,calc(90vh-53px))]">
+            <ul className="max-h-[min(25rem,calc(90dvh-53px))] overflow-y-auto scrollbar-thin pb-2">
                 {modalItemsRef!.current.map((item) => {
                     const address = (item as Post).poster ?? (item as Message).sender ?? (item as Tip).tipper;
                     const posterDetails = (item as Post).posterDetails_atTimeOfPost ?? (item as Message).sendersDetails_atTimeOfMessage ?? (item as Tip).tipperDetails_atTimeOfTip;
