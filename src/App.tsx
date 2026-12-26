@@ -2201,9 +2201,13 @@ function App() {
     // max fee when you sign.)
     const showsCost = loginMethod === 'rpc' || loginMethod === 'key';
 
+    // The text typed so far for a post or message.
+    const getComposerText = (kind: 'post' | 'message', location: string) =>
+        (document.getElementById(`${kind}-input-${location}`) as HTMLTextAreaElement | null)?.value ?? '';
+
     // What submitPostHandler would send for this composer, estimated without sending anything.
     const estimatePostCostHandler = async (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => {
-        const text = (document.getElementById(`post-input-${location}`) as HTMLTextAreaElement | null)?.value ?? '';
+        const text = getComposerText('post', location);
         const postMediaAttachments = postMediaAttachmentsRef.current[`post-${location}`] ?? [];
 
         if (!text && !postMediaAttachments.length) {
@@ -2239,7 +2243,7 @@ function App() {
 
     // What submitMessageHandler would send for this composer, estimated without sending anything.
     const estimateMessageCostHandler = async (location: string, recipients: string[], kind: MessageKind, replyToMessageId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => {
-        const text = (document.getElementById(`message-input-${location}`) as HTMLTextAreaElement | null)?.value ?? '';
+        const text = getComposerText('message', location);
         const postMediaAttachments = postMediaAttachmentsRef.current[`message-${location}`] ?? [];
 
         if (!text && !postMediaAttachments.length) {
@@ -3163,8 +3167,8 @@ function App() {
                         closeModal={() => setModalOpen('')}
                     />}
                     {modalOpen === 'longVideoKeepCopy' && longVideoHosting && <ModalLongVideoKeepCopyComponent video={longVideoHosting} rpcClientRef={rpcClientRef} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} canStoreOnIpfs={canStoreOnIpfs} storeTextByDefault={loginMethod === 'rpc'} longVideo={hasLongVideo(postMediaAttachmentsRef.current[`post-${modalRpcMakePostRef.current.location}`])} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} canStoreOnIpfs={canStoreOnIpfs} storeTextByDefault={loginMethod === 'rpc'} estimateMessageCostHandler={estimateMessageCostHandler} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} canStoreOnIpfs={canStoreOnIpfs} storeTextByDefault={loginMethod === 'rpc'} hasTextToStore={!!getComposerText('post', modalRpcMakePostRef.current.location)} hasMediaToStore={getInlineMediaBytes(postMediaAttachmentsRef.current[`post-${modalRpcMakePostRef.current.location}`]) > 0} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} canStoreOnIpfs={canStoreOnIpfs} storeTextByDefault={loginMethod === 'rpc'} hasTextToStore={!!getComposerText('message', modalRpcSendMessageRef.current.location)} hasMediaToStore={getInlineMediaBytes(postMediaAttachmentsRef.current[`message-${modalRpcSendMessageRef.current.location}`]) > 0} estimateMessageCostHandler={estimateMessageCostHandler} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'sendCost' && sendToConfirm && <ModalSendCostComponent send={sendToConfirm} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'expandImage' && <ModalExpandImageComponent modalExpandImageRef={modalExpandImageRef} />}
                     {modalOpen === 'submitPubkey' && <ModalSubmitPubkeyComponent modalSubmitPubkeyRef={modalSubmitPubkeyRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}

@@ -12,6 +12,10 @@ type ModalRpcSendMessageComponentProps = {
     // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
     // left in the transaction unless you choose otherwise when logged in with a private key.
     storeTextByDefault: boolean,
+    // Whether the message has any text.
+    hasTextToStore: boolean,
+    // Whether the message holds media that can go either way: media picked by IPFS url is already stored.
+    hasMediaToStore: boolean,
     estimateMessageCostHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
     submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     closeModal: () => void,
@@ -23,6 +27,8 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
         modalRpcSendMessageRef,
         canStoreOnIpfs,
         storeTextByDefault,
+        hasTextToStore,
+        hasMediaToStore,
         estimateMessageCostHandler,
         submitMessageHandler,
         closeModal,
@@ -54,8 +60,8 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
                     setStoreTextIpfs={setStoreTextIpfs}
                     storeMediaIpfs={storeMediaIpfs}
                     setStoreMediaIpfs={setStoreMediaIpfs}
-                    hideStoreText={!canStoreOnIpfs}
-                    hideStoreMedia={!canStoreOnIpfs}
+                    hideStoreText={!canStoreOnIpfs || !hasTextToStore}
+                    hideStoreMedia={!canStoreOnIpfs || !hasMediaToStore}
                     localSubmitHandler={localSubmitMessageHandler}
                     submitText={'Send'}
                     submitDisabled={!sendCost.cost || sendCost.insufficient}

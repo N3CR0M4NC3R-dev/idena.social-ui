@@ -12,8 +12,11 @@ type ModalRpcMakePostComponentProps = {
     // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
     // left in the transaction unless you choose otherwise when logged in with a private key.
     storeTextByDefault: boolean,
-    // The post holds a long video: where its pieces go was chosen in ModalLongVideoComponent, and it's the only media.
-    longVideo: boolean,
+    // Whether the post has any text.
+    hasTextToStore: boolean,
+    // Whether the post holds media that can go either way. Media picked by IPFS url is already stored, and where a long
+    // video's pieces go was chosen in ModalLongVideoComponent.
+    hasMediaToStore: boolean,
     estimatePostCostHandler: (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
     submitPostHandler: (location: string, replyToPostId?: string | undefined, channelId?: string | undefined, storeTextIpfs?: boolean | undefined, storeMediaIpfs?: boolean | undefined) => Promise<void>,
     postersAddress: string,
@@ -26,7 +29,8 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
         modalRpcMakePostRef,
         canStoreOnIpfs,
         storeTextByDefault,
-        longVideo,
+        hasTextToStore,
+        hasMediaToStore,
         estimatePostCostHandler,
         submitPostHandler,
         postersAddress,
@@ -60,8 +64,8 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
                     setStoreTextIpfs={setStoreTextIpfs}
                     storeMediaIpfs={storeMediaIpfs}
                     setStoreMediaIpfs={setStoreMediaIpfs}
-                    hideStoreText={!canStoreOnIpfs}
-                    hideStoreMedia={!canStoreOnIpfs || longVideo}
+                    hideStoreText={!canStoreOnIpfs || !hasTextToStore}
+                    hideStoreMedia={!canStoreOnIpfs || !hasMediaToStore}
                     localSubmitHandler={localSubmitPostHandler}
                     submitText={'Post'}
                     submitDisabled={!sendCost.cost || sendCost.insufficient}
