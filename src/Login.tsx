@@ -4,24 +4,13 @@ import { useAppContext } from './AppContext';
 import PageHeaderComponent from './components/PageHeaderComponent';
 import AccountComponent from './components/AccountComponent';
 import CheckboxRowComponent from './components/CheckboxRowComponent';
+import CollapsibleSectionComponent from './components/CollapsibleSectionComponent';
 import ModalCreateAccountComponent from './components/ModalCreateAccountComponent';
 import { getRpcClient } from './logic/asyncUtils';
 import { clearBlocksCapturedRange } from './logic/blocksCapturedStore';
 import { setUnlockedKey, wrapPrivateKey } from './logic/keyVault';
 import { MAX_INLINE_MEDIA_KB } from './logic/media';
 import { checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, isLoginAddress, normalizeUrl, persistAddressSession, persistKeySession, persistNodeSession, readLoginPrefill } from './logic/session';
-
-function AdvancedSettings({ id, open, onToggle, children }: { id: string, open: boolean, onToggle: () => void, children: React.ReactNode }) {
-    return (<>
-        <button type="button" aria-expanded={open} aria-controls={id} className="flex cursor-pointer flex-row items-center gap-1 self-start text-[15px]/5 font-bold" onClick={onToggle}>
-            Advanced Settings
-            <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className={`size-5 text-ink-muted ${open ? 'rotate-180' : ''}`}>
-                <path fillRule="evenodd" d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-            </svg>
-        </button>
-        {open && <div id={id} className="flex flex-col gap-3">{children}</div>}
-    </>);
-}
 
 // Where to go once logged in: the page that sent you here, if it's one of this app's.
 const getReturnPath = (state: unknown) => {
@@ -268,9 +257,9 @@ function Login() {
                     <p id="stayLoggedInKeyNote" className="pl-8 text-[13px] text-ink-muted">Saves your key in this browser until you log out, encrypted with your password, which you enter when you come back. Only do this on your own device, with an account holding small amounts of iDNA. Otherwise, you're logged out when you close this tab.</p>
                 </div>
                 <div className="flex flex-col gap-3">
-                    <AdvancedSettings id="login-advanced" open={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>
+                    <CollapsibleSectionComponent id="login-advanced" title="Advanced Settings" open={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>
                         {browseNodeFields}
-                    </AdvancedSettings>
+                    </CollapsibleSectionComponent>
                     {browseNodeHint && <p className="text-[13px] text-danger">{browseNodeHint}</p>}
                 </div>
                 {keyError && <p className="text-[13px] text-danger">{keyError}</p>}
@@ -317,7 +306,7 @@ function Login() {
                     <p id="stayLoggedInAddressNote" className="pl-8 text-[13px] text-ink-muted">Saves your address and settings in this browser until you log out. Otherwise, you're logged out when you close this tab.</p>
                 </div>
                 <div className="flex flex-col gap-3">
-                    <AdvancedSettings id="login-advanced-address" open={addressAdvancedOpen} onToggle={() => setAddressAdvancedOpen(!addressAdvancedOpen)}>
+                    <CollapsibleSectionComponent id="login-advanced-address" title="Advanced Settings" open={addressAdvancedOpen} onToggle={() => setAddressAdvancedOpen(!addressAdvancedOpen)}>
                         {browseNodeFields}
                         <div className="flex flex-row items-baseline justify-between gap-3">
                             <span className="text-[15px]/5 font-bold">Web App</span>
@@ -328,7 +317,7 @@ function Login() {
                             <span className="text-[13px] text-ink-muted">URL</span>
                             <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={inputWebAppUrl} onChange={(e) => setInputWebAppUrl(e.target.value)} />
                         </label>
-                    </AdvancedSettings>
+                    </CollapsibleSectionComponent>
                     {browseNodeHint && <p className="text-[13px] text-danger">{browseNodeHint}</p>}
                 </div>
                 {addressError && <p className="text-[13px] text-danger">{addressError}</p>}

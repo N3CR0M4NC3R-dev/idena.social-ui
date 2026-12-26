@@ -58,6 +58,9 @@ function Messages() {
 
     const maxRecipients = (kind === 'public' ? MAX_PUBLIC_MESSAGE_PARTICIPANTS : MAX_PRIVATE_MESSAGE_PARTICIPANTS) - 1; // besides you
 
+    // The rest of the form shows once there's a recipient, and until the message is sent.
+    const formShown = recipients.length > 0 || submittingMessage === 'main';
+
     const [, forceUpdate] = useReducer(x => x + 1, 0);
 
     const { key: locationKey } = useLocation();
@@ -66,7 +69,16 @@ function Messages() {
 
     const mainPostMediaAttachment = postMediaAttachmentsRef.current['message-main']?.[0];
 
-    const addRecipient = async () => {
+    // App clears the text and media as it starts sending them, and the recipients go with them. Until then, a failure
+    // keeps all of the message.
+    const [lastSubmittingMessage, setLastSubmittingMessage] = useState<string>(submittingMessage);
+
+    if (submittingMessage !== lastSubmittingMessage) {
+        setLastSubmittingMessage(submittingMessage);
+        if (submittingMessage === 'main') setRecipients([]);
+    }
+
+    const addRecipient = async (messageKind = kind) => {
 
         try {
             setLoadingNewRecipient(true);
@@ -106,7 +118,7 @@ function Messages() {
                 recipient = { ...recipient, pubkey: await lookUpPubkey(recipient.address) };
                 postersRef.current = { ...postersRef.current, [candidate]: recipient };
 
-                if (!recipient.pubkey && kind !== 'public') {
+                if (!recipient.pubkey && messageKind !== 'public') {
                     setAddressInvalid('pubkey missing');
                     throw 'pubkey missing';
                 }
@@ -115,6 +127,7 @@ function Messages() {
             setAddressInvalid('');
             setAddNewRecipient('');
 
+            if (messageKind !== kind) setKind(messageKind);
             setRecipients(current => [ ...current, candidate ]);
 
         } catch (error) {
@@ -142,15 +155,12 @@ function Messages() {
             return;
         }
 
-        const onSend = () => setRecipients([]);
-
         if (showsCost) {
-            handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId, onSend);
+            handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId);
             return;
         }
 
         submitMessageHandler(location, recipients, kind, replyToMessageId);
-        onSend();
     };
 
     const removeRecipient = (recipient: string) => {
@@ -190,7 +200,7 @@ function Messages() {
             {!sessionVerified ? <LoginPromptComponent action="send messages" /> : <>
                 {messagingDisabled && <p className="text-[13px] text-danger">Messaging is unavailable while the node isn't answering. Please try again later.</p>}
                 <div className="flex flex-col gap-1.5">
-                    <p className="text-[13px] text-ink-muted">To</p>
+                    <p className="text-[13px] text-ink-muted">Start New Conversation</p>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                         <input className="form-field min-w-0 flex-1 text-[12px] md:text-[15px]" placeholder="Recipient address (0x...)" value={addNewRecipient} onChange={e => { setAddressInvalid(''); setAddNewRecipient(e.target.value); }} />
                         <button type="button" className="btn-outline h-8 flex-none self-start px-4 text-[14px] sm:self-auto" disabled={loadingNewRecipient} onClick={() => addRecipient()}>
@@ -200,48 +210,53 @@ function Messages() {
                     </div>
                     {addressInvalid && <div className="flex flex-wrap gap-x-2 text-[13px] text-danger">
                         <span>Invalid address: {addressInvalid}.</span>
-                        {addressInvalid === 'pubkey missing' && addNewRecipient !== zeroAddress && <><span className="cursor-pointer text-link hover:underline" onClick={(e) => handleSubmitPubkeyModal(e, addNewRecipient.toLowerCase())}>Manually Provide Pubkey</span><span>then try again</span></>}
+                        {addressInvalid === 'pubkey missing' && addNewRecipient !== zeroAddress && <><span className="cursor-pointer text-link hover:underline" onClick={(e) => handleSubmitPubkeyModal(e, addNewRecipient.toLowerCase())}>Manually Provide Pubkey</span><span>then try again{!recipients.length && ', or'}</span></>}
+                        {/* The kind can't be chosen before there's a recipient, and a public message needs no pubkey. */}
+                        {addressInvalid === 'pubkey missing' && !recipients.length && <button type="button" className="cursor-pointer text-link hover:underline" disabled={loadingNewRecipient} onClick={() => addRecipient('public')}>Send a Public Message</button>}
                     </div>}
                 </div>
-                <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Conversation">
-                    <div className="flex flex-wrap gap-2">
-                        {messageKinds.map((item) => <button key={item.kind} type="button" role="radio" aria-checked={kind === item.kind} className={`h-8 cursor-pointer rounded-full border px-3 text-[13px] ${kind === item.kind ? 'border-accent bg-accent/25 text-ink ring-1 ring-accent' : 'border-line-strong text-ink-muted hover:bg-ink/5'}`} onClick={() => setKind(item.kind)}>{item.label}</button>)}
+                {/* Hidden rather than removed, as the text box holds its own text: removing the last recipient keeps the draft. */}
+                <div className={formShown ? 'flex flex-col gap-3' : 'hidden'}>
+                    <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Conversation">
+                        <div className="flex flex-wrap gap-2">
+                            {messageKinds.map((item) => <button key={item.kind} type="button" role="radio" aria-checked={kind === item.kind} className={`h-8 cursor-pointer rounded-full border px-3 text-[13px] ${kind === item.kind ? 'border-accent bg-accent/25 text-ink ring-1 ring-accent' : 'border-line-strong text-ink-muted hover:bg-ink/5'}`} onClick={() => setKind(item.kind)}>{item.label}</button>)}
+                        </div>
+                        <p className="text-[13px] text-ink-muted">{messageKinds.find((item) => item.kind === kind)!.description}</p>
                     </div>
-                    <p className="text-[13px] text-ink-muted">{messageKinds.find((item) => item.kind === kind)!.description}</p>
+                    {!!recipients.length && <div className="flex flex-col gap-1.5">
+                        <p className="text-[13px] text-ink-muted">{`Recipients (${recipients.length} of up to ${maxRecipients})`}</p>
+                        <div className="flex flex-wrap gap-2">
+                            {recipients.map(recipient => <div key={recipient} className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-line-strong pr-1 pl-3 text-[13px] sm:text-[14px]">
+                                <span className="min-w-0 break-all">{recipient}</span>
+                                <button type="button" aria-label="Remove recipient" title="Remove recipient" className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-full hover:bg-ink/10" onClick={() => removeRecipient(recipient)}>
+                                    <CloseIcon className="size-3.5" />
+                                </button>
+                            </div>)}
+                        </div>
+                    </div>}
+                    <TagTextareaComponent
+                        id='message-input-main'
+                        rows={4}
+                        className="field-sizing-content max-h-[520px] min-h-[104px] w-full resize-none rounded-2xl bg-field px-4 py-3 text-[15px]/5 outline-none scrollbar-thin placeholder:text-ink-muted focus:ring-1 focus:ring-accent"
+                        placeholder={kind === 'public' ? 'Start a new public message' : 'Start a new message'}
+                        disabled={inputPostDisabled || submitting || messagingDisabled}
+                    />
+                    {mainPostMediaAttachment && <div className="relative w-fit max-w-full">
+                        <MediaComponent className="max-h-120 max-w-full sm:max-w-100 size-auto rounded-2xl border border-line" file={mainPostMediaAttachment.file} />
+                        {getMediaKind(mainPostMediaAttachment.file.type) !== 'audio' && <button type="button" aria-label="Remove media" title="Remove media" className="absolute top-1 left-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-black/75 text-white backdrop-blur-sm hover:bg-black/60" onClick={(e) => removeMediaHandler(e, 'main')}>
+                            <CloseIcon className="size-[18px]" />
+                        </button>}
+                    </div>}
+                    <ComposerToolbarComponent
+                        attachmentCount={mainPostMediaAttachment ? 1 : 0}
+                        maxAttachments={1}
+                        onAddImage={(e) => handleOpenAddMediaModal(e, 'main', 'message')}
+                        onRemoveImage={(e) => removeMediaHandler(e, 'main')}
+                        submitText={storingFiles?.attachmentId === 'message-main' ? getStoringText(storingFiles) : submittingMessage === 'main' ? 'Sending...' : 'Send'}
+                        onSubmit={() => localSubmitMessageHandler('main')}
+                        submitDisabled={inputPostDisabled || submitting || messagingDisabled}
+                    />
                 </div>
-                {!!recipients.length && <div className="flex flex-col gap-1.5">
-                    <p className="text-[13px] text-ink-muted">{`Recipients (${recipients.length} of up to ${maxRecipients})`}</p>
-                    <div className="flex flex-wrap gap-2">
-                        {recipients.map(recipient => <div key={recipient} className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-line-strong pr-1 pl-3 text-[13px] sm:text-[14px]">
-                            <span className="min-w-0 break-all">{recipient}</span>
-                            <button type="button" aria-label="Remove recipient" title="Remove recipient" className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-full hover:bg-ink/10" onClick={() => removeRecipient(recipient)}>
-                                <CloseIcon className="size-3.5" />
-                            </button>
-                        </div>)}
-                    </div>
-                </div>}
-                <TagTextareaComponent
-                    id='message-input-main'
-                    rows={4}
-                    className="field-sizing-content max-h-[520px] min-h-[104px] w-full resize-none rounded-2xl bg-field px-4 py-3 text-[15px]/5 outline-none scrollbar-thin placeholder:text-ink-muted focus:ring-1 focus:ring-accent"
-                    placeholder={kind === 'public' ? 'Start a new public message' : 'Start a new message'}
-                    disabled={inputPostDisabled || submitting || messagingDisabled}
-                />
-                {mainPostMediaAttachment && <div className="relative w-fit max-w-full">
-                    <MediaComponent className="max-h-120 max-w-full sm:max-w-100 size-auto rounded-2xl border border-line" file={mainPostMediaAttachment.file} />
-                    {getMediaKind(mainPostMediaAttachment.file.type) !== 'audio' && <button type="button" aria-label="Remove media" title="Remove media" className="absolute top-1 left-1 inline-flex size-8 cursor-pointer items-center justify-center rounded-full bg-black/75 text-white backdrop-blur-sm hover:bg-black/60" onClick={(e) => removeMediaHandler(e, 'main')}>
-                        <CloseIcon className="size-[18px]" />
-                    </button>}
-                </div>}
-                <ComposerToolbarComponent
-                    attachmentCount={mainPostMediaAttachment ? 1 : 0}
-                    maxAttachments={1}
-                    onAddImage={(e) => handleOpenAddMediaModal(e, 'main', 'message')}
-                    onRemoveImage={(e) => removeMediaHandler(e, 'main')}
-                    submitText={storingFiles?.attachmentId === 'message-main' ? getStoringText(storingFiles) : submittingMessage === 'main' ? 'Sending...' : 'Send'}
-                    onSubmit={() => localSubmitMessageHandler('main')}
-                    submitDisabled={inputPostDisabled || submitting || messagingDisabled}
-                />
             </>}
         </div>
         {conversationList}
