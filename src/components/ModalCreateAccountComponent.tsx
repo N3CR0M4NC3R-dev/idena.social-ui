@@ -2,13 +2,13 @@ import { useState } from 'react';
 import Modal from 'react-modal';
 import { privateKeyToAddress } from 'idena-sdk-js-lite';
 import { modalClassNames } from '../App.exports';
-import { exportPrivateKey, generatePrivateKey } from '../logic/keyVault';
+import { exportPrivateKey, generatePrivateKey, type ExportedKey } from '../logic/keyVault';
 import CheckboxRowComponent from './CheckboxRowComponent';
 import { RetryIcon, SpinnerIcon } from './icons';
 
 // Creating an Idena account, as the Idena Web App does it (its "Create an account"): a new address, a password to
 // export its private key with, a backup of the exported key, done. Nothing is saved or sent anywhere: the exported key
-// and its password are what you log in with, on the "Private key" tab.
+// and its password are what you log in with, and are filled in on the "Private key" tab once you're done.
 //
 // It closes only with Cancel, on the first step, or Log in, on the last.
 
@@ -22,13 +22,34 @@ const newAccount = () => {
 // As the Idena Web App names it.
 const EXPORTED_KEY_FILE_NAME = 'idena-encrypted-key.txt';
 
-const saveTextFile = (text: string, fileName: string) => {
-    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+const downloadFile = (file: File) => {
+    const url = URL.createObjectURL(file);
     const link = document.createElement('a');
     link.href = url;
-    link.download = fileName;
+    link.download = file.name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+// On a phone or tablet, files go through the share sheet (to Files, Notes, a chat): a download is hard to find there, and
+// may not work in the browser inside another app. Elsewhere, or if it can't share files, they're downloaded.
+const canShareFile = (file: File) => window.matchMedia('(pointer: coarse)').matches && !!navigator.canShare?.({ files: [file] });
+
+// Whether the file was saved: not if you closed the share sheet.
+const saveFile = async (file: File) => {
+    if (canShareFile(file)) {
+        try {
+            await navigator.share({ files: [file] });
+            return true;
+        } catch (error) {
+            if (error instanceof DOMException && error.name === 'AbortError') {
+                return false;
+            }
+        }
+    }
+
+    downloadFile(file);
+    return true;
 };
 
 // The robohash the app shows for an account that isn't Human, with a spinner until robohash.org has sent it (or failed
@@ -69,7 +90,13 @@ function AccountHeading({ address, title, subtitle }: { address: string, title: 
     );
 }
 
-function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
+type ModalCreateAccountComponentProps = {
+    onCancel: () => void,
+    // Given what to log in with.
+    onCreated: (key: ExportedKey) => void,
+};
+
+function ModalCreateAccountComponent({ onCancel, onCreated }: ModalCreateAccountComponentProps) {
     const [account, setAccount] = useState(newAccount);
     const [step, setStep] = useState<Step>('address');
 
@@ -80,7 +107,10 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
 
     const [understandNoRecovery, setUnderstandNoRecovery] = useState(false);
     const [understandBackupRisk, setUnderstandBackupRisk] = useState(false);
-    const [copied, setCopied] = useState(false);
+    const [copied, setCopied] = useState<'' | 'key' | 'address'>('');
+
+    // The exported key has to leave this window before you go on: it can't be recovered.
+    const [backup, setBackup] = useState<'' | 'copied' | 'saved'>('');
 
     const [error, setError] = useState('');
 
@@ -105,6 +135,8 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
 
         try {
             setEncryptedPrivateKey(await exportPrivateKey(account.privateKey, password));
+            // One made before may be of another address, or need another password.
+            setBackup('');
             goTo('backup');
         } catch {
             setError('This browser couldn\'t encrypt your private key.');
@@ -113,17 +145,40 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
         setExporting(false);
     };
 
-    const copyEncryptedPrivateKey = async () => {
+    const copy = async (what: 'key' | 'address') => {
         try {
-            await navigator.clipboard.writeText(encryptedPrivateKey);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
+            await navigator.clipboard.writeText(what === 'key' ? encryptedPrivateKey : account.address);
         } catch {
-            // Not allowed: the key can still be selected in its field.
+            // Not allowed: it can still be selected where it's shown.
+            return;
+        }
+
+        setCopied(what);
+        setTimeout(() => setCopied(''), 2000);
+
+        if (what === 'key') {
+            markKeyCopied();
+        }
+    };
+
+    const markKeyCopied = () => {
+        setError('');
+        setBackup((made) => made || 'copied');
+    };
+
+    const saveEncryptedPrivateKey = async () => {
+        if (await saveFile(new File([encryptedPrivateKey], EXPORTED_KEY_FILE_NAME, { type: 'text/plain' }))) {
+            setError('');
+            setBackup('saved');
         }
     };
 
     const submitBackup = () => {
+        if (!backup) {
+            setError('Copy your encrypted private key or save it to a file first.');
+            return;
+        }
+
         if (!understandNoRecovery || !understandBackupRisk) {
             setError('Please confirm you understand the risks.');
             return;
@@ -154,7 +209,7 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
                         <p className="mt-1 text-ink-muted [word-break:break-all]">{account.address}</p>
                         <div className="mt-8 flex w-full flex-col gap-3">
                             <button type="button" className="btn-primary h-10 px-4 text-[15px]" onClick={() => goTo('password')}>Proceed</button>
-                            <button type="button" className="btn-outline h-10 px-4 text-[15px]" onClick={onClose}>Cancel</button>
+                            <button type="button" className="btn-outline h-10 px-4 text-[15px]" onClick={onCancel}>Cancel</button>
                         </div>
                     </div>}
                     {step === 'password' && <form className="flex flex-col gap-3" onSubmit={(e) => {
@@ -184,9 +239,9 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
                         <div className="mt-3 flex flex-col gap-1">
                             <div className="flex flex-row items-baseline justify-between gap-3">
                                 <label htmlFor="createAccountEncryptedKey" className="text-[13px] text-ink-muted">Your encrypted private key</label>
-                                <button type="button" className="cursor-pointer text-[13px] text-link hover:underline" onClick={copyEncryptedPrivateKey}>{copied ? 'Copied!' : 'Copy'}</button>
+                                <button type="button" className="cursor-pointer text-[13px] text-link hover:underline" onClick={() => copy('key')}>{copied === 'key' ? 'Copied!' : 'Copy'}</button>
                             </div>
-                            <input id="createAccountEncryptedKey" className="form-field text-[15px]" readOnly autoComplete="off" spellCheck={false} value={encryptedPrivateKey} onFocus={(e) => e.target.select()} />
+                            <input id="createAccountEncryptedKey" className="form-field text-[15px]" readOnly autoComplete="off" spellCheck={false} value={encryptedPrivateKey} onFocus={(e) => e.target.select()} onCopy={markKeyCopied} />
                         </div>
                         <div className="flex flex-col">
                             <CheckboxRowComponent id="createAccountNoRecovery" label="I understand that Idena Social cannot recover the private key for me." checked={understandNoRecovery} onChange={setUnderstandNoRecovery} />
@@ -196,7 +251,7 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
                         <div className="mt-3 flex flex-row flex-wrap items-center justify-between gap-3">
                             <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={() => goTo('password')}>Back</button>
                             <div className="flex flex-row flex-wrap items-center gap-3">
-                                <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={() => saveTextFile(encryptedPrivateKey, EXPORTED_KEY_FILE_NAME)}>Save to file</button>
+                                <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={saveEncryptedPrivateKey}>Save to file</button>
                                 <button type="submit" className="btn-primary h-9 px-4 text-[15px]">Next</button>
                             </div>
                         </div>
@@ -210,8 +265,10 @@ function ModalCreateAccountComponent({ onClose }: { onClose: () => void }) {
                             This address is new and has no balance, so you cannot yet post, reply, comment, like, etc.
                             Contact <a className="text-link hover:underline" href="https://x.com/IdenaSocial" target="_blank" rel="noopener noreferrer">@IdenaSocial</a> on X with your address, and they will send you some iDNA to get you started.
                         </p>
+                        <button type="button" className="btn-outline mt-3 h-9 px-4 text-[15px]" onClick={() => copy('address')}>{copied === 'address' ? 'Copied!' : 'Copy address'}</button>
+                        {backup === 'copied' && <p className="mt-2 text-[13px] text-ink-muted">This replaces the private key you copied, so paste that somewhere safe first.</p>}
                         <div className="mt-8 flex w-full flex-col gap-3">
-                            <button type="button" className="btn-primary h-10 px-4 text-[15px]" onClick={onClose}>Log in</button>
+                            <button type="button" className="btn-primary h-10 px-4 text-[15px]" onClick={() => onCreated({ encryptedPrivateKey, password })}>Log in</button>
                             <button type="button" className="btn-outline h-10 px-4 text-[15px]" onClick={() => goTo('backup')}>Back</button>
                         </div>
                     </div>}

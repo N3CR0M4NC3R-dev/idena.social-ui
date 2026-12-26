@@ -65,6 +65,14 @@
     }
 }
 
+/* iPhones zoom in on a text field whose text is under 16px. Outside the layers, to win over the text size utilities; the
+   main composer's text is larger already. */
+@media (pointer: coarse) {
+    :is(input, textarea):not(.text-xl\/6) {
+        font-size: 16px;
+    }
+}
+
 @utility btn-primary {
     display: inline-flex;
     align-items: center;

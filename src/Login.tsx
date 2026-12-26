@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { useAppContext } from './AppContext';
 import PageHeaderComponent from './components/PageHeaderComponent';
@@ -8,7 +8,7 @@ import CollapsibleSectionComponent from './components/CollapsibleSectionComponen
 import ModalCreateAccountComponent from './components/ModalCreateAccountComponent';
 import { getRpcClient } from './logic/asyncUtils';
 import { clearBlocksCapturedRange } from './logic/blocksCapturedStore';
-import { setUnlockedKey, wrapPrivateKey } from './logic/keyVault';
+import { setUnlockedKey, wrapPrivateKey, type ExportedKey } from './logic/keyVault';
 import { MAX_INLINE_MEDIA_KB } from './logic/media';
 import { checkFullAccessNode, checkKeyCredentials, checkRestrictedNode, defaultNodeApiKey, defaultNodeUrl, defaultWebAppUrl, isLoginAddress, normalizeUrl, persistAddressSession, persistKeySession, persistNodeSession, readLoginPrefill } from './logic/session';
 
@@ -74,8 +74,18 @@ function Login() {
 
     const [busy, setBusy] = useState<'' | 'key' | 'node' | 'address'>('');
 
-    // Creating an account, in a modal: closing it leaves you here, on the "Private key" tab, to log in with it.
+    // Creating an account, in a modal: it leaves you here, on the "Private key" tab, with the form filled in to log in.
     const [creatingAccount, setCreatingAccount] = useState(false);
+    const [createdKey, setCreatedKey] = useState<ExportedKey>();
+    const keySubmitRef = useRef<HTMLButtonElement>(null);
+
+    // The Log in button is below the fold on a phone. The modal has closed by now, and given the focus back.
+    useEffect(() => {
+        if (createdKey) {
+            keySubmitRef.current?.focus({ preventScroll: true });
+            keySubmitRef.current?.scrollIntoView({ block: 'center' });
+        }
+    }, [createdKey]);
 
     const browseUrl = normalizeUrl(inputBrowseUrl);
     const browseNode = browseUrl ? { nodeUrl: browseUrl, nodeKey: inputBrowseKey.trim() } : undefined;
@@ -119,6 +129,14 @@ function Login() {
         persistKeySession({ address: checked.address, wrappedKey: wrapped, node: browseNode, stayLoggedIn });
         setUnlockedKey(checked.address, wrapped, wrappingKey);
         finishLogin();
+    };
+
+    const fillCreatedKey = (key: ExportedKey) => {
+        setEncryptedPrivateKey(key.encryptedPrivateKey);
+        setPassword(key.password);
+        setKeyError('');
+        setCreatedKey(key);
+        setCreatingAccount(false);
     };
 
     const fillDefaultBrowseNode = () => {
@@ -236,9 +254,11 @@ function Login() {
             ))}
         </div>
         {tab === 'key' ? <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-key" className="flex flex-col gap-3 border-b border-line px-4 py-4">
-            <div>
-                <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={!!busy} onClick={() => setCreatingAccount(true)}>Create account</button>
+            <div className="-mx-4 flex flex-col gap-3 border-b border-line px-4 pb-4">
+                <h2 className="text-[17px]/6 font-extrabold">New to Idena?</h2>
+                <button type="button" className="btn-primary h-11 w-full px-4 text-[17px]" disabled={!!busy} onClick={() => setCreatingAccount(true)}>Create account</button>
             </div>
+            <h2 className="mt-1 text-[17px]/6 font-extrabold">Have an account?</h2>
             <p className="text-[13px] text-ink-muted">Your private key, exported with a password from the Idena app. This browser signs your transactions and sends them through the node set under Advanced Settings, which the app also browses with. Media in posts can be up to 900 KB each, stored on IPFS, if that node takes files (the default one does), and otherwise {MAX_INLINE_MEDIA_KB.key} KB.</p>
             <form className="flex flex-col gap-3" onSubmit={(e) => {
                 e.preventDefault();
@@ -246,11 +266,12 @@ function Login() {
             }}>
                 <label className="flex flex-col gap-1">
                     <span className="text-[13px] text-ink-muted">Encrypted private key</span>
-                    <input className="form-field text-[15px]" autoComplete="off" spellCheck={false} disabled={!!busy} value={encryptedPrivateKey} onChange={(e) => setEncryptedPrivateKey(e.target.value)} />
+                    {/* The username, to password managers: they then save and fill in the key and its password together. */}
+                    <input name="username" className="form-field text-[15px]" autoComplete="username" spellCheck={false} disabled={!!busy} value={encryptedPrivateKey} onChange={(e) => setEncryptedPrivateKey(e.target.value)} />
                 </label>
                 <label className="flex flex-col gap-1">
                     <span className="text-[13px] text-ink-muted">Password</span>
-                    <input type="password" className="form-field text-[15px]" autoComplete="current-password" disabled={!!busy} value={password} onChange={(e) => setPassword(e.target.value)} />
+                    <input name="password" type="password" className="form-field text-[15px]" autoComplete="current-password" disabled={!!busy} value={password} onChange={(e) => setPassword(e.target.value)} />
                 </label>
                 <div className="flex flex-col gap-1">
                     <CheckboxRowComponent id="stayLoggedInKey" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInKeyNote" />
@@ -263,8 +284,9 @@ function Login() {
                     {browseNodeHint && <p className="text-[13px] text-danger">{browseNodeHint}</p>}
                 </div>
                 {keyError && <p className="text-[13px] text-danger">{keyError}</p>}
+                {createdKey && createdKey.encryptedPrivateKey === encryptedPrivateKey && <p className="text-[15px]/5">Your new account's key and password are filled in. If your browser offers to save them when you log in, accept, and it can fill them in next time.</p>}
                 <div className="mt-3 flex flex-row flex-wrap items-center gap-3">
-                    <button type="submit" className="btn-primary h-9 px-4 text-[15px]" disabled={!!busy}>{busy === 'key' ? 'Logging in…' : 'Log in'}</button>
+                    <button ref={keySubmitRef} type="submit" className="btn-primary h-9 px-4 text-[15px]" disabled={!!busy}>{busy === 'key' ? 'Logging in…' : 'Log in'}</button>
                 </div>
             </form>
         </section> : tab === 'node' ? <section id="login-tabpanel" role="tabpanel" aria-labelledby="login-tab-node" className="flex flex-col gap-3 border-b border-line px-4 py-4">
@@ -326,7 +348,7 @@ function Login() {
                 </div>
             </form>
         </section>}
-        {creatingAccount && <ModalCreateAccountComponent onClose={() => setCreatingAccount(false)} />}
+        {creatingAccount && <ModalCreateAccountComponent onCancel={() => setCreatingAccount(false)} onCreated={fillCreatedKey} />}
     </>);
 }
 
