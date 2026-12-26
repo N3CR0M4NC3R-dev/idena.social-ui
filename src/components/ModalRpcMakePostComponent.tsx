@@ -70,7 +70,7 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
                     submitText={'Post'}
                     submitDisabled={!sendCost.cost || sendCost.insufficient}
                 >
-                    <SendCostComponent what="post" sendCost={sendCost} />
+                    <SendCostComponent what="post" sendCost={sendCost} postersAddress={postersAddress} />
                 </RpcPostMessageUIComponent>
             </div>
         </div>

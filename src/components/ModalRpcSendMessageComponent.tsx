@@ -18,6 +18,7 @@ type ModalRpcSendMessageComponentProps = {
     hasMediaToStore: boolean,
     estimateMessageCostHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
     submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
+    postersAddress: string,
     closeModal: () => void,
 };
 
@@ -31,6 +32,7 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
         hasMediaToStore,
         estimateMessageCostHandler,
         submitMessageHandler,
+        postersAddress,
         closeModal,
     } = props;
 
@@ -66,7 +68,7 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
                     submitText={'Send'}
                     submitDisabled={!sendCost.cost || sendCost.insufficient}
                 >
-                    <SendCostComponent what="message" sendCost={sendCost} />
+                    <SendCostComponent what="message" sendCost={sendCost} postersAddress={postersAddress} />
                 </RpcPostMessageUIComponent>
             </div>
         </div>

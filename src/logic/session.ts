@@ -125,16 +125,17 @@ export const readSession = (local: Storage = localStorage, tab: Storage = sessio
 
 export type LoginPrefill = { nodeUrl: string, nodeKey: string, stayLoggedIn: boolean };
 
-// What the login page fills in for you: after the app logged you out, how you were logged in with your node.
+// What the login page fills in for you: after the app logged you out, how you were logged in with your node, and whether
+// you stayed logged in, which is ticked unless you had unticked it.
 export const readLoginPrefill = (tab: Storage = sessionStorage): LoginPrefill => {
-    const prefill = { nodeUrl: '', nodeKey: '', stayLoggedIn: false };
+    const prefill = { nodeUrl: '', nodeKey: '', stayLoggedIn: true };
 
     try {
         const stored = JSON.parse(tab.getItem(LOGIN_PREFILL) ?? '{}') as Partial<LoginPrefill> | null;
         return {
             nodeUrl: typeof stored?.nodeUrl === 'string' ? stored.nodeUrl : prefill.nodeUrl,
             nodeKey: typeof stored?.nodeKey === 'string' ? stored.nodeKey : prefill.nodeKey,
-            stayLoggedIn: stored?.stayLoggedIn === true,
+            stayLoggedIn: typeof stored?.stayLoggedIn === 'boolean' ? stored.stayLoggedIn : prefill.stayLoggedIn,
         };
     } catch {
         return prefill;

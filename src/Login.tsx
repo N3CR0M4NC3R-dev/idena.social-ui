@@ -275,7 +275,7 @@ function Login() {
                 </label>
                 <div className="flex flex-col gap-1">
                     <CheckboxRowComponent id="stayLoggedInKey" label="Stay logged in" checked={stayLoggedIn} disabled={!!busy} onChange={setStayLoggedIn} describedBy="stayLoggedInKeyNote" />
-                    <p id="stayLoggedInKeyNote" className="pl-8 text-[13px] text-ink-muted">Saves your key in this browser until you log out, encrypted with your password, which you enter when you come back. Only do this on your own device, with an account holding small amounts of iDNA. Otherwise, you're logged out when you close this tab.</p>
+                    <p id="stayLoggedInKeyNote" className="pl-8 text-[13px] text-ink-muted">Saves your key in this browser until you log out, encrypted with your password, which you enter when you come back. Untick this on a shared device, or if your account holds more than a small amount of iDNA: you're then logged out when you close this tab.</p>
                 </div>
                 <div className="flex flex-col gap-3">
                     <CollapsibleSectionComponent id="login-advanced" title="Advanced Settings" open={advancedOpen} onToggle={() => setAdvancedOpen(!advancedOpen)}>

@@ -64,7 +64,13 @@ function MenuComponent(props: MenuComponentProps) {
     if (variant === 'bottom') {
         return (
             <nav className="flex h-[53px]" aria-label="Primary">
-                {menuItems.map(({ to, label, Icon, active, badgeCount = 0 }) => (
+                {menuItems.map(({ to, label, Icon, active, badgeCount = 0 }) => to === '/login' && !active ? (
+                    // The only item with words, so that it stands out from the icons. On the login page it's an icon too: a button
+                    // there would pass for the form's own.
+                    <Link key={label} to={to} onClick={scrollToTop} className="group flex flex-none items-center px-3">
+                        <span className="btn-primary h-9 px-4 text-[15px] group-active:bg-btn-hover">{label}</span>
+                    </Link>
+                ) : (
                     <Link key={label} to={to} aria-label={getAriaLabel(label, badgeCount)} title={label} aria-current={active ? 'page' : undefined} onClick={scrollToTop} className="flex flex-1 items-center justify-center active:bg-ink/10">
                         <span className="relative">
                             <Icon className="size-[26px]" filled={active} />

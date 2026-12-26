@@ -153,6 +153,15 @@ describe('endSession', () => {
         expect(key.tab.entries()).not.toHaveProperty('wrappedPrivateKey');
     });
 
+    it('ticks "Stay logged in" when nothing was kept to fill in, or it can\'t be read', () => {
+        const blank = { nodeUrl: '', nodeKey: '', stayLoggedIn: true };
+
+        expect(readLoginPrefill(fakeStorage().storage)).toEqual(blank);
+        expect(readLoginPrefill(fakeStorage({ loginPrefill: '{}' }).storage)).toEqual(blank);
+        expect(readLoginPrefill(fakeStorage({ loginPrefill: 'null' }).storage)).toEqual(blank);
+        expect(readLoginPrefill(fakeStorage({ loginPrefill: 'not JSON' }).storage)).toEqual(blank);
+    });
+
     it('leaves another account\'s session in the other store', () => {
         const other = { ...nodeSession, loginAddress: '0x0000000000000000000000000000000000000001' };
         const local = fakeStorage(other);

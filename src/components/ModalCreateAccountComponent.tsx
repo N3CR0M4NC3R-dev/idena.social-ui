@@ -107,10 +107,10 @@ function ModalCreateAccountComponent({ onCancel, onCreated }: ModalCreateAccount
 
     const [understandNoRecovery, setUnderstandNoRecovery] = useState(false);
     const [understandBackupRisk, setUnderstandBackupRisk] = useState(false);
-    const [copied, setCopied] = useState<'' | 'key' | 'address'>('');
+    const [copied, setCopied] = useState(false);
 
     // The exported key has to leave this window before you go on: it can't be recovered.
-    const [backup, setBackup] = useState<'' | 'copied' | 'saved'>('');
+    const [backedUp, setBackedUp] = useState(false);
 
     const [error, setError] = useState('');
 
@@ -136,7 +136,7 @@ function ModalCreateAccountComponent({ onCancel, onCreated }: ModalCreateAccount
         try {
             setEncryptedPrivateKey(await exportPrivateKey(account.privateKey, password));
             // One made before may be of another address, or need another password.
-            setBackup('');
+            setBackedUp(false);
             goTo('backup');
         } catch {
             setError('This browser couldn\'t encrypt your private key.');
@@ -145,36 +145,33 @@ function ModalCreateAccountComponent({ onCancel, onCreated }: ModalCreateAccount
         setExporting(false);
     };
 
-    const copy = async (what: 'key' | 'address') => {
+    const copyKey = async () => {
         try {
-            await navigator.clipboard.writeText(what === 'key' ? encryptedPrivateKey : account.address);
+            await navigator.clipboard.writeText(encryptedPrivateKey);
         } catch {
             // Not allowed: it can still be selected where it's shown.
             return;
         }
 
-        setCopied(what);
-        setTimeout(() => setCopied(''), 2000);
-
-        if (what === 'key') {
-            markKeyCopied();
-        }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+        markKeyCopied();
     };
 
     const markKeyCopied = () => {
         setError('');
-        setBackup((made) => made || 'copied');
+        setBackedUp(true);
     };
 
     const saveEncryptedPrivateKey = async () => {
         if (await saveFile(new File([encryptedPrivateKey], EXPORTED_KEY_FILE_NAME, { type: 'text/plain' }))) {
             setError('');
-            setBackup('saved');
+            setBackedUp(true);
         }
     };
 
     const submitBackup = () => {
-        if (!backup) {
+        if (!backedUp) {
             setError('Copy your encrypted private key or save it to a file first.');
             return;
         }
@@ -239,7 +236,7 @@ function ModalCreateAccountComponent({ onCancel, onCreated }: ModalCreateAccount
                         <div className="mt-3 flex flex-col gap-1">
                             <div className="flex flex-row items-baseline justify-between gap-3">
                                 <label htmlFor="createAccountEncryptedKey" className="text-[13px] text-ink-muted">Your encrypted private key</label>
-                                <button type="button" className="cursor-pointer text-[13px] text-link hover:underline" onClick={() => copy('key')}>{copied === 'key' ? 'Copied!' : 'Copy'}</button>
+                                <button type="button" className="cursor-pointer text-[13px] text-link hover:underline" onClick={copyKey}>{copied ? 'Copied!' : 'Copy'}</button>
                             </div>
                             <input id="createAccountEncryptedKey" className="form-field text-[15px]" readOnly autoComplete="off" spellCheck={false} value={encryptedPrivateKey} onFocus={(e) => e.target.select()} onCopy={markKeyCopied} />
                         </div>
@@ -261,12 +258,6 @@ function ModalCreateAccountComponent({ onCancel, onCreated }: ModalCreateAccount
                         <h3 className="mt-4 text-[17px]/6 font-extrabold">Successfully created!</h3>
                         <p className="mt-1 text-ink-muted [word-break:break-all]">{account.address}</p>
                         <a className="mt-1 text-[15px] text-link hover:underline" href={`https://scan.idena.io/address/${account.address}`} target="_blank" rel="noopener noreferrer">View the address on the explorer</a>
-                        <p className="mt-4 text-[15px]/5">
-                            This address is new and has no balance, so you cannot yet post, reply, comment, like, etc.
-                            Contact <a className="text-link hover:underline" href="https://x.com/IdenaSocial" target="_blank" rel="noopener noreferrer">@IdenaSocial</a> on X with your address, and they will send you some iDNA to get you started.
-                        </p>
-                        <button type="button" className="btn-outline mt-3 h-9 px-4 text-[15px]" onClick={() => copy('address')}>{copied === 'address' ? 'Copied!' : 'Copy address'}</button>
-                        {backup === 'copied' && <p className="mt-2 text-[13px] text-ink-muted">This replaces the private key you copied, so paste that somewhere safe first.</p>}
                         <div className="mt-8 flex w-full flex-col gap-3">
                             <button type="button" className="btn-primary h-10 px-4 text-[15px]" onClick={() => onCreated({ encryptedPrivateKey, password })}>Log in</button>
                             <button type="button" className="btn-outline h-10 px-4 text-[15px]" onClick={() => goTo('backup')}>Back</button>
