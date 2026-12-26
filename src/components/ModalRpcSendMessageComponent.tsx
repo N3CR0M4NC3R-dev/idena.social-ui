@@ -7,8 +7,11 @@ import { useSendCost } from '../logic/useSendCost';
 
 type ModalRpcSendMessageComponentProps = {
     modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; kind: MessageKind; replyToMessageId?: string; onSend?: () => void; }>,
-    // Logged in with your own node. With your private key, everything goes in the transaction.
+    // Otherwise, everything goes in the transaction.
     canStoreOnIpfs: boolean,
+    // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
+    // left in the transaction unless you choose otherwise when logged in with a private key.
+    storeTextByDefault: boolean,
     estimateMessageCostHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
     submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
     closeModal: () => void,
@@ -19,12 +22,13 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
     const {
         modalRpcSendMessageRef,
         canStoreOnIpfs,
+        storeTextByDefault,
         estimateMessageCostHandler,
         submitMessageHandler,
         closeModal,
     } = props;
 
-    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(canStoreOnIpfs);
+    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(canStoreOnIpfs && storeTextByDefault);
     const [storeMediaIpfs, setStoreMediaIpfs] = useState<boolean>(canStoreOnIpfs);
 
     const sendCost = useSendCost(`${storeTextIpfs}-${storeMediaIpfs}`, () => {

@@ -13,8 +13,8 @@ import {
     storePieces,
     type StorePiece,
 } from './longVideoNetworkStore';
-import { cidToBytes } from './postCost';
 import { forgetSentNonces } from './signedTx';
+import { cidToBytes } from './storeFile';
 import { estimateStoreSeconds } from './storePacing';
 
 const privateKey = `0x${'11'.repeat(32)}`;

@@ -250,7 +250,7 @@ function Login() {
             <div>
                 <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={!!busy} onClick={() => setCreatingAccount(true)}>Create account</button>
             </div>
-            <p className="text-[13px] text-ink-muted">Your private key, exported with a password from the Idena app. This browser signs your transactions and sends them through the node set under Advanced Settings, which the app also browses with. Media in posts are limited to {MAX_INLINE_MEDIA_KB.key} KB.</p>
+            <p className="text-[13px] text-ink-muted">Your private key, exported with a password from the Idena app. This browser signs your transactions and sends them through the node set under Advanced Settings, which the app also browses with. Media in posts can be up to 900 KB each, stored on IPFS, if that node takes files (the default one does), and otherwise {MAX_INLINE_MEDIA_KB.key} KB.</p>
             <form className="flex flex-col gap-3" onSubmit={(e) => {
                 e.preventDefault();
                 submitKey();

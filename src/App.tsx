@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
-import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, storeFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, buildMessageBody, getLikeCall, getSendTipCall, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
+import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, buildMessageBody, getLikeCall, getSendTipCall, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
 import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, type DeleteMarker, type LikeAction } from './logic/contract';
 import { deletesStore, getDeletedPost, getDeleteKey, getLikeNotification, getLikeNotificationKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
 import * as preV7 from './logic/preV7';
@@ -33,7 +33,8 @@ import ScrollToTopButtonComponent from './components/ScrollToTopButtonComponent'
 import { CloseIcon, DocumentIcon } from './components/icons';
 import { getMediaKind, getMediaNoun, MAX_INLINE_MEDIA_KB, MAX_POST_MEDIA_ITEMS, sniffMediaFormat } from './logic/media';
 import { buildFirstPiece, buildLongVideoList } from './logic/longVideo';
-import { getFeePerGas, waitForStoreRoom } from './logic/storePacing';
+import { canSendFiles, storeFile } from './logic/storeFile';
+import { getFeePerGas, waitForStoreRoom, type StoringProgress } from './logic/storePacing';
 import type { PreparedLongVideo } from './logic/longVideoPrepare';
 import { estimateMessageCost, estimatePostCost, estimateSendCost } from './logic/postCost';
 import { cachePost, loadPostsCache } from './logic/postsStore';
@@ -155,7 +156,10 @@ function App() {
     // Logged in and checked: the key unlocks to your address, or your node proved it owns its address. Logged in with
     // your address, there's nothing to check, and nothing is proven.
     const [sessionVerified, setSessionVerified] = useState<boolean>(initSession.loginMethod === 'address');
-    // Logged in with a private key or address, media always go in the transaction: the restricted node can't store files on IPFS.
+    // Whether posts and messages can store their text and media on IPFS: always with your own node, with a private key if
+    // the node it's used with takes files (checked in setRpcClient), and never with an address. Otherwise they go in the
+    // transaction.
+    const [canStoreOnIpfs, setCanStoreOnIpfs] = useState<boolean>(loginMethod === 'rpc');
     const maxInlineMediaKb = MAX_INLINE_MEDIA_KB[loginMethod === 'none' ? 'key' : loginMethod];
     const canUseMessages = loginMethod === 'key' || loginMethod === 'rpc';
     const webAppUrl = initSession.loginMethod === 'address' ? initSession.webAppUrl : '';
@@ -212,8 +216,8 @@ function App() {
     const [submittingLike, setSubmittingLike] = useState<string>('');
     const [submittingTip, setSubmittingTip] = useState<string>('');
     const [submittingMessage, setSubmittingMessage] = useState<string>('');
-    // While a long video's pieces are stored, before its post is sent: its composer, and how many are stored.
-    const [storingPostMedia, setStoringPostMedia] = useState<{ location: string, done: number, total: number, hostedByPoster?: boolean }>();
+    // While files are stored, before the post or message holding them is sent: its composer, and how many are stored.
+    const [storingFiles, setStoringFiles] = useState<StoringProgress & { attachmentId: string }>();
     // While the names a post or message tags are looked up, before it's sent.
     const [resolvingTags, setResolvingTags] = useState<boolean>(false);
     const browserStateHistoryRef = useRef<Record<string, BrowserStateHistorySettings>>({});
@@ -416,6 +420,10 @@ function App() {
             if ((loginMethod === 'key' || loginMethod === 'address') && getCoinbaseAddrResult) {
                 endSessionAndReload(`Logging in with a private key or address needs a restricted node, such as ${defaultNodeUrl}, and the node you browse with (${idenaNodeUrl}) has full access. Log in again with a restricted node, or log in with this one on the "Own node" tab.`);
                 return;
+            }
+
+            if (loginMethod === 'key') {
+                canSendFiles(rpcClientRef.current!).then(setCanStoreOnIpfs);
             }
 
             const adsClient = new IdenaApprovedAds({ idenaNodeUrl, idenaNodeApiKey });
@@ -2097,12 +2105,14 @@ function App() {
     }, [submittingPost, submittingLike, submittingTip, submittingMessage]);
 
     useEffect(() => {
-        setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage || !!storingPostMedia || resolvingTags);
-    }, [submittingPost, submittingLike, submittingTip, submittingMessage, storingPostMedia, resolvingTags]);
+        setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage || !!storingFiles || resolvingTags);
+    }, [submittingPost, submittingLike, submittingTip, submittingMessage, storingFiles, resolvingTags]);
 
     const setPostMediaAttachmentHandler = async (attachmentId: string, pickedFile: File, ipfsUrl?: string) => {
+        const longVideoNote = loginMethod === 'key' && attachmentId.startsWith('post-') && getMediaKind(pickedFile.type) === 'video' ? ' Log in with your own node to post longer videos in pieces.' : '';
+
         if (!ipfsUrl && pickedFile.size > MAX_PICKED_MEDIA_BYTES) {
-            alert(getMediaTooLargeMessage(pickedFile));
+            alert(`${getMediaTooLargeMessage(pickedFile)}${longVideoNote}`);
             return;
         }
 
@@ -2116,13 +2126,16 @@ function App() {
         const { file } = prepared;
         const attachments = postMediaAttachmentsRef.current[attachmentId] ?? [];
 
-        if (loginMethod === 'rpc' && file.size > MAX_POST_MEDIA_BYTES) {
-            alert(getMediaTooLargeMessage(file));
+        if (canStoreOnIpfs && file.size > MAX_POST_MEDIA_BYTES) {
+            alert(`${getMediaTooLargeMessage(file)}${longVideoNote}`);
             return;
         }
 
-        if (loginMethod !== 'rpc' && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > maxInlineMediaKb * 1024) {
-            alert(`${maxInlineMediaKb} KB${attachments.length ? ' in total' : ''} is the maximum media size unless you log in with your own node, for media of up to 900 KB each and longer videos in pieces.`);
+        if (!canStoreOnIpfs && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > maxInlineMediaKb * 1024) {
+            const howToStoreMore = loginMethod === 'key'
+                ? `The node you logged in with doesn't store files. Log in with another one, such as ${defaultNodeUrl}, or with your own node,`
+                : 'Log in with a private key or your own node';
+            alert(`${maxInlineMediaKb} KB${attachments.length ? ' in total' : ''} is the maximum media size with this login. ${howToStoreMore} for media of up to 900 KB each.`);
             return;
         }
 
@@ -2274,50 +2287,74 @@ function App() {
     const storeLongVideo = async (location: string, longVideo: PreparedLongVideo) => {
         const { cut, details, stored, hostedByPoster } = longVideo;
         const total = cut.rest.length + 1;
+        const progress = { attachmentId: `post-${location}`, kind: hostedByPoster ? 'hostedVideo' : 'video', total } as const;
         const failed = (done: number, reason?: string) => alert(hostedByPoster
             ? `${done} of the video's ${total} pieces are saved on your node. ${reason ?? 'Something went wrong'}. Post again to go on.`
-            : `${done} of the video's ${total} pieces are stored. ${reason ?? 'Something went wrong, probably insufficient iDNA'}. Post again to go on: the pieces already stored aren't paid for again.`);
+            : `${done} of the video's ${total} pieces are stored. ${reason ?? 'Something went wrong'}. Post again to go on: the pieces already stored aren't paid for again.`);
         const rpcClient = rpcClientRef.current!;
         const address = postersAddressRef.current;
 
         try {
             const startFeePerGas = hostedByPoster ? undefined : await getFeePerGas(rpcClient);
-            const store = async (bytes: Uint8Array) => {
-                if (!startFeePerGas) return addFileToIpfs(rpcClient, bytes);
+            const store = async (bytes: Uint8Array): Promise<{ ipfsUrl?: string, error?: string }> => {
+                if (!startFeePerGas) return { ipfsUrl: await addFileToIpfs(rpcClient, bytes) };
 
                 await waitForStoreRoom(rpcClient, address, startFeePerGas);
 
-                return storeFileToIpfs(rpcClient, bytes, address);
+                return storeFile(rpcClient, bytes, address, getSigner());
             };
 
             for (let index = stored.length; index < cut.rest.length; index++) {
-                setStoringPostMedia({ location, done: index, total, hostedByPoster });
+                setStoringFiles({ ...progress, done: index });
 
-                const cidAddress = await store(cut.rest[index]);
+                const { ipfsUrl, error } = await store(cut.rest[index]);
 
-                if (!cidAddress) {
-                    failed(index);
+                if (!ipfsUrl) {
+                    failed(index, error && `The next one wasn't: ${error}`);
                     return;
                 }
 
-                stored.push(cidAddress.slice('ipfs://'.length));
+                stored.push(ipfsUrl.slice('ipfs://'.length));
             }
 
-            setStoringPostMedia({ location, done: cut.rest.length, total, hostedByPoster });
+            setStoringFiles({ ...progress, done: cut.rest.length });
 
-            const cidAddress = await store(buildFirstPiece(cut.head, buildLongVideoList(cut, details, stored, hostedByPoster)));
+            const { ipfsUrl, error } = await store(buildFirstPiece(cut.head, buildLongVideoList(cut, details, stored, hostedByPoster)));
 
-            if (!cidAddress) {
-                failed(cut.rest.length);
+            if (!ipfsUrl) {
+                failed(cut.rest.length, error && `The last one wasn't: ${error}`);
             }
 
-            return cidAddress;
+            return ipfsUrl;
         } catch {
             failed(stored.length, 'The node stopped answering');
             return;
         } finally {
-            setStoringPostMedia(undefined);
+            setStoringFiles(undefined);
         }
+    };
+
+    // Stores the files of a post or message about to be sent, count in all, one after another, showing how far it got in
+    // its composer, whose buttons stay disabled meanwhile. store alerts why a file wasn't stored, and gives undefined then.
+    const createFileStore = (what: 'post' | 'message', attachmentId: string, count: number) => {
+        let done = 0;
+
+        return {
+            store: async (bytes: Uint8Array) => {
+                setStoringFiles({ attachmentId, kind: 'files', done, total: count });
+
+                const { ipfsUrl, error } = await storeFile(rpcClientRef.current!, bytes, postersAddressRef.current, getSigner());
+
+                if (error) {
+                    alert(`The ${what} wasn't sent: ${error}.`);
+                }
+
+                done++;
+
+                return ipfsUrl;
+            },
+            finish: () => setStoringFiles(undefined),
+        };
     };
 
     const submitPostHandler = async (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => {
@@ -2336,7 +2373,7 @@ function App() {
             return;
         }
 
-        const mediaError = loginMethod === 'rpc' ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
+        const mediaError = canStoreOnIpfs ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
 
         if (mediaError) {
             alert(mediaError);
@@ -2362,19 +2399,23 @@ function App() {
             postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: attachments };
         };
 
-        if (loginMethod === 'rpc') {
-            // One storeToIpfs transaction per media (unless kept in the post, without storing media on IPFS), or a long
-            // video's pieces; media[index] is its attachment's.
-            for (let index = 0; index < postMediaAttachments.length; index++) {
-                const attachment = postMediaAttachments[index];
-                const { file, ipfsUrl, longVideo } = attachment;
+        if (canStoreOnIpfs) {
+            const storesText = !!storeTextIpfs && !!inputText;
+            const storedMediaCount = storeMediaIpfs ? postMediaAttachments.filter((attachment) => !attachment.ipfsUrl && !attachment.longVideo).length : 0;
+            const { store, finish } = createFileStore('post', `post-${location}`, storedMediaCount + (storesText ? 1 : 0));
 
-                if (ipfsUrl || (!longVideo && !storeMediaIpfs)) {
-                    continue;
-                }
+            try {
+                // One storeToIpfs transaction per media (unless kept in the post, without storing media on IPFS), or a
+                // long video's pieces; media[index] is its attachment's.
+                for (let index = 0; index < postMediaAttachments.length; index++) {
+                    const attachment = postMediaAttachments[index];
+                    const { file, ipfsUrl, longVideo } = attachment;
 
-                if (longVideo) {
-                    const cidAddress = await storeLongVideo(location, longVideo);
+                    if (ipfsUrl || (!longVideo && !storeMediaIpfs)) {
+                        continue;
+                    }
+
+                    const cidAddress = longVideo ? await storeLongVideo(location, longVideo) : await store(new Uint8Array(await file.arrayBuffer()));
 
                     if (!cidAddress) {
                         return;
@@ -2382,34 +2423,22 @@ function App() {
 
                     rememberStoredMedia(attachment, cidAddress);
                     media[index] = cidAddress;
-                    continue;
                 }
 
-                const fileBytes = new Uint8Array(await file.arrayBuffer());
+                // The text is stored after the media: a failure storing media leaves nothing paid for that posting again
+                // pays again.
+                if (storesText) {
+                    const cidAddress = await store(str2bytes(inputText));
 
-                const cidAddress = await storeFileToIpfs(rpcClientRef.current!, fileBytes, postersAddressRef.current);
+                    if (!cidAddress) {
+                        return;
+                    }
 
-                if (!cidAddress) {
-                    alert('Something went wrong. Probably you have insufficient iDNA.');
-                    return;
+                    inputText = cidAddress;
                 }
-
-                rememberStoredMedia(attachment, cidAddress);
-                media[index] = cidAddress;
+            } finally {
+                finish();
             }
-        }
-
-        // The text is stored after the media: a failure storing media leaves nothing paid for that posting again pays again.
-        if (loginMethod === 'rpc' && storeTextIpfs && inputText) {
-            const fileBytes = str2bytes(inputText);
-            const cidAddress = await storeFileToIpfs(rpcClientRef.current!, fileBytes, postersAddressRef.current);
-
-            if (!cidAddress) {
-                alert('Something went wrong. Probably you have insufficient iDNA.');
-                return;
-            }
-
-            inputText = cidAddress;
         }
 
         postTextareaElement.value = '';
@@ -2509,7 +2538,7 @@ function App() {
             return;
         }
 
-        const mediaError = loginMethod === 'rpc' ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
+        const mediaError = canStoreOnIpfs ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
 
         if (mediaError) {
             alert(mediaError);
@@ -2523,18 +2552,23 @@ function App() {
             return;
         }
 
+        const storeText = canStoreOnIpfs && !!storeTextIpfs;
+        const storeMedia = canStoreOnIpfs && !!storeMediaIpfs;
+        const storedCount = (storeText && resolved.text ? 1 : 0) + (storeMedia && postMediaAttachments[0] && !postMediaAttachments[0].ipfsUrl ? 1 : 0);
+        const { store, finish } = createFileStore('message', `message-${location}`, storedCount);
+
         const body = await buildMessageBody({
             text: resolved.text,
             media: postMediaAttachments[0],
             kind,
             replyToMessageId: getReplyToMessageId(replyToMessageId),
-            storeText: loginMethod === 'rpc' && !!storeTextIpfs,
-            storeMedia: loginMethod === 'rpc' && !!storeMediaIpfs,
-            store: (bytes) => storeFileToIpfs(rpcClientRef.current!, bytes, postersAddressRef.current),
-        });
+            storeText,
+            storeMedia,
+            store,
+        }).finally(finish);
 
+        // Why was alerted.
         if (!body) {
-            alert('Something went wrong. Probably you have insufficient iDNA.');
             return;
         }
 
@@ -2932,7 +2966,7 @@ function App() {
         inputPostDisabled,
         submitting,
         submittingPost,
-        storingPostMedia,
+        storingFiles,
         submittingLike,
         submittingTip,
         submittingMessage,
@@ -3129,8 +3163,8 @@ function App() {
                         closeModal={() => setModalOpen('')}
                     />}
                     {modalOpen === 'longVideoKeepCopy' && longVideoHosting && <ModalLongVideoKeepCopyComponent video={longVideoHosting} rpcClientRef={rpcClientRef} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} canStoreOnIpfs={loginMethod === 'rpc'} longVideo={hasLongVideo(postMediaAttachmentsRef.current[`post-${modalRpcMakePostRef.current.location}`])} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
-                    {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} canStoreOnIpfs={loginMethod === 'rpc'} estimateMessageCostHandler={estimateMessageCostHandler} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'rpcMakePost' && <ModalRpcMakePostComponent modalRpcMakePostRef={modalRpcMakePostRef} canStoreOnIpfs={canStoreOnIpfs} storeTextByDefault={loginMethod === 'rpc'} longVideo={hasLongVideo(postMediaAttachmentsRef.current[`post-${modalRpcMakePostRef.current.location}`])} estimatePostCostHandler={estimatePostCostHandler} submitPostHandler={submitPostHandler} postersAddress={postersAddress} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'rpcSendMessage' && <ModalRpcSendMessageComponent modalRpcSendMessageRef={modalRpcSendMessageRef} canStoreOnIpfs={canStoreOnIpfs} storeTextByDefault={loginMethod === 'rpc'} estimateMessageCostHandler={estimateMessageCostHandler} submitMessageHandler={submitMessageHandler} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'sendCost' && sendToConfirm && <ModalSendCostComponent send={sendToConfirm} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'expandImage' && <ModalExpandImageComponent modalExpandImageRef={modalExpandImageRef} />}
                     {modalOpen === 'submitPubkey' && <ModalSubmitPubkeyComponent modalSubmitPubkeyRef={modalSubmitPubkeyRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
@@ -3152,7 +3186,7 @@ function App() {
                             modalLockedRef.current = locked;
                         }}
                     />}
-                    {modalOpen === 'editProfile' && <ModalEditProfileComponent rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} sendProfileCallHandler={sendProfileCallHandler} profileUpdatedHandler={profileUpdatedHandler} />}
+                    {modalOpen === 'editProfile' && <ModalEditProfileComponent rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} canStoreOnIpfs={canStoreOnIpfs} getTxSigner={getSigner} sendProfileCallHandler={sendProfileCallHandler} profileUpdatedHandler={profileUpdatedHandler} />}
                 </Modal>
             </div>
         </div>

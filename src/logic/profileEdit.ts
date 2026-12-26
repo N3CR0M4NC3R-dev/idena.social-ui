@@ -2,6 +2,7 @@ import Decimal from 'decimal.js';
 import { CallContractAttachment, contractArgumentFormat, transactionType } from 'idena-sdk-js-lite';
 import { identityStateConversion, PROFILE_CONTRACT_ADDRESS, readProfileMapWithRpc, type RpcClient } from './asyncUtils';
 import { dnaBase } from './utils';
+import { estimateStoreFee } from './storeFile';
 import { sendSignedTx, sendViaIdenaApp, WEB_APP_CONFIRM_TIMEOUT_MS, type SentTx, type TxSigner } from './signedTx';
 
 // Editing your own idena-profile (github.com/truongfelix/idena-profile, rules in assembly/index.ts): the name with
@@ -134,8 +135,9 @@ const checkProfile = (bio: string, picture: string) => {
     }
 };
 
-// Checks a call against the contract's rules for `address`, and sizes its amount and max fee.
-export const prepareProfileCall = async (rpcClient: RpcClient, address: string, call: ProfileCall): Promise<PreparedProfileCall> => {
+// Checks a call against the contract's rules for `address`, and sizes its amount and max fee. pictureBytes: the size of a
+// picture to store on IPFS first, so that it isn't paid for when the balance wouldn't hold the call after.
+export const prepareProfileCall = async (rpcClient: RpcClient, address: string, call: ProfileCall, pictureBytes?: number): Promise<PreparedProfileCall> => {
     const [ { result: epochResult }, { result: feePerGasResult }, { result: balanceResult } ] = await Promise.all([
         rpcClient('dna_epoch', [], true),
         rpcClient('bcn_feePerGas', [], true),
@@ -177,10 +179,24 @@ export const prepareProfileCall = async (rpcClient: RpcClient, address: string, 
     const sizeGas = (getProfilePayload(call).toBytes().length + TX_BYTES_BESIDES_PAYLOAD) * GAS_PER_TX_BYTE;
     prepared.maxFee = feePerGas.mul((callGas + sizeGas) * FEE_MARGIN).toDecimalPlaces(6, Decimal.ROUND_UP);
 
+    let pictureFee = new Decimal(0);
+
+    if (pictureBytes) {
+        try {
+            pictureFee = await estimateStoreFee(rpcClient, address, pictureBytes);
+        } catch {
+            return { ...prepared, error: 'The node did not answer. Try again.' };
+        }
+    }
+
     const balance = new Decimal(balanceResult.balance);
-    const needed = prepared.maxFee.add(prepared.amount);
+    // The picture's transaction has twice its fee as max fee.
+    const needed = prepared.maxFee.add(prepared.amount).add(pictureFee.mul(2));
     if (balance.lessThan(needed)) {
-        return { ...prepared, error: `Your balance (${balance.toDecimalPlaces(2)} iDNA) must cover the max fee${prepared.amount.isZero() ? '' : ' and the vouched member payment'}: ${needed.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA. The fee charged is about 1 iDNA.` };
+        const covers = [pictureFee.isZero() ? 'the max fee' : 'the max fees', ...(prepared.amount.isZero() ? [] : ['the vouched member payment'])].join(' and ');
+        const charged = pictureFee.isZero() ? 'The fee charged is about 1 iDNA.' : `The fees charged are about 1 iDNA, and ${pictureFee.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA to store the picture.`;
+
+        return { ...prepared, error: `Your balance (${balance.toDecimalPlaces(2)} iDNA) must cover ${covers}: ${needed.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA. ${charged}` };
     }
 
     return prepared;

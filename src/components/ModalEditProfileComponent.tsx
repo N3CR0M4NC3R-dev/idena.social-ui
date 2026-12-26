@@ -1,14 +1,20 @@
 import Decimal from 'decimal.js';
 import { useEffect, useState } from 'react';
-import { getProfilePictureWithRpc, storeFileToIpfs, type RpcClient } from '../logic/asyncUtils';
+import { getProfilePictureWithRpc, type RpcClient } from '../logic/asyncUtils';
+import { formatFee } from '../logic/postCost';
 import { getEditStanding, getProfileConfirmMinutes, getVouchedPaymentWithRpc, makeProfilePicture, prepareProfileCall, PROFILE_BIO_MAX, PROFILE_NAME_RULE, readProfileWithRpc, waitForProfileCall, type PreparedProfileCall, type ProfileCall, type ProfileFields } from '../logic/profileEdit';
 import type { LoginMethod } from '../logic/session';
+import type { TxSigner } from '../logic/signedTx';
+import { estimateStoreFee, storeFile } from '../logic/storeFile';
 import ObjectUrlImageComponent from './ObjectUrlImageComponent';
 
 type ModalEditProfileComponentProps = {
     rpcClient: RpcClient,
     postersAddress: string,
     loginMethod: LoginMethod,
+    // Whether a picture can be uploaded: stored on IPFS, and paid for.
+    canStoreOnIpfs: boolean,
+    getTxSigner: () => TxSigner,
     sendProfileCallHandler: (prepared: PreparedProfileCall) => Promise<{ error?: string }>,
     profileUpdatedHandler: () => Promise<void>,
 };
@@ -25,13 +31,13 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
         rpcClient,
         postersAddress,
         loginMethod,
+        canStoreOnIpfs,
+        getTxSigner,
         sendProfileCallHandler,
         profileUpdatedHandler,
     } = props;
 
     const address = postersAddress.toLowerCase();
-    // Storing the picture on IPFS needs ipfs_add, which only your own node offers.
-    const canUpload = loginMethod === 'rpc';
 
     const [saved, setSaved] = useState<ProfileFields>();
     const [name, setName] = useState('');
@@ -39,6 +45,8 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
     const [pictureUrl, setPictureUrl] = useState('');
     const [picturePreview, setPicturePreview] = useState<File | null>(null);
     const [pictureToUpload, setPictureToUpload] = useState<File | null>(null);
+    // What storing the picture to upload costs, once the node said.
+    const [pictureFee, setPictureFee] = useState<{ picture: File, fee: Decimal }>();
     const [pastedPictureUrl, setPastedPictureUrl] = useState('');
     const [busy, setBusy] = useState<Section | ''>('');
     const [statuses, setStatuses] = useState<Partial<Record<Section, Status>>>({});
@@ -69,6 +77,19 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
             ignore = true;
         };
     }, [rpcClient, address]);
+
+    useEffect(() => {
+        if (!pictureToUpload) return;
+
+        let ignore = false;
+
+        // Without an answer, no fee is shown; saving asks again.
+        estimateStoreFee(rpcClient, address, pictureToUpload.size).then((fee) => !ignore && setPictureFee({ picture: pictureToUpload, fee }), () => {});
+
+        return () => {
+            ignore = true;
+        };
+    }, [rpcClient, address, pictureToUpload]);
 
     const setStatus = (section: Section, status?: Status) => setStatuses((current) => ({ ...current, [section]: status }));
 
@@ -114,15 +135,15 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
         setStatus('profile', { text: 'Checking…' });
 
         const call: ProfileCall = { method: 'setProfile', args: { bio, picture: pictureToUpload ? PICTURE_URL_PLACEHOLDER : pictureUrl } };
-        let prepared = await prepareProfileCall(rpcClient, address, call);
+        let prepared = await prepareProfileCall(rpcClient, address, call, pictureToUpload?.size);
 
         if (!prepared.error && pictureToUpload) {
             setStatus('profile', { text: 'Uploading the picture…' });
-            const uploadedUrl = await storeFileToIpfs(rpcClient, new Uint8Array(await pictureToUpload.arrayBuffer()), address);
+            const { ipfsUrl, error } = await storeFile(rpcClient, new Uint8Array(await pictureToUpload.arrayBuffer()), address, getTxSigner());
 
-            prepared = uploadedUrl
-                ? { ...prepared, call: { method: 'setProfile', args: { bio, picture: uploadedUrl } } }
-                : { ...prepared, error: 'The picture could not be uploaded to IPFS. Try again.' };
+            prepared = ipfsUrl
+                ? { ...prepared, call: { method: 'setProfile', args: { bio, picture: ipfsUrl } } }
+                : { ...prepared, error: `The picture wasn't uploaded: ${error}.` };
         }
 
         if (prepared.error) {
@@ -216,21 +237,22 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
                     <div className="mt-2 flex items-center gap-4">
                         <ObjectUrlImageComponent className="size-20 flex-none rounded-full bg-surface object-cover" file={picturePreview ?? undefined} />
                         <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                            {canUpload && <>
+                            {canStoreOnIpfs && <>
                                 <label htmlFor="edit-profile-picture" className={`btn-outline h-9 px-4 text-[15px] ${busy ? 'pointer-events-none opacity-50' : ''}`}>Choose image</label>
                                 <input id="edit-profile-picture" type="file" accept="image/*" className="hidden" disabled={!!busy} onChange={choosePicture} />
                             </>}
-                            {!canUpload && <div className="flex w-full gap-2">
+                            {!canStoreOnIpfs && <div className="flex w-full gap-2">
                                 <input className="form-field min-w-0 flex-1 text-[15px]" placeholder="ipfs://cid" value={pastedPictureUrl} disabled={!!busy} onChange={(e) => setPastedPictureUrl(e.target.value)} />
                                 <button type="button" className="btn-outline h-9 flex-none px-4 text-[15px]" disabled={!!busy || !pastedPictureUrl.trim()} onClick={usePastedPicture}>Use</button>
                             </div>}
                             {picturePreview && <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={!!busy} onClick={removePicture}>Remove</button>}
                         </div>
                     </div>
+                    {pictureToUpload && pictureFee?.picture === pictureToUpload && <p className="mt-3 rounded-lg bg-surface px-3 py-2 text-[13px] text-ink">{`Storing this picture on IPFS costs about ${formatFee(pictureFee.fee)} iDNA, on top of saving your profile.`}</p>}
                     {!isHuman && <p className="mt-3 rounded-lg bg-surface px-3 py-2 text-[13px] text-ink">You are not Human yet, so your picture will only be visible once you reach Human status.</p>}
                     <p className="mt-2 text-[13px] text-ink-muted">
                         Shown while you are Human, and on posts you made as a Human.
-                        {canUpload ? ' Your image is cropped to a 256×256 WebP of at most 32 KB and stored on IPFS.' : ' Uploading needs logging in with your own node (the public node cannot store files). Here you can use an image already on IPFS: a still WebP, 256×256 or smaller, of at most 32 KB.'}
+                        {canStoreOnIpfs ? ' Your image is cropped to a 256×256 WebP of at most 32 KB and stored on IPFS.' : ' Uploading needs logging in with a private key or your own node. Here you can use an image already on IPFS: a still WebP, 256×256 or smaller, of at most 32 KB.'}
                     </p>
                     <label className="mt-4 block">
                         <span className="block font-bold">Bio</span>
@@ -248,7 +270,7 @@ function ModalEditProfileComponent(props: ModalEditProfileComponentProps) {
                         <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={!!busy || !profileChanged} onClick={saveProfile}>Save bio and picture</button>
                     </div>
                 </section>
-                <p className="mt-5 border-t border-line pt-4 text-[13px] text-ink-muted">Each save is a transaction, about 1 iDNA. Your balance must also cover its max fee, up to about 7 iDNA the first time in an epoch; only the gas used is charged. Changes show after the next block.{vouchedPayment && ` As a vouched member, saving your name or your bio and picture also sends about ${vouchedPayment.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA, which the contract burns.`}</p>
+                <p className="mt-5 border-t border-line pt-4 text-[13px] text-ink-muted">Each save is a transaction, about 1 iDNA, besides storing a new picture. Your balance must also cover its max fee, up to about 7 iDNA the first time in an epoch; only the gas used is charged. Changes show after the next block.{vouchedPayment && ` As a vouched member, saving your name or your bio and picture also sends about ${vouchedPayment.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA, which the contract burns.`}</p>
             </div>}
         </div>
     </>);

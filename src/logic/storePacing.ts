@@ -32,9 +32,13 @@ export const formatStoreTime = (seconds: number) => {
     return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`;
 };
 
-// The composer's Post button while a long video's pieces are stored (kept on the poster's node: added at once).
-export const getStoringVideoText = ({ done, total, hostedByPoster }: { done: number, total: number, hostedByPoster?: boolean }) =>
-    hostedByPoster ? `Saving video ${done}/${total}...` : `Storing video ${done}/${total} · ${formatStoreTime(estimateStoreSeconds(total - done))} left...`;
+// Files being stored before a post or message is sent: a long video's pieces (kept on the poster's node, or by the
+// network), or its media and text.
+export type StoringProgress = { kind: 'video' | 'hostedVideo' | 'files', done: number, total: number };
+
+// The composer's Post or Send button meanwhile.
+export const getStoringText = ({ kind, done, total }: StoringProgress) =>
+    kind === 'files' ? `Uploading ${done + 1}/${total}...` : kind === 'hostedVideo' ? `Saving video ${done}/${total}...` : `Storing video ${done}/${total} · ${formatStoreTime(estimateStoreSeconds(total - done))} left...`;
 
 export const getFeePerGas = async (rpcClient: RpcClient) => {
     const { result } = await rpcClient('bcn_feePerGas', [], true);

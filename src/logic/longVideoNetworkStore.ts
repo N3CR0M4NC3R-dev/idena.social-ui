@@ -1,10 +1,10 @@
 import Decimal from 'decimal.js';
-import { StoreToIpfsAttachment, transactionType } from 'idena-sdk-js-lite';
 import { storeCidToIpfs, type RpcClient } from './asyncUtils';
-import { PLACEHOLDER_CID, type LongVideoList, type LongVideoPiece } from './longVideo';
+import type { LongVideoList, LongVideoPiece } from './longVideo';
 import { fetchPieceWithRetries, type FetchPiece } from './longVideoPlayer';
-import { cidToBytes, getMostNeeded } from './postCost';
-import { estimateTxFee, sendSignedTx, type TxFields, type TxSigner } from './signedTx';
+import { getMostNeeded } from './postCost';
+import { estimateTxFee, sendSignedTx, type TxSigner } from './signedTx';
+import { estimateStoreFee, getStoreTxFields } from './storeFile';
 import { estimateStoreSeconds, getFeePerGas, waitForStoreRoom } from './storePacing';
 
 // A long video posted without network storage (hosted: 'poster', longVideo.ts) plays only while some node keeps its
@@ -19,14 +19,6 @@ import { estimateStoreSeconds, getFeePerGas, waitForStoreRoom } from './storePac
 // Piece 1 first, then the others.
 export const getNetworkStorePieces = (firstCid: string, firstSize: number, list: LongVideoList): LongVideoPiece[] =>
     [{ cid: firstCid, size: firstSize }, ...list.pieces];
-
-const getStoreTxFields = (piece: LongVideoPiece): TxFields => ({
-    type: transactionType.StoreToIpfsTx,
-    // No recipient.
-    to: '',
-    amount: new Decimal(0),
-    payload: new StoreToIpfsAttachment({ cid: cidToBytes(piece.cid), size: piece.size }).toBytes(),
-});
 
 export type NetworkStoreQuote = {
     // How many pieces are left to store.
@@ -45,7 +37,7 @@ export const quoteNetworkStore = async (rpcClient: RpcClient, from: string, piec
     const feeBySize = new Map<number, Decimal>();
 
     for (const size of new Set(sizes)) {
-        feeBySize.set(size, await estimateTxFee(rpcClient, from, getStoreTxFields({ cid: PLACEHOLDER_CID, size })));
+        feeBySize.set(size, await estimateStoreFee(rpcClient, from, size));
     }
 
     const fees = sizes.map((size) => feeBySize.get(size)!);

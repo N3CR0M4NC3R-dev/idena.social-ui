@@ -13,7 +13,7 @@ import { getMaxPostMedia, getProfilePic, withMovedMediaAttachment, withoutMediaA
 import { useInfiniteScroll } from './logic/useInfiniteScroll';
 import { getDisplayTopic, getTopicChannelId, getTopicFromChannelId, isValidTopicName } from './logic/topics';
 import { createPostDisplayResolverFromRefs } from './logic/postDisplay';
-import { getStoringVideoText } from './logic/storePacing';
+import { getStoringText } from './logic/storePacing';
 import OwnBanNoticeComponent from './components/OwnBanNoticeComponent';
 import TagTextareaComponent from './components/TagTextareaComponent';
 
@@ -39,7 +39,7 @@ function LatestPosts() {
         submitting,
         submitPostHandler,
         submittingPost,
-        storingPostMedia,
+        storingFiles,
         browserStateHistoryRef,
         setBrowserStateHistorySettings,
         handleOpenAddMediaModal,
@@ -139,7 +139,7 @@ function LatestPosts() {
                         maxAttachments={getMaxPostMedia(mainPostMediaAttachments)}
                         onAddImage={(e) => handleOpenAddMediaModal(e, composerLocation, 'post')}
                         onRemoveImage={(e) => removeMediaHandler(e, composerLocation)}
-                        submitText={storingPostMedia?.location === composerLocation ? getStoringVideoText(storingPostMedia) : submittingPost === composerLocation ? 'Posting...' : 'Post'}
+                        submitText={storingFiles?.attachmentId === `post-${composerLocation}` ? getStoringText(storingFiles) : submittingPost === composerLocation ? 'Posting...' : 'Post'}
                         onSubmit={(e) => showsCost ? handleOpenRpcMakePostModal(e, composerLocation, undefined, composerChannelId) : submitPostHandler(composerLocation, undefined, composerChannelId)}
                         submitDisabled={inputPostDisabled || submitting}
                         hint="Your post will take time to display due to blockchain acceptance."

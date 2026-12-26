@@ -4,6 +4,7 @@ import { useAppContext } from "../AppContext";
 import { getChildPostIds, getMediaFile, getPlaceholderPoster, hasRetryableMediaError } from "../logic/asyncUtils";
 import * as preV7 from "../logic/preV7";
 import { getMediaKind } from "../logic/media";
+import { getStoringText } from "../logic/storePacing";
 import { useLocation, useNavigate } from "react-router";
 import { useReducer } from "react";
 import MediaComponent from "./MediaComponent";
@@ -59,6 +60,7 @@ function ConversationComponent(props: ConversationComponentProps) {
         handleExpandImageModal,
         retryMessageMediaHandler,
         submittingMessage,
+        storingFiles,
         submittingLike,
         messageReadStatusRef,
         unreadMessagesThisVisitRef,
@@ -329,7 +331,7 @@ function ConversationComponent(props: ConversationComponentProps) {
                         maxAttachments={1}
                         onAddImage={(e) => handleOpenAddMediaModal(e, conversationKey, 'message')}
                         onRemoveImage={(e) => removeMediaHandler(e, conversationKey)}
-                        submitText={submittingMessage === conversationKey ? '...' : 'Send'}
+                        submitText={storingFiles?.attachmentId === `message-${conversationKey}` ? getStoringText(storingFiles) : submittingMessage === conversationKey ? '...' : 'Send'}
                         onSubmit={() => localSubmitMessageHandler(conversationKey, participantsExcludingSelf, discussReplyToPostId)}
                         submitDisabled={inputPostDisabled || submitting || messagingDisabled}
                     />

@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import type { RpcClient } from './asyncUtils';
-import { estimateStoreSeconds, formatStoreTime, getStoringVideoText, waitForStoreRoom } from './storePacing';
+import { estimateStoreSeconds, formatStoreTime, getStoringText, waitForStoreRoom } from './storePacing';
 
 // A node whose pending count and fee per gas follow [states], one per poll (the last one repeats).
 const pollingNode = (states: ({ pending: number, fee: number } | 'down')[]) => {
@@ -67,7 +67,8 @@ describe('estimating the time', () => {
     });
 
     it('shows progress with the time left', () => {
-        expect(getStoringVideoText({ done: 37, total: 201 })).toBe('Storing video 37/201 · 37 min left...');
-        expect(getStoringVideoText({ done: 37, total: 201, hostedByPoster: true })).toBe('Saving video 37/201...');
+        expect(getStoringText({ kind: 'video', done: 37, total: 201 })).toBe('Storing video 37/201 · 37 min left...');
+        expect(getStoringText({ kind: 'hostedVideo', done: 37, total: 201 })).toBe('Saving video 37/201...');
+        expect(getStoringText({ kind: 'files', done: 0, total: 3 })).toBe('Uploading 1/3...');
     });
 });

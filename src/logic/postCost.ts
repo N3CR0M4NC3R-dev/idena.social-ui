@@ -1,43 +1,13 @@
 import Decimal from 'decimal.js';
-import { StoreToIpfsAttachment, toHexString, transactionType, type CallContractAttachment } from 'idena-sdk-js-lite';
+import { transactionType, type CallContractAttachment } from 'idena-sdk-js-lite';
 import type { PostMediaAttachment } from '../App.exports';
 import { estimateContractCall, type RpcClient, type StoreFile } from './asyncUtils';
 import { buildFirstPiece, buildLongVideoList, PLACEHOLDER_CID } from './longVideo';
 import type { PreparedLongVideo } from './longVideoPrepare';
 import { estimateSignedCall, type CallContractArg, type TxSigner } from './signedTx';
+import { estimateStoreFee } from './storeFile';
 import { MAX_FEE_RISE } from './storePacing';
 import { fileToDataUrl, getBase64FromDataUrl, getMakePostTransactionPayload, getSendMessageTransactionPayload, str2bytes } from './utils';
-
-const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
-
-// The bytes of a CID as ipfs_add and ipfs_cid give it: version 1 in base32 ("b", then RFC 4648 lowercase, unpadded).
-export const cidToBytes = (cid: string) => {
-    if (!cid.startsWith('b')) {
-        throw new Error(`Not a version 1 CID: ${cid}`);
-    }
-
-    const bytes: number[] = [];
-    let buffer = 0;
-    let bits = 0;
-
-    for (const char of cid.slice(1)) {
-        const value = BASE32_ALPHABET.indexOf(char);
-
-        if (value < 0) {
-            throw new Error(`Not a base32 CID: ${cid}`);
-        }
-
-        buffer = ((buffer << 5) | value) & 0xffff;
-        bits += 5;
-
-        if (bits >= 8) {
-            bits -= 8;
-            bytes.push((buffer >> bits) & 0xff);
-        }
-    }
-
-    return Uint8Array.from(bytes);
-};
 
 // Fees are shown rounded up, so that they don't look lower than they are.
 export const formatFee = (value: Decimal) => value.toSignificantDigits(3, Decimal.ROUND_UP).toFixed();
@@ -76,15 +46,6 @@ const rpcResult = async (rpcClient: RpcClient, method: string, params: unknown[]
     }
 
     return result;
-};
-
-// The fee of storing a file of [size] bytes: it depends on the size and the transaction's own size, the same for any
-// CID of the same length, so the file needn't be sent to the node.
-export const estimateStoreFee = async (rpcClient: RpcClient, from: string, size: number) => {
-    const payload = new StoreToIpfsAttachment({ cid: cidToBytes(PLACEHOLDER_CID), size }).toBytes();
-    const { txFee } = await rpcResult(rpcClient, 'bcn_estimateTx', [{ type: transactionType.StoreToIpfsTx, from, payload: toHexString(payload) }]);
-
-    return new Decimal(txFee);
 };
 
 // The fees of storing every piece of a long video, piece 1 last. Pieces of one size cost the same, so each size is
@@ -138,11 +99,14 @@ export const estimateSendCost = async (rpcClient: RpcClient, input: SendCostInpu
     const { signer, from, contract, method, txAmount, args, payload, storeFees = [], longVideo = false } = input;
     const getTotal = (fee: Decimal) => storeFees.reduce((sum, storeFee) => sum.add(storeFee), fee).add(txAmount);
 
-    // Nothing is stored on IPFS with a key: the restricted node can't.
     if (signer.loginMethod === 'key') {
-        const { fee, leastBalance, balance } = await estimateSignedCall(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to: contract, amount: txAmount, payload: payload.toBytes() });
+        const { fee, maxFee, leastBalance, balance, pendingCost } = await estimateSignedCall(rpcClient, from, signer.unlockKey, { type: transactionType.CallContractTx, to: contract, amount: txAmount, payload: payload.toBytes() });
 
-        return { storeFees, postFee: fee, amount: txAmount, total: getTotal(fee), most: leastBalance, balance };
+        // A call alone can be sent with less than its whole max fee. After files, that would leave the balance they
+        // leave too close to what the call's block needs (sendSignedCall), with the files already paid for.
+        const most = storeFees.length ? getMostNeeded(storeFees, maxFee, txAmount, longVideo) : leastBalance;
+
+        return { storeFees, postFee: fee, amount: txAmount, total: getTotal(fee), most: most.add(pendingCost), balance };
     }
 
     const { fee, maxFee } = await estimateContractCall(rpcClient, { from, contract, method, amount: txAmount.toNumber(), args });
@@ -165,25 +129,21 @@ export const estimateMessageCost = async (rpcClient: RpcClient, input: { signer:
     return estimateSendCost(rpcClient, { ...input, ...getSendMessageTransactionPayload(input.method, content), storeFees });
 };
 
-// Estimates what submitPostHandler will send, without sending anything. ipfs_cid gives the CID ipfs_add will, without
-// storing the file, so each storeToIpfs transaction and the post's own argument are the ones that will be sent.
+// Estimates what submitPostHandler will send, without sending anything. A real CID's length stands in for each stored
+// file's: the fees are the same, and the files aren't uploaded only to show them.
 export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInput): Promise<PostCost> => {
     const { signer, from, contract, method, text, tags, storeText, attachments, storeMedia, replyToPostId, channelId } = input;
 
     const storeFees: Decimal[] = [];
     let longVideo = false;
 
-    const estimateStore = async (bytes: Uint8Array) => {
-        const cid: string = await rpcResult(rpcClient, 'ipfs_cid', [toHexString(bytes)]);
-        const payload = new StoreToIpfsAttachment({ cid: cidToBytes(cid), size: bytes.length }).toBytes();
-        const { txFee } = await rpcResult(rpcClient, 'bcn_estimateTx', [{ type: transactionType.StoreToIpfsTx, from, payload: toHexString(payload) }]);
+    const estimateStore = async (size: number) => {
+        storeFees.push(await estimateStoreFee(rpcClient, from, size));
 
-        storeFees.push(new Decimal(txFee));
-
-        return `ipfs://${cid}`;
+        return `ipfs://${PLACEHOLDER_CID}`;
     };
 
-    const message = storeText && text ? await estimateStore(str2bytes(text)) : text;
+    const message = storeText && text ? await estimateStore(str2bytes(text).length) : text;
 
     const media: string[] = [];
     const mediaType: string[] = [];
@@ -200,7 +160,7 @@ export const estimatePostCost = async (rpcClient: RpcClient, input: PostCostInpu
 
             media.push(`ipfs://${PLACEHOLDER_CID}`);
         } else if (storeMedia) {
-            media.push(await estimateStore(new Uint8Array(await attachment.file.arrayBuffer())));
+            media.push(await estimateStore(attachment.file.size));
         } else {
             media.push(getBase64FromDataUrl(await fileToDataUrl(attachment.file)).base64Media);
         }

@@ -22,7 +22,7 @@ import PendingPostContentComponent from './PendingPostContentComponent';
 import SendTipComponent from './SendTipComponent';
 import TaggedTextComponent from './TaggedTextComponent';
 import TagTextareaComponent from './TagTextareaComponent';
-import { getStoringVideoText } from '../logic/storePacing';
+import { getStoringText } from '../logic/storePacing';
 
 const avatarClassName = 'flex-none cursor-pointer rounded-full bg-surface object-cover hover:opacity-85';
 const actionButtonClassName = 'inline-flex size-[34px] flex-none cursor-pointer items-center justify-center rounded-full';
@@ -64,7 +64,7 @@ function PostComponent(props: PostComponentProps) {
         getPostLikes,
         isPostLikedByYou,
         submittingPost,
-        storingPostMedia,
+        storingFiles,
         submittingLike,
         submittingTip,
         browserStateHistoryRef,
@@ -556,7 +556,7 @@ function PostComponent(props: PostComponentProps) {
                                     maxAttachments={getMaxPostMedia(postMediaAttachments)}
                                     onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${post.postId}`, 'post')}
                                     onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${post.postId}`)}
-                                    submitText={storingPostMedia?.location === `${uniqueKey}-${post.postId}` ? getStoringVideoText(storingPostMedia) : submittingPost === `${uniqueKey}-${post.postId}` ? '...' : 'Reply'}
+                                    submitText={storingFiles?.attachmentId === `post-${uniqueKey}-${post.postId}` ? getStoringText(storingFiles) : submittingPost === `${uniqueKey}-${post.postId}` ? '...' : 'Reply'}
                                     onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}
                                     submitDisabled={inputPostDisabled || submitting}
                                 />
@@ -761,7 +761,7 @@ function PostComponent(props: PostComponentProps) {
                                                                 maxAttachments={getMaxPostMedia(postMediaAttachments)}
                                                                 onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${replyPost.postId}`, 'post')}
                                                                 onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${replyPost.postId}`)}
-                                                                submitText={storingPostMedia?.location === `${uniqueKey}-${replyPost.postId}` ? getStoringVideoText(storingPostMedia) : submittingPost === `${uniqueKey}-${replyPost.postId}` ? '...' : 'Reply'}
+                                                                submitText={storingFiles?.attachmentId === `post-${uniqueKey}-${replyPost.postId}` ? getStoringText(storingFiles) : submittingPost === `${uniqueKey}-${replyPost.postId}` ? '...' : 'Reply'}
                                                                 onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${replyPost.postId}`, discussReplyToPostId, discussParentId)}
                                                                 submitDisabled={inputPostDisabled || submitting}
                                                             />

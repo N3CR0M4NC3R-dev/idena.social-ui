@@ -4,7 +4,7 @@ import type { PostMediaAttachment } from '../App.exports';
 import type { RpcClient } from '../logic/asyncUtils';
 import { LONG_VIDEO_PIECE_BYTES } from '../logic/longVideo';
 import { DEFAULT_LONG_VIDEO_QUALITY, estimateLongVideoBytes, estimateLongVideoPieces, getQualitiesFor, isTooLongAt, prepareLongVideo, readVideoDetails, type LongVideoQualityId, type VideoDetails } from '../logic/longVideoPrepare';
-import { estimateStoreFee } from '../logic/postCost';
+import { estimateStoreFee } from '../logic/storeFile';
 import { estimateStoreSeconds, formatStoreTime } from '../logic/storePacing';
 
 type ModalLongVideoComponentProps = {

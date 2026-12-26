@@ -125,6 +125,58 @@ describe('sendSignedCall', () => {
     });
 });
 
+// Seen on mainnet (2026-12-26): a call whose max fee was the whole confirmed balance disappeared from the node once the
+// storage transaction before it was mined, as the balance no longer held it.
+describe('sendSignedCall after a transaction still pending', () => {
+    const send = async (balance: string, answers: Answers = {}) => {
+        const state = { nonce: 6 };
+        const node = fakeNode({ dna_getBalance: () => ({ result: { balance, nonce: state.nonce, mempoolNonce: 6 } }), ...answers });
+
+        // Takes up to 2 iDNA: 0.5 sent, and a max fee of 1.5.
+        await sendSignedTx(node.rpcClient, from, unlockKey, { ...fields, amount: new Decimal('0.5') }, new Decimal('1.5'));
+
+        return { ...node, state };
+    };
+    // The dry run's own max fee is 9.845814.
+    const lastMaxFee = (sent: Transaction[]) => sent.at(-1)!.maxFee?.toString();
+
+    it('leaves what that one may take out of the balance the max fee is capped to', async () => {
+        const { rpcClient, sent } = await send('10');
+
+        expect(await sendSignedCall(rpcClient, from, unlockKey, fields, new Decimal(9))).toHaveProperty('txHash');
+        expect(sent().at(-1)!.nonce).toBe(8);
+        expect(lastMaxFee(sent())).toBe('8000000000000000000');
+    });
+
+    it('leaves it out of the fallback max fee as well, when the dry run fails', async () => {
+        const { rpcClient, sent } = await send('10', { bcn_estimateRawTx: () => ({ error: { message: 'busy' } }) });
+
+        await sendSignedCall(rpcClient, from, unlockKey, fields, new Decimal(9));
+        expect(lastMaxFee(sent())).toBe('8000000000000000000');
+    });
+
+    it('sends nothing when what\'s left holds too little, and says a transaction is pending', async () => {
+        const { rpcClient, sent } = await send('8');
+
+        expect(await sendSignedCall(rpcClient, from, unlockKey, fields, new Decimal(9))).toEqual({ error: 'Your balance must hold at least 6.16 iDNA for it, and holds 6 besides what your transactions still pending may take. Try again once they\'re in a block.' });
+        expect(sent()).toHaveLength(1);
+    });
+
+    it('counts it no more once it\'s mined, or a minute later', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const mined = await send('10');
+        mined.state.nonce = 7;
+        await sendSignedCall(mined.rpcClient, from, unlockKey, fields, new Decimal(9));
+        expect(lastMaxFee(mined.sent())).toBe('9845814000000000000');
+
+        forgetSentNonces();
+        const forgotten = await send('10');
+        vi.advanceTimersByTime(61_000);
+        await sendSignedCall(forgotten.rpcClient, from, unlockKey, fields, new Decimal(9));
+        expect(lastMaxFee(forgotten.sent())).toBe('9845814000000000000');
+    });
+});
+
 describe('getFallbackMaxFee', () => {
     // The gas mainnet's dry runs gave (2026-12-25): the size fee's, and the least gas limit the call runs with.
     it.each([

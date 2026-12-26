@@ -79,11 +79,13 @@ const KEY_LOCKED = 'Your key could not be unlocked. Please log in again.';
 // How long a nonce this browser sent is remembered: a node behind a load balancer can answer from a mempool that
 // hasn't seen it yet, which would hand the next transaction the same nonce.
 const SENT_NONCE_MEMORY_MS = 60_000;
-const sentNonces = new Map<string, { epoch: number, nonce: number, at: number }>();
+// maxCosts: what each transaction sent since then takes at most, by nonce, in iDNA.
+const sentNonces = new Map<string, { epoch: number, nonce: number, at: number, maxCosts: Map<number, Decimal> }>();
 
 // The nonce and epoch for the next transaction from `address`: one past the node's mempool, or past the last one this
 // browser sent, whichever is higher. Nonces restart every epoch. Also its confirmed balance, in iDNA, which is what the
-// node checks a transaction's amount and max fee against. undefined when the node doesn't answer.
+// node checks a transaction's amount and max fee against, and how much of it transactions this browser sent, not mined
+// yet, may still take (pendingCost). undefined when the node doesn't answer.
 export const getNextNonce = async (rpcClient: RpcClient, address: string) => {
     const [ { result: balance }, { result: epochResult } ] = await Promise.all([
         rpcClient('dna_getBalance', [address]),
@@ -98,8 +100,11 @@ export const getNextNonce = async (rpcClient: RpcClient, address: string) => {
     const sent = sentNonces.get(address.toLowerCase());
     const sentRecently = !!sent && sent.epoch === epoch && Date.now() - sent.at < SENT_NONCE_MEMORY_MS;
     const nonce = Math.max(balance.mempoolNonce + 1, sentRecently ? sent.nonce + 1 : 0);
+    const pendingCost = [...(sentRecently ? sent.maxCosts : [])]
+        .filter(([ sentNonce ]) => sentNonce > (balance.nonce ?? 0))
+        .reduce((sum, [ , maxCost ]) => sum.add(maxCost), new Decimal(0));
 
-    return { nonce, epoch, balance: balance.balance === undefined ? undefined : new Decimal(balance.balance) };
+    return { nonce, epoch, balance: balance.balance === undefined ? undefined : new Decimal(balance.balance), pendingCost };
 };
 
 export const forgetSentNonces = () => sentNonces.clear();
@@ -126,8 +131,12 @@ const buildTransaction = (fields: TxFields, nonce: number, epoch: number, maxFee
     return tx;
 };
 
-const signTransaction = (key: string, fields: TxFields, nonce: number, epoch: number, maxFee: Decimal) =>
-    buildTransaction(fields, nonce, epoch, maxFee).sign(key).toHex(true);
+const signTransaction = (key: string, fields: TxFields, nonce: number, epoch: number, maxFee: Decimal) => {
+    const tx = buildTransaction(fields, nonce, epoch, maxFee).sign(key);
+
+    // The SDK gives the hash without 0x, which the node requires.
+    return { hex: tx.toHex(true), hash: `0x${tx.hash}` };
+};
 
 const getErrorMessage = (error: unknown, fallback: string) => {
     const message = (error as { message?: unknown } | undefined)?.message;
@@ -143,27 +152,69 @@ const unlock = async (unlockKey: UnlockKey) => {
     }
 };
 
-const sendRaw = async (rpcClient: RpcClient, from: string, key: string, fields: TxFields, nonce: number, epoch: number, maxFee: Decimal): Promise<SentTx> => {
-    const { result, error } = await rpcClient('bcn_sendRawTx', [signTransaction(key, fields, nonce, epoch, maxFee)]);
+// How long after an upload without an answer the node is asked whether the transaction arrived after all.
+const LOST_ANSWER_WAIT_MS = 3000;
+const TX_KNOWN = 'tx with same hash already exists';
+
+// Whether a node answered with this error: its own, or a 4xx from what stands before it (a method it blocks, a file it
+// finds too large), 408 aside. Any other failed request may have reached the node, or not.
+export const isNodeRefusal = (error: unknown) =>
+    !!error && (!(error instanceof Error) || /^Response status: 4(?!08)/.test(error.message));
+
+// Sends a signed storeToIpfs transaction along with its file, which the node adds to its IPFS first. dna_sendToIpfs
+// checks the file against the transaction, and is allowed on restricted nodes that refuse ipfs_add. An answer can get
+// lost, as uploads take a while: the same signed transaction is then looked up, and sent once more if the node doesn't
+// have it. A new one could pay for the file twice; the same one can't, as its nonce is only taken once.
+const sendWithFile = async (rpcClient: RpcClient, { hex, hash }: { hex: string, hash: string }, file: Uint8Array): Promise<{ result?: unknown, error?: unknown }> => {
+    const params = [{ tx: hex, data: toHexString(file) }];
+
+    for (let resent = false; ; resent = true) {
+        const { result, error } = await rpcClient('dna_sendToIpfs', params, true);
+
+        if (typeof result === 'string') return { result };
+
+        const answered = isNodeRefusal(error);
+
+        if (answered && getErrorMessage(error, '').includes(TX_KNOWN)) return { result: hash };
+        // Refused the first time, nothing was sent. The second time, it may be because the first one was mined since.
+        if (answered && !resent) return { error };
+
+        if (!answered) await wait(LOST_ANSWER_WAIT_MS);
+
+        const { result: found } = await rpcClient('bcn_transaction', [hash], true);
+
+        if (found) return { result: hash };
+        if (resent) return { error: answered ? error : { message: NODE_NO_ANSWER } };
+    }
+};
+
+const sendRaw = async (rpcClient: RpcClient, from: string, key: string, fields: TxFields, nonce: number, epoch: number, maxFee: Decimal, file?: Uint8Array): Promise<SentTx> => {
+    const signed = signTransaction(key, fields, nonce, epoch, maxFee);
+    const { result, error } = file ? await sendWithFile(rpcClient, signed, file) : await rpcClient('bcn_sendRawTx', [signed.hex]);
 
     if (error || typeof result !== 'string') {
         return { error: getErrorMessage(error, 'The node refused the transaction.') };
     }
 
-    sentNonces.set(from.toLowerCase(), { epoch, nonce, at: Date.now() });
+    const address = from.toLowerCase();
+    const sent = sentNonces.get(address);
+    const earlier = [...(sent?.epoch === epoch ? sent.maxCosts : [])].filter(([ sentNonce ]) => sentNonce < nonce);
+
+    sentNonces.set(address, { epoch, nonce, at: Date.now(), maxCosts: new Map([...earlier, [nonce, fields.amount.add(maxFee)]]) });
 
     return { txHash: result };
 };
 
-// Signs a transaction with the key you logged in with and sends it, with the max fee given.
-export const sendSignedTx = (rpcClient: RpcClient, from: string, unlockKey: UnlockKey, fields: TxFields, maxFee: Decimal) => enqueue(async (): Promise<SentTx> => {
+// Signs a transaction with the key you logged in with and sends it, with the max fee given. file: the file a storeToIpfs
+// transaction pays for, when the node doesn't have it yet.
+export const sendSignedTx = (rpcClient: RpcClient, from: string, unlockKey: UnlockKey, fields: TxFields, maxFee: Decimal, file?: Uint8Array) => enqueue(async (): Promise<SentTx> => {
     const key = await unlock(unlockKey);
     if (!key) return { error: KEY_LOCKED };
 
     const next = await getNextNonce(rpcClient, from);
     if (!next) return { error: NODE_NO_ANSWER };
 
-    return sendRaw(rpcClient, from, key, fields, next.nonce, next.epoch, maxFee);
+    return sendRaw(rpcClient, from, key, fields, next.nonce, next.epoch, maxFee, file);
 });
 
 // A max fee with as many bytes as any real one (1,000,000 iDNA), for transactions estimated before their max fee is known.
@@ -220,13 +271,14 @@ export const getMaxFeeFromRawTxReceipt = (receipt: CallReceipt) => {
 
 // The node's dry run of a signed call with this max fee.
 const dryRunSigned = (rpcClient: RpcClient, key: string, fields: TxFields, { nonce, epoch }: { nonce: number, epoch: number }, maxFee: Decimal) =>
-    rpcClient('bcn_estimateRawTx', [signTransaction(key, fields, nonce, epoch, maxFee)]) as Promise<{ result?: EstimateRawTxResult, error?: unknown }>;
+    rpcClient('bcn_estimateRawTx', [signTransaction(key, fields, nonce, epoch, maxFee).hex]) as Promise<{ result?: EstimateRawTxResult, error?: unknown }>;
 
 // What the balance must hold, in iDNA, for a call to be sent with less than the max fee its dry run gives, twice its need.
 const getLeastBalance = (maxFee: Decimal, amount: Decimal) => maxFee.div(2).mul(LEAST_MAX_FEE_RISE).add(amount);
 
-// About the fee a call signed with the key you logged in with takes, and what the balance must hold for sendSignedCall
-// to send it, in iDNA, without sending it. Throws with the contract's or the node's reason.
+// About the fee a call signed with the key you logged in with takes, the max fee it's sent with when the balance holds
+// it, and what the balance must hold for sendSignedCall to send it at all, besides what transactions still pending may
+// take (pendingCost), in iDNA, without sending it. Throws with the contract's or the node's reason.
 export const estimateSignedCall = async (rpcClient: RpcClient, from: string, unlockKey: UnlockKey, fields: TxFields) => {
     const key = await unlock(unlockKey);
     if (!key) throw new Error(KEY_LOCKED);
@@ -238,22 +290,26 @@ export const estimateSignedCall = async (rpcClient: RpcClient, from: string, unl
 
     if (!next?.balance || !fallbackMaxFee) throw new Error(NODE_NO_ANSWER);
 
-    const { balance } = next;
-    const spendable = balance.sub(fields.amount);
+    const { balance, pendingCost } = next;
+    const spendable = balance.sub(pendingCost).sub(fields.amount);
 
     // The node dry-runs no call whose max fee the balance doesn't hold, so its size gives about what it takes.
     if (spendable.lt(fallbackMaxFee.div(2))) {
-        return { fee: fallbackMaxFee.div(2), leastBalance: getLeastBalance(fallbackMaxFee, fields.amount), balance };
+        return { fee: fallbackMaxFee.div(2), maxFee: fallbackMaxFee, leastBalance: getLeastBalance(fallbackMaxFee, fields.amount), balance, pendingCost };
     }
 
     const { result, error } = await dryRunSigned(rpcClient, key, fields, next, Decimal.min(fallbackMaxFee, spendable));
 
     if (error || !result?.receipt) throw new Error(getErrorMessage(error, NODE_NO_ANSWER));
 
+    const maxFee = getMaxFeeFromRawTxReceipt(result.receipt);
+
     return {
         fee: getMaxFeeFromReceipt(result.receipt).fee,
-        leastBalance: getLeastBalance(getMaxFeeFromRawTxReceipt(result.receipt), fields.amount),
+        maxFee,
+        leastBalance: getLeastBalance(maxFee, fields.amount),
         balance,
+        pendingCost,
     };
 };
 
@@ -261,7 +317,9 @@ export const estimateSignedCall = async (rpcClient: RpcClient, from: string, unl
 // as its signer; an unsigned one runs as the zero address) sets the max fee, and a call it refuses isn't sent. When the
 // dry run itself fails, the call is sent with fallbackMaxFee, and the node's answer to sending it says whether it can be.
 // The node refuses a max fee the balance doesn't hold, though only the fee used is taken, so both are capped to the
-// balance as long as it still holds what the call needs, with some room.
+// balance as long as it still holds what the call needs, with some room. The call's block checks its max fee again, once
+// the transactions before it are paid, and the node drops it when the balance no longer holds it: so what those still
+// pending may take (a post's files, just stored) is left out of the balance.
 export const sendSignedCall = (rpcClient: RpcClient, from: string, unlockKey: UnlockKey, fields: TxFields, fallbackMaxFee: Decimal) => enqueue(async (): Promise<SentTx> => {
     const key = await unlock(unlockKey);
     if (!key) return { error: KEY_LOCKED };
@@ -269,7 +327,8 @@ export const sendSignedCall = (rpcClient: RpcClient, from: string, unlockKey: Un
     const next = await getNextNonce(rpcClient, from);
     if (!next) return { error: NODE_NO_ANSWER };
 
-    const spendable = next.balance?.sub(fields.amount);
+    const available = next.balance?.sub(next.pendingCost);
+    const spendable = available?.sub(fields.amount);
     // Half of fallbackMaxFee is about what the call needs. With less than that, the node says there isn't enough.
     let maxFee = spendable && spendable.gte(fallbackMaxFee.div(2)) ? Decimal.min(fallbackMaxFee, spendable) : fallbackMaxFee;
 
@@ -285,8 +344,10 @@ export const sendSignedCall = (rpcClient: RpcClient, from: string, unlockKey: Un
         if (spendable?.lt(maxFee)) {
             const leastBalance = getLeastBalance(maxFee, fields.amount);
 
-            if (next.balance!.lt(leastBalance)) {
-                return { error: `Your balance must hold at least ${leastBalance.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA for it, and holds ${next.balance!.toDecimalPlaces(2, Decimal.ROUND_DOWN)}.` };
+            if (available!.lt(leastBalance)) {
+                const pendingNote = next.pendingCost.isZero() ? '' : ` besides what your transactions still pending may take. Try again once they're in a block`;
+
+                return { error: `Your balance must hold at least ${leastBalance.toDecimalPlaces(2, Decimal.ROUND_UP)} iDNA for it, and holds ${Decimal.max(available!, 0).toDecimalPlaces(2, Decimal.ROUND_DOWN)}${pendingNote}.` };
             }
 
             maxFee = spendable;

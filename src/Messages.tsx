@@ -12,6 +12,7 @@ import LoginPromptComponent from './components/LoginPromptComponent';
 import TagTextareaComponent from './components/TagTextareaComponent';
 import { CloseIcon, UserPlusIcon } from "./components/icons";
 import { getMediaKind } from "./logic/media";
+import { getStoringText } from "./logic/storePacing";
 import { useInfiniteScroll } from "./logic/useInfiniteScroll";
 import { MAX_PRIVATE_MESSAGE_PARTICIPANTS, MAX_PUBLIC_MESSAGE_PARTICIPANTS, type MessageKind } from "./logic/messageFormat";
 
@@ -31,6 +32,7 @@ function Messages() {
         rpcClientRef,
         latestConversationActivity,
         submittingMessage,
+        storingFiles,
         inputPostDisabled,
         submitting,
         postMediaAttachmentsRef,
@@ -236,8 +238,9 @@ function Messages() {
                     maxAttachments={1}
                     onAddImage={(e) => handleOpenAddMediaModal(e, 'main', 'message')}
                     onRemoveImage={(e) => removeMediaHandler(e, 'main')}
-                    submitText={submittingMessage === 'main' ? 'Sending...' : 'Send'}
+                    submitText={storingFiles?.attachmentId === 'message-main' ? getStoringText(storingFiles) : submittingMessage === 'main' ? 'Sending...' : 'Send'}
                     onSubmit={() => localSubmitMessageHandler('main')}
+                    submitDisabled={inputPostDisabled || submitting || messagingDisabled}
                 />
             </>}
         </div>

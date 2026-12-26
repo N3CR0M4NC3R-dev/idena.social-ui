@@ -4,6 +4,7 @@ import type { BrowserStateHistorySettings, Conversation, LongVideoHosting, Moder
 import type { ModeratorRole } from './logic/moderation';
 import type { LoginMethod, NodeAccess } from './logic/session';
 import type { MessageKind } from './logic/messageFormat';
+import type { StoringProgress } from './logic/storePacing';
 
 type SetState<T> = Dispatch<SetStateAction<T>>;
 
@@ -71,7 +72,8 @@ export type AppContextValue = {
     inputPostDisabled: boolean,
     submitting: boolean,
     submittingPost: string,
-    storingPostMedia?: { location: string, done: number, total: number, hostedByPoster?: boolean },
+    // While files are stored before a post or message is sent: `post-` or `message-`, then its composer's location.
+    storingFiles?: StoringProgress & { attachmentId: string },
     submittingLike: string,
     submittingTip: string,
     submittingMessage: string,

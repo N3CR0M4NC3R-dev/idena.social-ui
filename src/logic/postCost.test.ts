@@ -2,40 +2,15 @@ import Decimal from 'decimal.js';
 import { privateKeyToAddress, StoreToIpfsAttachment, Transaction } from 'idena-sdk-js-lite';
 import { buildMessageBody, estimateContractCall, getLikeCall, getSendTipCall, makeCallTransaction, submitLike, submitSendTip, type RpcClient, type StoreFile } from './asyncUtils';
 import { getMakePostTransactionPayload } from './utils';
-import { cidToBytes, estimateMessageCost, estimatePostCost, estimateSendCost, getMostNeeded } from './postCost';
-import type { TxSigner } from './signedTx';
+import { estimateMessageCost, estimatePostCost, estimateSendCost, getMostNeeded } from './postCost';
+import { forgetSentNonces, sendSignedTx, type TxSigner } from './signedTx';
 import { PLACEHOLDER_CID } from './longVideo';
 import type { PreparedLongVideo } from './longVideoPrepare';
 
-// CIDs of real idena.social media (mainnet)
-const rawCid = 'bafkreid2dh2cxo7bujvcz3xpctxtz27fm6v6zeq3aohwwvxgmaqv2juvou';
-const dagPbCid = 'bafybeigbp5eln4rhqjwlyjl24elyn5hyhfpqwm6yj2kbxaaj27uw3khmei';
-
 const rpc: TxSigner = { loginMethod: 'rpc' };
 
-describe('cidToBytes', () => {
-    it('decodes a version 1 CID: version, codec, sha2-256 and its 32 bytes', () => {
-        expect(Array.from(cidToBytes(rawCid).slice(0, 4))).toEqual([0x01, 0x55, 0x12, 0x20]);
-        expect(cidToBytes(rawCid)).toHaveLength(36);
-        expect(Array.from(cidToBytes(dagPbCid).slice(0, 4))).toEqual([0x01, 0x70, 0x12, 0x20]);
-        expect(cidToBytes(dagPbCid)).toHaveLength(36);
-    });
-
-    it('refuses what is not a base32 version 1 CID', () => {
-        expect(() => cidToBytes('QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG')).toThrow();
-        expect(() => cidToBytes('bafy!')).toThrow();
-    });
-});
-
-describe('the storeToIpfs payload', () => {
-    it('is ProtoStoreToIpfsAttachment as idena-desktop writes it: field 1 the CID bytes, field 2 the size', () => {
-        const cid = cidToBytes(rawCid);
-        const payload = new StoreToIpfsAttachment({ cid, size: 300_000 }).toBytes();
-
-        // 300000 as a varint: e0 a7 12
-        expect(Array.from(payload)).toEqual([0x0a, 36, ...cid, 0x10, 0xe0, 0xa7, 0x12]);
-    });
-});
+// The size of the file an unsigned storeToIpfs transaction pays for.
+const getStoredSize = (hex: string) => new StoreToIpfsAttachment().fromBytes(Transaction.fromHex(hex).payload!).size;
 
 describe('estimatePostCost', () => {
     const from = '0x1111111111111111111111111111111111111111';
@@ -43,11 +18,8 @@ describe('estimatePostCost', () => {
 
     const fakeNode = (overrides: Record<string, unknown> = {}) => {
         const calls: { method: string, params: Record<string, any>[] }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
-        const cids = ['bafkreitextcid', 'bafkreimediaone', 'bafkreimediatwo'];
-
         const answers: Record<string, () => unknown> = {
-            ipfs_cid: () => ({ result: cids.shift() }),
-            bcn_estimateTx: () => ({ result: { txHash: '0x', txFee: '0.001' } }),
+            bcn_estimateRawTx: () => ({ result: { receipt: null, txFee: '0.001' } }),
             contract_estimateCall: () => ({ result: { success: true, txFee: '0.0002', gasCost: '0.0003' } }),
             dna_getBalance: () => ({ result: { balance: '1.5', mempoolNonce: 3 } }),
         };
@@ -71,18 +43,19 @@ describe('estimatePostCost', () => {
             storeMedia: true, replyToPostId: '12', channelId: null,
         });
 
-        expect(calls.map((call) => call.method)).toEqual(['ipfs_cid', 'bcn_estimateTx', 'ipfs_cid', 'bcn_estimateTx', 'ipfs_cid', 'bcn_estimateTx', 'contract_estimateCall', 'dna_getBalance']);
+        expect(calls.map((call) => call.method)).toEqual(['bcn_estimateRawTx', 'bcn_estimateRawTx', 'bcn_estimateRawTx', 'contract_estimateCall', 'dna_getBalance']);
 
         // a storeToIpfs transaction for each file, with its size
-        const stores = calls.filter((call) => call.method === 'bcn_estimateTx').map((call) => new StoreToIpfsAttachment().fromBytes(Uint8Array.from(Buffer.from(call.params[0].payload.slice(2), 'hex'))).size);
-        expect(stores).toEqual([5, 1000, 2000]);
+        const stores = calls.filter((call) => call.method === 'bcn_estimateRawTx');
+        expect(stores.map((call) => getStoredSize(call.params[0] as unknown as string))).toEqual([5, 1000, 2000]);
+        expect(stores.map((call) => call.params[1])).toEqual([from, from, from]);
 
-        // the post's argument holds the CIDs the files will have, in order
+        // the post's argument holds as many CIDs, as long as those the files will have, in order
         const argument = JSON.parse(calls.find((call) => call.method === 'contract_estimateCall')!.params[0].args[0].value);
         expect(argument).toEqual({
-            message: 'ipfs://bafkreitextcid',
+            message: `ipfs://${PLACEHOLDER_CID}`,
             replyToPostId: '12',
-            media: ['ipfs://bafkreimediaone', 'ipfs://bafkreialreadythere', 'ipfs://bafkreimediatwo'],
+            media: [`ipfs://${PLACEHOLDER_CID}`, 'ipfs://bafkreialreadythere', `ipfs://${PLACEHOLDER_CID}`],
             mediaType: ['image/webp', 'image/webp', 'image/webp'],
         });
 
@@ -104,7 +77,7 @@ describe('estimatePostCost', () => {
             storeMedia: true, replyToPostId: null, channelId: null,
         });
 
-        expect(calls.some((call) => call.method === 'ipfs_cid')).toBe(false);
+        expect(calls.some((call) => call.method === 'bcn_estimateRawTx')).toBe(false);
         expect(cost.storeFees).toEqual([]);
         expect(cost.total.toString()).toBe('0.0005');
     });
@@ -130,7 +103,7 @@ describe('estimatePostCost', () => {
         });
 
         // the two other pieces and piece 1 with its list: three sizes
-        expect(calls.filter((call) => call.method === 'bcn_estimateTx')).toHaveLength(3);
+        expect(calls.filter((call) => call.method === 'bcn_estimateRawTx')).toHaveLength(3);
         expect(cost.storeFees.map(String)).toEqual(['0.001', '0.001', '0.001']);
         // (0.003 + 0.001) * 1.1, then the post's max fee
         expect(cost.most.toString()).toBe('0.0054');
@@ -174,7 +147,7 @@ describe('estimatePostCost', () => {
         await expect(estimatePostCost(refused.rpcClient, { signer: rpc, from, contract, method: 'makePost', text: 'hi', tags: [], storeText: false, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
             .rejects.toThrow('some refusal');
 
-        const broke = fakeNode({ bcn_estimateTx: { error: { message: 'insufficient funds' } } });
+        const broke = fakeNode({ bcn_estimateRawTx: { error: { message: 'insufficient funds' } } });
         await expect(estimatePostCost(broke.rpcClient, { signer: rpc, from, contract, method: 'makePost', text: 'hi', tags: [], storeText: true, attachments: [], storeMedia: false, replyToPostId: null, channelId: null }))
             .rejects.toThrow('insufficient funds');
     });
@@ -183,7 +156,7 @@ describe('estimatePostCost', () => {
 describe('estimatePostCost with a private key', () => {
     const privateKey = `0x${'11'.repeat(32)}`;
     const from = privateKeyToAddress(privateKey);
-    const signer: TxSigner = { loginMethod: 'key', unlockKey: async () => privateKey };
+    const signer = { loginMethod: 'key', unlockKey: async () => privateKey } satisfies TxSigner;
 
     // A 30 KB image as mainnet's dry run gave it (2026-12-25).
     const receipt = { success: true, txFee: '58.8085714285547286', gasUsed: 41939, gasCost: '5.9912857142839267', minGasLimitCost: '7.0594285714265496' };
@@ -219,6 +192,55 @@ describe('estimatePostCost with a private key', () => {
         expect(Transaction.fromHex(calls.find((call) => call.method === 'bcn_estimateRawTx')!.params[0]).sender?.toLowerCase()).toBe(from.toLowerCase());
     });
 
+    describe('storing files', () => {
+        const file = new File([new Uint8Array(10_000)], 'picture.webp', { type: 'image/webp' });
+        // The post's need: 0.17 and 4.75, so a max fee of 9.845814.
+        const postReceipt = { success: true, txFee: '0.173255813953426', gasUsed: 38274, gasCost: '4.4504651162774676', minGasLimitCost: '4.7496511627889878' };
+
+        const estimateWithFiles = async (balance: string, storeMedia = true) => {
+            const calls: { method: string, params: string[] }[] = [];
+            const answers: Record<string, (params: string[]) => unknown> = {
+                dna_getBalance: () => ({ result: { balance, nonce: 0, mempoolNonce: 0 } }),
+                dna_epoch: () => ({ result: { epoch: 243 } }),
+                bcn_feePerGas: () => ({ result: '142857142857100' }),
+                bcn_sendRawTx: () => ({ result: '0xhash' }),
+                // Unsigned, a storeToIpfs transaction; signed, the post's dry run.
+                bcn_estimateRawTx: ([ , sender ]) => ({ result: sender ? { txFee: '3' } : { receipt: postReceipt } }),
+            };
+            const rpcClient = (async (method: string, params: string[]) => {
+                calls.push({ method, params });
+                return answers[method]?.(params) ?? { error: { message: `unexpected ${method}` } };
+            }) as unknown as RpcClient;
+            const getCost = () => estimatePostCost(rpcClient, { signer, from, contract: '0x2222222222222222222222222222222222222222', method: 'makePost', text: 'hi', tags: [], storeText: true, attachments: [{ file }], storeMedia, replyToPostId: null, channelId: null });
+
+            return { rpcClient, calls, getCost };
+        };
+
+        beforeEach(() => forgetSentNonces());
+
+        it('counts the text and media stored, and asks for twice their fees and the post\'s whole max fee', async () => {
+            const { calls, getCost } = await estimateWithFiles('100');
+            const { storeFees, postFee, total, most } = await getCost();
+
+            expect(storeFees.map(String)).toEqual(['3', '3']);
+            expect(total.toString()).toBe(postFee.add(6).toString());
+            expect(most.toString()).toBe('21.845814');
+            // Neither uploaded nor sent, only to show a price.
+            expect(new Set(calls.map((call) => call.method))).toEqual(new Set(['bcn_estimateRawTx', 'dna_getBalance', 'dna_epoch', 'bcn_feePerGas']));
+
+            const post = Transaction.fromHex(calls.filter((call) => call.method === 'bcn_estimateRawTx').at(-1)!.params[0]);
+            expect(new TextDecoder().decode(post.payload!)).toContain(`"media":["ipfs://${PLACEHOLDER_CID}"]`);
+        });
+
+        it('adds what transactions still pending may take', async () => {
+            const { rpcClient, getCost } = await estimateWithFiles('100');
+
+            await sendSignedTx(rpcClient, from, signer.unlockKey, { type: 0, to: from, amount: new Decimal(2), payload: new Uint8Array() }, new Decimal('0.5'));
+
+            expect((await getCost()).most.toString()).toBe('24.345814');
+        });
+    });
+
     it('still gives about the fee when the balance is too low for the node to dry-run it', async () => {
         const { calls, cost } = estimate('6');
         const { postFee, most, balance } = await cost;
@@ -239,7 +261,7 @@ describe('estimateMessageCost', () => {
     it('counts each file the message stores, sized as sent, then the message itself', async () => {
         const calls: { method: string, params: Record<string, any>[] }[] = []; // eslint-disable-line @typescript-eslint/no-explicit-any
         const answers: Record<string, unknown> = {
-            bcn_estimateTx: { result: { txFee: '0.001' } },
+            bcn_estimateRawTx: { result: { txFee: '0.001' } },
             contract_estimateCall: { result: { success: true, txFee: '0.0002', gasCost: '0.0003' } },
             dna_getBalance: { result: { balance: '1.5' } },
         };
@@ -254,8 +276,8 @@ describe('estimateMessageCost', () => {
             return new Uint8Array([1, 2, 3]);
         });
 
-        expect(calls.map((call) => call.method)).toEqual(['bcn_estimateTx', 'bcn_estimateTx', 'contract_estimateCall', 'dna_getBalance']);
-        expect(calls.slice(0, 2).map((call) => new StoreToIpfsAttachment().fromBytes(Uint8Array.from(Buffer.from(call.params[0].payload.slice(2), 'hex'))).size)).toEqual([1028, 33]);
+        expect(calls.map((call) => call.method)).toEqual(['bcn_estimateRawTx', 'bcn_estimateRawTx', 'contract_estimateCall', 'dna_getBalance']);
+        expect(calls.slice(0, 2).map((call) => getStoredSize(call.params[0] as unknown as string))).toEqual([1028, 33]);
         expect(calls[2].params[0]).toMatchObject({ method: 'sendMessage', args: [{ value: '{}' }, { value: '0x010203' }] });
         expect(urls).toEqual([`ipfs://${PLACEHOLDER_CID}`, `ipfs://${PLACEHOLDER_CID}`]);
         expect(cost.total.toString()).toBe('0.0025');

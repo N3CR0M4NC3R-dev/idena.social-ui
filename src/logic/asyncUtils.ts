@@ -1200,21 +1200,6 @@ export const storeCidToIpfs = async (rpcClient: RpcClient, cid: string, address:
     return { error: typeof error?.message === 'string' && error.message ? error.message : 'The node refused the transaction.' };
 };
 
-// Adds a file to the node's IPFS, then pays a storeToIpfs transaction so that nodes across the network keep it.
-export const storeFileToIpfs = async (rpcClient: RpcClient, bytes: Uint8Array, address: string) => {
-    const ipfsUrl = await addFileToIpfs(rpcClient, bytes);
-
-    if (!ipfsUrl) {
-        return;
-    };
-
-    const cid = ipfsUrl.slice('ipfs://'.length);
-
-    if ((await storeCidToIpfs(rpcClient, cid, address)).error) return;
-
-    return `ipfs://${cid}`;
-};
-
 export const getNewPostLatestActivity = (
     isRecurseForward: boolean,
     newPost: Post,

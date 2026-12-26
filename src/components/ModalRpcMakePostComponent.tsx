@@ -7,8 +7,11 @@ import { useSendCost } from '../logic/useSendCost';
 
 type ModalRpcMakePostComponentProps = {
     modalRpcMakePostRef: React.RefObject<{ location: string; replyToPostId?: string; channelId?: string; onSend?: () => void; }>,
-    // Logged in with your own node. With your private key, everything goes in the transaction.
+    // Otherwise, everything goes in the transaction.
     canStoreOnIpfs: boolean,
+    // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
+    // left in the transaction unless you choose otherwise when logged in with a private key.
+    storeTextByDefault: boolean,
     // The post holds a long video: where its pieces go was chosen in ModalLongVideoComponent, and it's the only media.
     longVideo: boolean,
     estimatePostCostHandler: (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
@@ -22,6 +25,7 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
     const {
         modalRpcMakePostRef,
         canStoreOnIpfs,
+        storeTextByDefault,
         longVideo,
         estimatePostCostHandler,
         submitPostHandler,
@@ -29,7 +33,7 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
         closeModal,
     } = props;
 
-    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(canStoreOnIpfs);
+    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(canStoreOnIpfs && storeTextByDefault);
     const [storeMediaIpfs, setStoreMediaIpfs] = useState<boolean>(canStoreOnIpfs);
 
     const sendCost = useSendCost(`${storeTextIpfs}-${storeMediaIpfs}`, () => {
