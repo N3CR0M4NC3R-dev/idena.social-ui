@@ -6,7 +6,7 @@ import type { PostCost } from '../logic/postCost';
 import { useSendCost } from '../logic/useSendCost';
 
 type ModalRpcSendMessageComponentProps = {
-    modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; kind: MessageKind; replyToMessageId?: string; onSend?: () => void; }>,
+    modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; kind: MessageKind; replyToMessageId?: string; onSend?: (sent: Promise<boolean>) => void; }>,
     // Otherwise, everything goes in the transaction.
     canStoreOnIpfs: boolean,
     // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
@@ -17,7 +17,7 @@ type ModalRpcSendMessageComponentProps = {
     // Whether the message holds media that can go either way: media picked by IPFS url is already stored.
     hasMediaToStore: boolean,
     estimateMessageCostHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
-    submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
+    submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<boolean>,
     postersAddress: string,
     closeModal: () => void,
 };
@@ -46,8 +46,8 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
 
     const localSubmitMessageHandler = () => {
         const { location, recipients, kind, replyToMessageId, onSend } = modalRpcSendMessageRef.current;
-        submitMessageHandler(location, recipients, kind, replyToMessageId, storeTextIpfs, storeMediaIpfs);
-        onSend?.();
+        const sent = submitMessageHandler(location, recipients, kind, replyToMessageId, storeTextIpfs, storeMediaIpfs);
+        onSend?.(sent);
         closeModal();
     };
 

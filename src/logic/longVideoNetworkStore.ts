@@ -3,9 +3,9 @@ import { storeCidToIpfs, type RpcClient } from './asyncUtils';
 import type { LongVideoList, LongVideoPiece } from './longVideo';
 import { fetchPieceWithRetries, type FetchPiece } from './longVideoPlayer';
 import { getMostNeeded } from './postCost';
-import { estimateTxFee, sendSignedTx, type TxSigner } from './signedTx';
-import { estimateStoreFee, getStoreTxFields } from './storeFile';
-import { estimateStoreSeconds, getFeePerGas, waitForStoreRoom } from './storePacing';
+import { recheckSentNonces, type TxSigner } from './signedTx';
+import { estimateStoreFee, sendStoreTx } from './storeFile';
+import { DROPPED_TX, estimateStoreSeconds, getFeePerGas, NODE_STOPPED, waitForStoreRoom, waitUntilMined, type UnminedPiece } from './storePacing';
 
 // A long video posted without network storage (hosted: 'poster', longVideo.ts) plays only while some node keeps its
 // pieces. Anyone logged in with a key or their node can store it on the network later: a storeToIpfs transaction holds
@@ -56,7 +56,9 @@ export const quoteNetworkStore = async (rpcClient: RpcClient, from: string, piec
     };
 };
 
-export type StorePiece = (piece: LongVideoPiece) => Promise<{ error?: string }>;
+// txHash: the transaction's, when this browser signed it. maybeSent: its answer was lost, and storing the piece again
+// looks for it first (sendStoreTx).
+export type StorePiece = (piece: LongVideoPiece) => Promise<{ error?: string, txHash?: string, maybeSent?: boolean }>;
 
 // How each piece is paid for. Logged in with your node, the node signs (dna_storeToIpfs loads the CID, which it just
 // did, and gives the size). Nothing is pinned: keeping a copy is a choice of its own (longVideoKeepCopy.ts). Logged in
@@ -68,12 +70,7 @@ export const getStorePiece = (rpcClient: RpcClient, address: string, signer: TxS
     }
 
     if (signer.loginMethod === 'key') {
-        return async (piece) => {
-            const fields = getStoreTxFields(piece);
-            const fee = await estimateTxFee(rpcClient, address, fields);
-
-            return sendSignedTx(rpcClient, address, signer.unlockKey, fields, fee.mul(2));
-        };
+        return (piece) => sendStoreTx(rpcClient, address, signer.unlockKey, piece);
     }
 
     return undefined;
@@ -83,16 +80,26 @@ export type StorePiecesResult = { done: number, error?: string, stopped?: boolea
 
 // Loads and pays for pieces[startAt] on, one after another: each one loaded (the node in use keeps it a while), then,
 // once there's room (storePacing.ts), paid for. Stops at the first piece that can't be loaded or isn't taken, or once
-// stopped() says so; done is how many pieces are stored by then, so going on later starts there.
-export const storePieces = async ({ pieces, startAt, fetchPiece, storePiece, waitForRoom, onProgress, stopped }: {
+// stopped() says so; done is how many pieces are stored by then, so going on later starts there. When this browser signs
+// (unmined then holds the pieces not in a block yet), it ends once every piece is in a block, or stops at one whose
+// transaction was dropped: waitForRoom and waitForMined give its index.
+export const storePieces = async ({ pieces, startAt, unmined = [], fetchPiece, storePiece, waitForRoom, waitForMined, onProgress, stopped }: {
     pieces: LongVideoPiece[],
     startAt: number,
+    unmined?: UnminedPiece[],
     fetchPiece: FetchPiece,
     storePiece: StorePiece,
-    waitForRoom: () => Promise<void>,
+    waitForRoom: () => Promise<number | undefined>,
+    waitForMined: () => Promise<number | undefined>,
     onProgress: (done: number) => void,
     stopped: () => boolean,
 }): Promise<StorePiecesResult> => {
+    const dropped = (index: number) => {
+        recheckSentNonces();
+
+        return { done: index, error: `Piece ${index + 1}'s ${DROPPED_TX}` };
+    };
+
     for (let index = startAt; index < pieces.length; index++) {
         onProgress(index);
 
@@ -105,22 +112,36 @@ export const storePieces = async ({ pieces, startAt, fetchPiece, storePiece, wai
         }
 
         try {
-            await waitForRoom();
+            const droppedIndex = await waitForRoom();
+
+            if (droppedIndex !== undefined) return dropped(droppedIndex);
         } catch {
-            return { done: index, error: 'The node stopped answering' };
+            return { done: index, error: NODE_STOPPED };
         }
 
         if (stopped()) return { done: index, stopped: true };
 
-        const { error } = await storePiece(pieces[index]);
+        const { error, txHash, maybeSent } = await storePiece(pieces[index]);
+
+        if (maybeSent) return { done: index, error: `Piece ${index + 1} may have been paid for: the node did not answer. Storing the rest looks for it first` };
 
         // The node's words for a CID it couldn't load, wherever from.
         const reason = error?.includes('cannot read ipfs content') ? 'your node could not load it' : error?.replace(/\.$/, '');
 
         if (error) return { done: index, error: `Piece ${index + 1} wasn't taken: ${reason}` };
+
+        if (txHash) unmined.push({ index, txHash });
     }
 
     onProgress(pieces.length);
+
+    try {
+        const droppedIndex = await waitForMined();
+
+        if (droppedIndex !== undefined) return dropped(droppedIndex);
+    } catch {
+        return { done: pieces.length, error: `${NODE_STOPPED} before the last ones were in a block` };
+    }
 
     return { done: pieces.length };
 };
@@ -135,6 +156,8 @@ export type NetworkStoreJob = {
 };
 
 const jobs = new Map<string, NetworkStoreJob>();
+// The pieces each job sent that aren't in a block yet, for when it goes on after stopping.
+const unminedByJob = new Map<string, UnminedPiece[]>();
 const listeners = new Set<() => void>();
 
 export const subscribeNetworkStoreJobs = (listener: () => void) => {
@@ -176,6 +199,9 @@ export const runNetworkStore = async ({ firstCid, pieces, rpcClient, address, st
     const startAt = earlier?.done ?? 0;
     const total = pieces.length;
 
+    const unmined = unminedByJob.get(firstCid) ?? [];
+
+    unminedByJob.set(firstCid, unmined);
     setJob(firstCid, { state: 'storing', done: startAt, total });
 
     let result: StorePiecesResult;
@@ -186,18 +212,20 @@ export const runNetworkStore = async ({ firstCid, pieces, rpcClient, address, st
         result = await storePieces({
             pieces,
             startAt,
+            unmined,
             fetchPiece,
             storePiece,
-            waitForRoom: () => waitForStoreRoom(rpcClient, address, startFeePerGas, wait),
+            waitForRoom: () => waitForStoreRoom(rpcClient, address, startFeePerGas, { unmined, wait }),
+            waitForMined: () => waitUntilMined(rpcClient, unmined, wait),
             onProgress: (done) => setJob(firstCid, { ...jobs.get(firstCid)!, done }),
             stopped: () => !!jobs.get(firstCid)?.stopRequested,
         });
     } catch {
-        result = { done: jobs.get(firstCid)?.done ?? startAt, error: 'The node stopped answering' };
+        result = { done: jobs.get(firstCid)?.done ?? startAt, error: NODE_STOPPED };
     }
 
     setJob(firstCid, {
-        state: result.done === total ? 'stored' : result.stopped ? 'stopped' : 'failed',
+        state: result.error ? 'failed' : result.stopped ? 'stopped' : 'stored',
         done: result.done,
         total,
         error: result.error,
@@ -205,4 +233,7 @@ export const runNetworkStore = async ({ firstCid, pieces, rpcClient, address, st
 };
 
 // For tests.
-export const resetNetworkStoreJobs = () => jobs.clear();
+export const resetNetworkStoreJobs = () => {
+    jobs.clear();
+    unminedByJob.clear();
+};

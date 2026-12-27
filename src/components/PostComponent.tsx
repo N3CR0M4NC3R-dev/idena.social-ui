@@ -353,13 +353,21 @@ function PostComponent(props: PostComponentProps) {
         forceUpdate();
     };
 
-    const localSubmitPostHandler = async (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string) => {
+    // composerPostId: the post, or the reply whose comments it's for, that the composer is under.
+    const localSubmitPostHandler = async (e: MouseEventLocal, composerPostId: string, replyToPostId?: string, channelId?: string) => {
         e.stopPropagation();
 
-        const onSend = () => {
-            const post = postsRef.current[location];
-            if (post) {
-                setDiscussReplyToPostIdHandler(post);
+        const location = `${uniqueKey}-${composerPostId}`;
+
+        // The comment quoted is no longer, unless the comment isn't sent. By then, its text box may not be on the page.
+        const onSend = async (sent: Promise<boolean>) => {
+            const { discussReplyToPostId } = getPostDomSettings(composerPostId);
+            if (!discussReplyToPostId) return;
+
+            setPostDomSettings(composerPostId, { discussReplyToPostId: undefined }, true);
+
+            if (!await sent && !getPostDomSettings(composerPostId).discussReplyToPostId) {
+                setPostDomSettings(composerPostId, { discussReplyToPostId }, true);
             }
         };
 
@@ -368,8 +376,7 @@ function PostComponent(props: PostComponentProps) {
             return;
         }
 
-        submitPostHandler(location, replyToPostId, channelId);
-        onSend();
+        onSend(submitPostHandler(location, replyToPostId, channelId));
     };
 
     const localSubmitLikeHandler = async (e: MouseEventLocal, location: string, likedPostId: string) => {
@@ -557,7 +564,7 @@ function PostComponent(props: PostComponentProps) {
                                     onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${post.postId}`, 'post')}
                                     onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${post.postId}`)}
                                     submitText={storingFiles?.attachmentId === `post-${uniqueKey}-${post.postId}` ? getStoringText(storingFiles) : submittingPost === `${uniqueKey}-${post.postId}` ? '...' : 'Reply'}
-                                    onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${post.postId}`, post.postId)}
+                                    onSubmit={(e) => localSubmitPostHandler(e, post.postId, post.postId)}
                                     submitDisabled={inputPostDisabled || submitting}
                                 />
                             </div>
@@ -762,7 +769,7 @@ function PostComponent(props: PostComponentProps) {
                                                                 onAddImage={(e) => handleOpenAddMediaModal(e, `${uniqueKey}-${replyPost.postId}`, 'post')}
                                                                 onRemoveImage={(e) => removeMediaHandler(e, `${uniqueKey}-${replyPost.postId}`)}
                                                                 submitText={storingFiles?.attachmentId === `post-${uniqueKey}-${replyPost.postId}` ? getStoringText(storingFiles) : submittingPost === `${uniqueKey}-${replyPost.postId}` ? '...' : 'Reply'}
-                                                                onSubmit={(e) => localSubmitPostHandler(e, `${uniqueKey}-${replyPost.postId}`, discussReplyToPostId, discussParentId)}
+                                                                onSubmit={(e) => localSubmitPostHandler(e, replyPost.postId, discussReplyToPostId, discussParentId)}
                                                                 submitDisabled={inputPostDisabled || submitting}
                                                             />
                                                         </div>

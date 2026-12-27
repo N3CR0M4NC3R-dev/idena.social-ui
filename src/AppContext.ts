@@ -55,6 +55,8 @@ export type AppContextValue = {
     tipsRef: RefObject<Record<string, Tip>>,
     postTipsRef: RefObject<Record<string, PostTips>>,
     postMediaAttachmentsRef: RefObject<Record<string, PostMediaAttachment[] | undefined>>,
+    // The text of posts and messages that weren't sent while their text box wasn't on the page, by the box's id.
+    unsentTextsRef: RefObject<Record<string, string>>,
     profileActivityRef: RefObject<Record<string, ProfileActivity>>,
     notificationsRef: RefObject<Map<string, NotificationItem>>,
     unreadNotificationsThisVisitRef: RefObject<Set<string>>,
@@ -77,13 +79,15 @@ export type AppContextValue = {
     submittingLike: string,
     submittingTip: string,
     submittingMessage: string,
-    submitPostHandler: (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
+    // Gives whether it was sent. If not, its text box and media are as they were.
+    submitPostHandler: (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<boolean>,
     // Toggles your like, or opens a window with its cost first.
     submitLikeHandler: (location: string, postId: string) => Promise<void>,
     // tipAmount: in iDNA, as typed. Opens a window with its cost first, or sends it; onSend runs once it's sent.
     submitSendTipHandler: (location: string, tipToPostId: string, tipAmount: string, onSend: () => void) => Promise<void>,
     submitDeletePostHandler: (postId: string) => Promise<void>,
-    submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<void>,
+    // Gives whether it was sent. If not, its text box and media are as they were.
+    submitMessageHandler: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => Promise<boolean>,
     submitMessageLikeHandler: (emoji: string, location: string, recipients: string[], kind: MessageKind, replyToMessageId: string) => Promise<void>,
     retryPostMediaHandler: (postId: string) => Promise<boolean>,
     // Likes as posts (getLikePost), newest first.
@@ -98,10 +102,11 @@ export type AppContextValue = {
     handleOpenTipsModal: (e: MouseEventLocal, txHashes: string[]) => void,
     handleOpenAddMediaModal: (e: MouseEventLocal, location: string, source: string) => void,
     // Whether what you send shows its cost in a window first. For posts and messages, it's one of the two below, whose
-    // onSend runs once you send it from there and not when you close it. Likes and tips open theirs by themselves.
+    // onSend runs once you send it from there and not when you close it, and is given whether it was sent, once that's
+    // known. Likes and tips open theirs by themselves.
     showsCost: boolean,
-    handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string, onSend?: () => void) => void,
-    handleOpenRpcSendMessageModal: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: () => void) => void,
+    handleOpenRpcMakePostModal: (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string, onSend?: (sent: Promise<boolean>) => void) => void,
+    handleOpenRpcSendMessageModal: (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: (sent: Promise<boolean>) => void) => void,
     handleExpandImageModal: (e: MouseEventLocal, items: MediaItem[], index: number) => void,
     handleOpenLongVideoHostingModal: (e: MouseEventLocal, modal: 'longVideoStore' | 'longVideoKeepCopy', video: LongVideoHosting) => void,
     handleSubmitPubkeyModal: (e: MouseEventLocal, address: string) => void,

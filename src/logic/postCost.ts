@@ -51,10 +51,10 @@ const rpcResult = async (rpcClient: RpcClient, method: string, params: unknown[]
 // The fees of storing every piece of a long video, piece 1 last. Pieces of one size cost the same, so each size is
 // estimated once.
 export const estimateLongVideoStoreFees = async (rpcClient: RpcClient, from: string, longVideo: PreparedLongVideo) => {
-    const { cut, details, stored } = longVideo;
+    const { cut, details, stored, firstCid } = longVideo;
     const firstPiece = buildFirstPiece(cut.head, buildLongVideoList(cut, details, cut.rest.map(() => PLACEHOLDER_CID)));
     // Pieces stored by an earlier attempt that stopped partway aren't stored again.
-    const sizes = [...cut.rest.slice(stored.length).map((piece) => piece.length), firstPiece.length];
+    const sizes = [...cut.rest.slice(stored.length).map((piece) => piece.length), ...(firstCid ? [] : [firstPiece.length])];
     const feeBySize = new Map<number, Decimal>();
 
     for (const size of new Set(sizes)) {

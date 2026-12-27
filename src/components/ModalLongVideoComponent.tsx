@@ -12,6 +12,8 @@ type ModalLongVideoComponentProps = {
     file: File,
     rpcClient: RpcClient,
     postersAddress: string,
+    // Logged in with your own node.
+    canKeepOnNode: boolean,
     onPrepared: (attachmentId: string, attachment: PostMediaAttachment) => void,
     closeModal: () => void,
 };
@@ -47,6 +49,7 @@ const HOSTING_OPTIONS = [
 ];
 
 // Picking a video of more than 900 KB: it's posted in pieces (longVideo.ts), encoded again at a chosen quality first.
+// Where they're kept is only asked logged in with your own node: with a private key, there's no node to keep them on.
 // Closing the modal stops the conversion.
 function ModalLongVideoComponent(props: ModalLongVideoComponentProps) {
 
@@ -55,6 +58,7 @@ function ModalLongVideoComponent(props: ModalLongVideoComponentProps) {
         file,
         rpcClient,
         postersAddress,
+        canKeepOnNode,
         onPrepared,
         closeModal,
     } = props;
@@ -144,8 +148,8 @@ function ModalLongVideoComponent(props: ModalLongVideoComponentProps) {
                 {details && 'error' in details && <p className="mt-1 text-danger">{details.error}</p>}
                 {readDetails && <>
                     <p className="mt-1 text-ink-muted">{`${formatDuration(readDetails.duration)} · ${readDetails.width}×${readDetails.height} · ${formatMegabytes(readDetails.fileSize)}`}</p>
-                    <p className="mt-3 text-[13px] text-ink-muted">Videos over 900 KB are posted on IPFS in pieces of up to 900 KB. idena.social plays the whole video; other apps show its first seconds.</p>
-                    <fieldset className="mt-3 rounded-2xl border border-line px-4 py-2" disabled={preparing}>
+                    <p className="mt-3 text-[13px] text-ink-muted">{`Videos over 900 KB are posted on IPFS in pieces of up to 900 KB. ${canKeepOnNode ? '' : 'Each piece is stored with a paid transaction, and nodes across the network keep a copy. '}idena.social plays the whole video; other apps show its first seconds.`}</p>
+                    {canKeepOnNode && <fieldset className="mt-3 rounded-2xl border border-line px-4 py-2" disabled={preparing}>
                         <legend className="sr-only">Where it's kept</legend>
                         {HOSTING_OPTIONS.map((option) => (
                             <div key={option.id} className="flex items-start gap-3 py-2">
@@ -159,7 +163,7 @@ function ModalLongVideoComponent(props: ModalLongVideoComponentProps) {
                                 </label>
                             </div>
                         ))}
-                    </fieldset>
+                    </fieldset>}
                     <fieldset className="mt-3 rounded-2xl border border-line px-4 py-2" disabled={preparing}>
                         <legend className="sr-only">Quality</legend>
                         {qualities.map((quality) => {

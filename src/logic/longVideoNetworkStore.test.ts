@@ -14,8 +14,8 @@ import {
     type StorePiece,
 } from './longVideoNetworkStore';
 import { forgetSentNonces } from './signedTx';
-import { cidToBytes } from './storeFile';
-import { estimateStoreSeconds } from './storePacing';
+import { cidToBytes, forgetUnsureStores } from './storeFile';
+import { estimateStoreSeconds, type UnminedPiece } from './storePacing';
 
 const privateKey = `0x${'11'.repeat(32)}`;
 const from = privateKeyToAddress(privateKey);
@@ -66,6 +66,7 @@ const bytesFor = (piece: LongVideoPiece) => new Uint8Array(piece.size);
 beforeEach(() => {
     resetNetworkStoreJobs();
     forgetSentNonces();
+    forgetUnsureStores();
     vi.useRealTimers();
 });
 
@@ -181,7 +182,9 @@ describe('storePieces', () => {
             },
             waitForRoom: async () => {
                 events.push('wait');
+                return undefined;
             },
+            waitForMined: async () => undefined,
             onProgress: (done) => progress.push(done),
             stopped: () => false,
             ...overrides,
@@ -250,6 +253,26 @@ describe('storePieces', () => {
         expect(await run({ waitForRoom: async () => { throw new Error('gone'); } }).promise).toEqual({ done: 0, error: 'The node stopped answering' });
     });
 
+    it('stops at a piece whose transaction was dropped, found before sending the next one or at the end', async () => {
+        let waits = 0;
+        const early = run({ waitForRoom: async () => ++waits === 3 ? 1 : undefined });
+
+        expect(await early.promise).toEqual({ done: 1, error: "Piece 2's transaction was dropped before it was in a block" });
+        expect(early.events.filter((event) => event.startsWith('store'))).toEqual(['store 1', 'store 2']);
+
+        expect(await run({ waitForMined: async () => 3 }).promise).toEqual({ done: 3, error: "Piece 4's transaction was dropped before it was in a block" });
+    });
+
+    it('keeps the transactions this browser signed, to follow them, and says when the last ones could not be seen in a block', async () => {
+        const unmined: UnminedPiece[] = [];
+        const storePiece: StorePiece = async (piece) => ({ txHash: `0x${piece.cid.slice(-1)}` });
+
+        const { promise } = run({ unmined, storePiece, waitForMined: async () => { throw new Error('gone'); } });
+
+        expect(await promise).toEqual({ done: 4, error: 'The node stopped answering before the last ones were in a block' });
+        expect(unmined).toEqual([0, 1, 2, 3].map((index) => ({ index, txHash: `0x${index + 1}` })));
+    });
+
     it('stops before paying for the next piece once stopped', async () => {
         let stop = false;
 
@@ -316,6 +339,69 @@ describe('runNetworkStore', () => {
 
         expect(getNetworkStoreJob(firstCid)?.state).toBe('stored');
         expect(stored).toEqual([cid(1), cid(2), cid(3), cid(4)]);
+    });
+
+    it('with a key: isn\'t stored until every piece is in a block, and only looks again after losing the node there', async () => {
+        let mined = false;
+        let down = false;
+        const { rpcClient, calls } = fakeNode({
+            bcn_transaction: ([ hash ]) => down && hash === '0x4' ? { error: new Error('down') } : { result: { blockHash: mined || hash !== '0x4' ? '0xb1' : '0x00' } },
+        });
+        let sent = 0;
+        const storePiece: StorePiece = async () => {
+            down = ++sent === 4;
+            return { txHash: `0x${sent}` };
+        };
+
+        await runNetworkStore({ firstCid, pieces, rpcClient, address: from, storePiece, fetchPiece, wait });
+
+        expect(getNetworkStoreJob(firstCid)).toMatchObject({ state: 'failed', done: 4, total: 4 });
+
+        down = false;
+        const states: (string | undefined)[] = [];
+        await runNetworkStore({ firstCid, pieces, rpcClient, address: from, storePiece, fetchPiece, wait: async () => {
+            states.push(getNetworkStoreJob(firstCid)?.state);
+            mined = true;
+        } });
+
+        expect(states).toEqual(['storing']);
+        expect(getNetworkStoreJob(firstCid)).toMatchObject({ state: 'stored', done: 4 });
+        expect(sent).toBe(4);
+        expect(calls.some((call) => call.method === 'bcn_transaction')).toBe(true);
+    });
+
+    it('with a key: looks for a piece whose answer was lost before going on, and doesn\'t pay for it twice', async () => {
+        vi.useFakeTimers();
+        // With digits base32 has: these are signed.
+        const signedPieces = [2, 3, 4, 5].map((n) => ({ cid: cid(n), size: 1000 * n }));
+        const chain = { down: false, sent: [] as string[] };
+        const offline = { error: new Error('Failed to fetch') };
+        const { rpcClient } = fakeNode({
+            dna_getBalance: () => ({ result: { balance: '1000', nonce: 7 + chain.sent.length, mempoolNonce: 7 + chain.sent.length } }),
+            // The second one arrives, and the connection drops right after.
+            bcn_sendRawTx: ([ hex ]) => {
+                if (chain.down) return offline;
+                chain.sent.push(`0x${decodeStoreTx(hex as string).tx.hash}`);
+                chain.down = chain.sent.length === 2;
+                return chain.down ? offline : { result: chain.sent.at(-1) };
+            },
+            bcn_transaction: ([ hash ]) => chain.down ? offline : { result: chain.sent.includes(hash as string) ? { blockHash: '0xb1' } : null },
+        });
+        const run = async () => {
+            const storePiece = getStorePiece(rpcClient, from, { loginMethod: 'key', unlockKey })!;
+            const ended = runNetworkStore({ firstCid: cid(2), pieces: signedPieces, rpcClient, address: from, storePiece, fetchPiece: async (pieceCid) => bytesFor(signedPieces.find((piece) => piece.cid === pieceCid)!), wait });
+            await vi.runAllTimersAsync();
+            await ended;
+
+            return getNetworkStoreJob(cid(2));
+        };
+
+        expect(await run()).toEqual({ state: 'failed', done: 1, total: 4, error: 'Piece 2 may have been paid for: the node did not answer. Storing the rest looks for it first' });
+
+        chain.down = false;
+
+        expect(await run()).toMatchObject({ state: 'stored', done: 4 });
+        expect(chain.sent).toHaveLength(4);
     });
 
     it("doesn't start twice", async () => {

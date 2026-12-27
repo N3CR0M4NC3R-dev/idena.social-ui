@@ -70,6 +70,8 @@ function ModalLongVideoStoreComponent(props: ModalLongVideoStoreComponentProps) 
         };
     }, [needsQuote, done]);
 
+    // Every piece was sent, but the last ones weren't seen in a block: going on only looks for them again.
+    const allSent = done === total;
     const estimating = estimate?.startAt !== done;
     const quote = estimating ? undefined : estimate?.quote;
     const insufficient = !!quote && quote.balance.lt(quote.most);
@@ -118,10 +120,10 @@ function ModalLongVideoStoreComponent(props: ModalLongVideoStoreComponentProps) 
         }
 
         return box(<>
-            {job && <p className="mb-2">{`${done} of ${countPieces(total)} stored. ${job.error ? `${job.error}.` : 'Stopped.'}`}</p>}
+            {job && <p className="mb-2">{`${done} of ${countPieces(total)} ${allSent ? 'sent' : 'stored'}. ${job.error ? `${job.error}.` : 'Stopped.'}`}</p>}
             {estimating && <p className="text-ink-muted">Working out the cost…</p>}
             {!estimating && estimate?.error && <p className="text-danger">{`The cost could not be worked out: ${estimate.error}`}</p>}
-            {quote && <>
+            {quote && !allSent && <>
                 {costRow(`Storing ${job ? 'the other ' : ''}${countPieces(quote.pieces)}`, `about ${formatFee(quote.total)} iDNA`, 'font-bold')}
                 {costRow('Time', `about ${formatStoreTime(quote.seconds)}`)}
                 {costRow('Balance', `${formatBalance(quote.balance)} iDNA`, 'mt-2 border-t border-line pt-2 text-ink-muted')}
@@ -144,7 +146,7 @@ function ModalLongVideoStoreComponent(props: ModalLongVideoStoreComponentProps) 
                     <button type="button" className="btn-outline h-9 px-4 text-[15px]" onClick={closeModal}>Close</button>
                     {job?.state === 'storing' && <button type="button" className="btn-outline h-9 px-4 text-[15px]" disabled={job.stopRequested} onClick={() => stopNetworkStore(firstCid)}>{job.stopRequested ? 'Stopping…' : 'Stop'}</button>}
                     {loginMethod === 'none' && <button type="button" className="btn-primary h-9 px-4 text-[15px]" onClick={openLogin}>Log in</button>}
-                    {needsQuote && <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={!quote || insufficient} onClick={storeHandler}>{job ? 'Store the rest' : 'Store'}</button>}
+                    {needsQuote && <button type="button" className="btn-primary h-9 px-4 text-[15px]" disabled={!quote || insufficient} onClick={storeHandler}>{allSent ? 'Check again' : job ? 'Store the rest' : 'Store'}</button>}
                 </div>
             </div>
         </div>

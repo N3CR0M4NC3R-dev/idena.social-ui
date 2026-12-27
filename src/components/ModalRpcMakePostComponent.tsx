@@ -6,7 +6,7 @@ import type { PostCost } from '../logic/postCost';
 import { useSendCost } from '../logic/useSendCost';
 
 type ModalRpcMakePostComponentProps = {
-    modalRpcMakePostRef: React.RefObject<{ location: string; replyToPostId?: string; channelId?: string; onSend?: () => void; }>,
+    modalRpcMakePostRef: React.RefObject<{ location: string; replyToPostId?: string; channelId?: string; onSend?: (sent: Promise<boolean>) => void; }>,
     // Otherwise, everything goes in the transaction.
     canStoreOnIpfs: boolean,
     // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
@@ -18,7 +18,7 @@ type ModalRpcMakePostComponentProps = {
     // video's pieces go was chosen in ModalLongVideoComponent.
     hasMediaToStore: boolean,
     estimatePostCostHandler: (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => Promise<PostCost>,
-    submitPostHandler: (location: string, replyToPostId?: string | undefined, channelId?: string | undefined, storeTextIpfs?: boolean | undefined, storeMediaIpfs?: boolean | undefined) => Promise<void>,
+    submitPostHandler: (location: string, replyToPostId?: string | undefined, channelId?: string | undefined, storeTextIpfs?: boolean | undefined, storeMediaIpfs?: boolean | undefined) => Promise<boolean>,
     postersAddress: string,
     closeModal: () => void,
 };
@@ -47,8 +47,8 @@ function ModalRpcMakePostComponent(props: ModalRpcMakePostComponentProps) {
 
     const localSubmitPostHandler = () => {
         const { location, replyToPostId, channelId, onSend } = modalRpcMakePostRef.current;
-        submitPostHandler(location, replyToPostId, channelId, storeTextIpfs, storeMediaIpfs);
-        onSend?.();
+        const sent = submitPostHandler(location, replyToPostId, channelId, storeTextIpfs, storeMediaIpfs);
+        onSend?.(sent);
         closeModal();
     };
 

@@ -9,11 +9,12 @@ import { cachePoster, completePoster, isPosterMissingOrStale, noteIncompletePost
 import { cachePost } from "./postsStore";
 import { cacheAnyMessage } from "./messagesStore";
 import { isAddressBanned } from "./moderation";
-import { getFallbackMaxFee, getMaxFeeFromReceipt, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
+import { getFallbackMaxFee, getMaxFeeFromReceipt, sendNodeCall, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
 import { readRawTxPayload, readRpcTxPayload, tipToBaseUnits, type PayloadExpectation } from "./contract";
 import { decrypt, encrypt } from "./ecies";
 import { encodePrivateMessage, encodePublicMessage, type MessageBody, type MessageKind } from "./messageFormat";
 import { ERROR_LOADING_MEDIA_FILE_NAME, getAvMediaType, getMediaKind, sniffMediaFormat, splitPostMedia, withoutMediaDetails } from "./media";
+import { findUnsentFile, keepUnsentFile, type UnsentFile } from "./unsentFiles";
 
 export const supportedImageTypes = ['image/apng', 'image/avif', 'image/gif', 'image/jpeg', 'image/png', 'image/svg+xml', 'image/webp'];
 const supportedVideoAndSoundTypes = ['video/mp4', 'video/webm', 'audio/mpeg', 'audio/mp4', 'audio/x-m4a', 'audio/ogg', 'audio/webm'];
@@ -1116,7 +1117,8 @@ export const estimateContractCall = async (rpcClient: RpcClient, params: { from:
 
 // Sends a contract call: signed by your node (logged in with your node), or by this browser with the key you logged in
 // with, sent through the node, or opened in the Idena Web App for you to sign (logged in with your address). An error is
-// why it wasn't sent: the node's dry run refused it, or the node did, or the Web App's tab was blocked.
+// why it wasn't sent: the node's dry run refused it, or the node did, or the Web App's tab was blocked. With maybeSent,
+// it may have been: the node's answer was lost, and what became of the call couldn't be found out.
 export const makeCallTransaction = async (
     from: string,
     to: string,
@@ -1137,22 +1139,7 @@ export const makeCallTransaction = async (
             return { error: error instanceof Error ? error.message : String(error) };
         }
 
-        const { result, error } = await rpcClient('contract_call', [
-            {
-                from,
-                contract: to,
-                method,
-                amount,
-                args,
-                maxFee: maxFee.toFixed(),
-            }
-        ]);
-
-        if (error || typeof result !== 'string') {
-            return { error: (error?.message as string | undefined) || 'The node refused the transaction.' };
-        }
-
-        return { txHash: result };
+        return sendNodeCall(rpcClient, { from, contract: to, method, amount, args, maxFee: maxFee.toFixed() });
     }
 
     // Used only when the node's dry run of the signed call fails, and always for the Web App, which signs it as it is:
@@ -1418,31 +1405,44 @@ type MessageBodyInput = {
     storeText: boolean,
     storeMedia: boolean,
     store: StoreFile,
+    // What an earlier attempt to send it stored, which isn't stored again, or tried to. This attempt's are added to it.
+    unsentFiles?: UnsentFile[],
 };
 
 // A message's body from its composer. Its text and media are in it, or stored on IPFS first, encrypted there unless the
 // message is public. undefined when one couldn't be stored.
-export const buildMessageBody = async ({ text, media, kind, replyToMessageId, storeText, storeMedia, store }: MessageBodyInput): Promise<MessageBody | undefined> => {
-    const storeFile = async (bytes: Uint8Array<ArrayBuffer>) => {
-        if (kind === 'public') {
-            return { url: await store(bytes), password: undefined };
-        }
+export const buildMessageBody = async ({ text, media, kind, replyToMessageId, storeText, storeMedia, store, unsentFiles = [] }: MessageBodyInput): Promise<MessageBody | undefined> => {
+    const encrypted = kind !== 'public';
 
+    const encryptFile = async (bytes: Uint8Array<ArrayBuffer>) => {
         const rawSecretKey = crypto.getRandomValues(new Uint8Array(32));
 
         // @ts-ignore: Uint8Array.toBase64 not recognized yet
-        return { url: await store(await encryptAESGCM(bytes, rawSecretKey)), password: rawSecretKey.toBase64() as string };
+        return { password: rawSecretKey.toBase64() as string, encryptedBytes: await encryptAESGCM(bytes, rawSecretKey) };
+    };
+
+    const storeFile = async (source: string | File, bytes: Uint8Array<ArrayBuffer>) => {
+        const earlier = findUnsentFile(unsentFiles, source, encrypted);
+
+        if (earlier?.ipfsUrl) return { ipfsUrl: earlier.ipfsUrl, password: earlier.password };
+
+        const { password, encryptedBytes }: Partial<UnsentFile> = earlier ?? (encrypted ? await encryptFile(bytes) : {});
+        const ipfsUrl = await store(encryptedBytes ?? bytes);
+
+        keepUnsentFile(unsentFiles, ipfsUrl ? { source, ipfsUrl, password } : { source, password, encryptedBytes });
+
+        return ipfsUrl ? { ipfsUrl, password } : undefined;
     };
 
     const body: MessageBody = { text, replyToMessageId };
 
     if (storeText && text) {
-        const { url, password } = await storeFile(new Uint8Array(str2bytes(text)));
+        const file = await storeFile(text, new Uint8Array(str2bytes(text)));
 
-        if (!url) return;
+        if (!file) return;
 
-        body.text = url;
-        body.textPassword = password;
+        body.text = file.ipfsUrl;
+        body.textPassword = file.password;
     }
 
     if (media) {
@@ -1451,12 +1451,12 @@ export const buildMessageBody = async ({ text, media, kind, replyToMessageId, st
         if (media.ipfsUrl) {
             body.media = media.ipfsUrl;
         } else if (storeMedia) {
-            const { url, password } = await storeFile(new Uint8Array(await media.file.arrayBuffer()));
+            const file = await storeFile(media.file, new Uint8Array(await media.file.arrayBuffer()));
 
-            if (!url) return;
+            if (!file) return;
 
-            body.media = url;
-            body.mediaPassword = password;
+            body.media = file.ipfsUrl;
+            body.mediaPassword = file.password;
         } else {
             body.media = getBase64FromDataUrl(await fileToDataUrl(media.file)).base64Media;
         }

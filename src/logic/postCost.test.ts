@@ -87,6 +87,7 @@ describe('estimatePostCost', () => {
         cut: { head: new Uint8Array(100), rest: [new Uint8Array(900_000), new Uint8Array(5000)] },
         details: { codecs: 'avc1.64001e, mp4a.40.2', duration: 60, index: [[0, 0]] },
         stored: [],
+        unmined: [],
         hostedByPoster,
     });
     const videoAttachment = (hostedByPoster: boolean) => {
@@ -115,6 +116,21 @@ describe('estimatePostCost', () => {
             storeMedia: false, replyToPostId: null, channelId: null,
         });
         expect(without.most.toString()).toBe('0.0054');
+    });
+
+    it('leaves out the pieces an earlier attempt stored', async () => {
+        const estimate = async (done: Partial<PreparedLongVideo>) => {
+            const prepared = { ...longVideo(false), ...done };
+            const { storeFees } = await estimatePostCost(fakeNode().rpcClient, {
+                signer: rpc, from, contract, method: 'makePost', text: 'hello', tags: [], storeText: false,
+                attachments: [{ file: prepared.file, longVideo: prepared }],
+                storeMedia: true, replyToPostId: null, channelId: null,
+            });
+            return storeFees.length;
+        };
+
+        expect(await estimate({ stored: [PLACEHOLDER_CID] })).toBe(2);
+        expect(await estimate({ stored: [PLACEHOLDER_CID, PLACEHOLDER_CID], firstCid: PLACEHOLDER_CID })).toBe(0);
     });
 
     it('estimates no store for a long video kept on the poster\'s node, even without storing media on IPFS', async () => {
@@ -293,7 +309,8 @@ describe('estimateSendCost', () => {
         const calls: { method: string, params: Record<string, unknown>[] }[] = [];
         const answers: Record<string, unknown> = {
             contract_estimateCall: { result: { success: true, txFee: '0.0002', gasCost: '0.0003' } },
-            dna_getBalance: { result: { balance: '11' } },
+            dna_getBalance: { result: { balance: '11', mempoolNonce: 3 } },
+            dna_epoch: { result: { epoch: 243 } },
             contract_call: { result: '0xhash' },
         };
         const rpcClient = (async (method: string, params: Record<string, unknown>[]) => {
@@ -301,7 +318,7 @@ describe('estimateSendCost', () => {
             return answers[method];
         }) as unknown as RpcClient;
         // The contract calls the node was given, without the max fee, which only sending has.
-        const contractCalls = () => calls.filter((call) => call.method !== 'dna_getBalance').map(({ method, params: [params] }) => ({ method, params: { ...params, maxFee: undefined } }));
+        const contractCalls = () => calls.filter((call) => call.method.startsWith('contract_')).map(({ method, params: [params] }) => ({ method, params: { ...params, maxFee: undefined } }));
 
         return { rpcClient, contractCalls };
     };
@@ -430,9 +447,9 @@ describe('estimateContractCall', () => {
 describe('makeCallTransaction with RPC', () => {
     const { txAmount, args, payload } = getMakePostTransactionPayload('makePost', 'hello', null, null, [], []);
     const send = (estimate: unknown, sent: unknown = { result: '0xhash' }) => {
-        const calls: { method: string, params: Record<string, unknown>[] }[] = [];
-        const rpcClient = (async (method: string, params: Record<string, unknown>[]) => {
-            calls.push({ method, params });
+        const calls: { method: string, params: Record<string, unknown>[], skipStateUpdate?: boolean }[] = [];
+        const rpcClient = (async (method: string, params: Record<string, unknown>[], skipStateUpdate?: boolean) => {
+            calls.push({ method, params, skipStateUpdate });
             return method === 'contract_estimateCall' ? estimate : sent;
         }) as unknown as RpcClient;
         return { calls, result: makeCallTransaction('0x1111111111111111111111111111111111111111', '0x2222222222222222222222222222222222222222', 'makePost', { loginMethod: 'rpc' }, rpcClient, txAmount, args, payload) };
@@ -453,10 +470,26 @@ describe('makeCallTransaction with RPC', () => {
         expect(calls.map((call) => call.method)).toEqual(['contract_estimateCall']);
     });
 
-    it('says why when the node refuses to send it', async () => {
-        const { result } = send({ result: { success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 } }, { error: { message: 'insufficient funds' } });
+    it.each([
+        ['the node', { message: 'insufficient funds' }, 'insufficient funds'],
+        ['what stands before the node', new Error('Response status: 403'), 'Response status: 403'],
+    ])('says why when %s refuses to send it', async (_, refusal, error) => {
+        const { result } = send({ result: { success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 } }, { error: refusal });
 
-        expect(await result).toEqual({ error: 'insufficient funds' });
+        expect(await result).toEqual({ error });
+    });
+
+    it.each([
+        ['the connection drops', { error: new Error('Failed to fetch') }],
+        ['a proxy gives up', { error: new Error('Response status: 504') }],
+        ['it\'s cut short', {}],
+    ])('says it may have been sent when the answer is lost as %s, and doesn\'t send it again', async (_, lost) => {
+        const { calls, result } = send({ result: { success: true, txFee: '0.0002', gasCost: '0.0003', gasUsed: 3000 } }, lost);
+
+        expect(await result).toEqual({ error: expect.stringContaining('may have been sent'), maybeSent: true });
+        expect(calls.map((call) => call.method)).toEqual(['contract_estimateCall', 'contract_call']);
+        // The node doesn't count as unavailable for it, which would lock the composer: what it answers next tells.
+        expect(calls[1].skipStateUpdate).toBe(true);
     });
 });
 

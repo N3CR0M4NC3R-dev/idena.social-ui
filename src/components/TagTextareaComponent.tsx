@@ -20,7 +20,7 @@ type Suggestions = { start: number, query: string, accounts: Suggestion[] };
 // The arrow keys choose one, Enter, Tab or a click writes it, and Escape closes the list. Backspace right after a tag
 // deletes all of it. App reads and clears the box by its id, so its text isn't kept here.
 function TagTextareaComponent(props: TagTextareaComponentProps) {
-    const { postersRef, postersAddress, rpcClientRef, requestPoster } = useAppContext();
+    const { postersRef, postersAddress, rpcClientRef, requestPoster, unsentTextsRef } = useAppContext();
 
     const listId = useId();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -37,6 +37,17 @@ function TagTextareaComponent(props: TagTextareaComponentProps) {
     };
 
     useEffect(() => () => clearTimeout(lookupRef.current?.timer), []);
+
+    // A post or message that wasn't sent while this box wasn't on the page gives its text back.
+    useEffect(() => {
+        const textarea = textareaRef.current!;
+        const unsentText = unsentTextsRef.current[textarea.id];
+
+        if (!unsentText || textarea.value) return;
+
+        textarea.value = unsentText;
+        delete unsentTextsRef.current[textarea.id];
+    }, [props.id, unsentTextsRef]);
 
     // After each key, click or change of the text.
     const updateSuggestions = () => {

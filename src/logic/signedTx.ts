@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { toHexString, Transaction, type ContractArgumentFormatValue, type TransactionTypeValue } from 'idena-sdk-js-lite';
+import { toHexString, Transaction, transactionType, type ContractArgumentFormatValue, type TransactionTypeValue } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
 import { getFeePerGas } from './storePacing';
 import { dnaBase } from './utils';
@@ -69,24 +69,60 @@ export type TxSigner = { loginMethod: 'rpc' } | { loginMethod: 'key', unlockKey:
 // the last block when it was built.
 export type BuiltTx = { from: string, epoch: number, nonce: number, to: string, payload: string, fromHeight: number };
 
-export type SentTx = { error?: string, txHash?: string, built?: BuiltTx };
+// A transaction signed by this browser that may have been sent. maxCost: what it takes at most, in iDNA.
+export type UnsureTx = { from: string, epoch: number, nonce: number, hash: string, maxCost: Decimal };
+
+// maybeSent: the node's answer was lost, and it couldn't be found out whether the transaction arrived. There's an error too.
+// unsure: that transaction, when it stores a file, for findUnsureTx.
+export type SentTx = { error?: string, txHash?: string, built?: BuiltTx, maybeSent?: boolean, unsure?: UnsureTx };
 
 export type TxFields = { type: TransactionTypeValue, to: string, amount: Decimal, payload: Uint8Array };
 
 const NODE_NO_ANSWER = 'The node did not answer. Please try again.';
+const NODE_REFUSED = 'The node refused the transaction.';
+const MAYBE_SENT = 'The node did not answer, so it may have been sent. Check in a minute or two, before sending it again.';
 const KEY_LOCKED = 'Your key could not be unlocked. Please log in again.';
 
-// How long a nonce this browser sent is remembered: a node behind a load balancer can answer from a mempool that
-// hasn't seen it yet, which would hand the next transaction the same nonce.
+// How long a nonce this browser sent is remembered without asking the node about it. Several nodes answer as the public
+// one, some of them seconds behind (seen on mainnet, 2026-12-27): their mempool nonce can leave out transactions still
+// pending, which would hand the next transaction the same nonce.
 const SENT_NONCE_MEMORY_MS = 60_000;
-// maxCosts: what each transaction sent since then takes at most, by nonce, in iDNA.
-const sentNonces = new Map<string, { epoch: number, nonce: number, at: number, maxCosts: Map<number, Decimal> }>();
+// The transactions sent from an address in an epoch, by nonce: their hash, and what each takes at most, in iDNA.
+// minedNonce: the last one known to be in a block (confirmSentTx).
+type SentTxs = { epoch: number, nonce: number, minedNonce: number, at: number, txs: Map<number, { hash: string, maxCost: Decimal }> };
+const sentNonces = new Map<string, SentTxs>();
+
+// Up to which nonce the transactions sent, past the last one mined, still hold theirs: all of them for a minute, then as
+// long as the node knows them. A long video's pieces can stay pending for longer than that (storePacing.ts), while one
+// the node dropped would leave every later transaction waiting for its nonce. undefined when the node doesn't answer.
+const getHeldNonce = async (rpcClient: RpcClient, sent: SentTxs, minedNonce: number) => {
+    if (Date.now() - sent.at < SENT_NONCE_MEMORY_MS) return sent.nonce;
+
+    let held = 0;
+
+    for (const nonce of [...sent.txs.keys()].filter((nonce) => nonce > minedNonce).sort((a, b) => a - b)) {
+        const { result, error } = await rpcClient('bcn_transaction', [sent.txs.get(nonce)!.hash], true);
+
+        if (error && !isNodeError(error)) return undefined;
+        if (!result) break;
+
+        held = nonce;
+    }
+
+    return held;
+};
+
+// A balance older than what's known to be mined came from a node that lags: it's asked for again, for about 15 seconds.
+const STALE_TRIES = 8;
+const STALE_WAIT_MS = 2000;
+
+type NextNonce = { nonce: number, epoch: number, balance?: Decimal, pendingCost: Decimal };
 
 // The nonce and epoch for the next transaction from `address`: one past the node's mempool, or past the last one this
 // browser sent, whichever is higher. Nonces restart every epoch. Also its confirmed balance, in iDNA, which is what the
 // node checks a transaction's amount and max fee against, and how much of it transactions this browser sent, not mined
 // yet, may still take (pendingCost). undefined when the node doesn't answer.
-export const getNextNonce = async (rpcClient: RpcClient, address: string) => {
+export const getNextNonce = async (rpcClient: RpcClient, address: string, tries = 1): Promise<NextNonce | undefined> => {
     const [ { result: balance }, { result: epochResult } ] = await Promise.all([
         rpcClient('dna_getBalance', [address]),
         rpcClient('dna_epoch', []),
@@ -97,17 +133,52 @@ export const getNextNonce = async (rpcClient: RpcClient, address: string) => {
     }
 
     const epoch = epochResult.epoch as number;
+    const minedNonce: number = balance.nonce ?? 0;
     const sent = sentNonces.get(address.toLowerCase());
-    const sentRecently = !!sent && sent.epoch === epoch && Date.now() - sent.at < SENT_NONCE_MEMORY_MS;
-    const nonce = Math.max(balance.mempoolNonce + 1, sentRecently ? sent.nonce + 1 : 0);
-    const pendingCost = [...(sentRecently ? sent.maxCosts : [])]
-        .filter(([ sentNonce ]) => sentNonce > (balance.nonce ?? 0))
-        .reduce((sum, [ , maxCost ]) => sum.add(maxCost), new Decimal(0));
+
+    if (sent?.epoch === epoch && minedNonce < sent.minedNonce && tries < STALE_TRIES) {
+        await wait(STALE_WAIT_MS);
+
+        return getNextNonce(rpcClient, address, tries + 1);
+    }
+
+    const heldNonce = sent?.epoch === epoch ? await getHeldNonce(rpcClient, sent, minedNonce) : 0;
+
+    if (heldNonce === undefined) {
+        return undefined;
+    }
+
+    const nonce = Math.max(balance.mempoolNonce, heldNonce) + 1;
+    const pendingCost = [...(sent?.epoch === epoch ? sent.txs : [])]
+        .filter(([ sentNonce ]) => sentNonce > minedNonce && sentNonce <= heldNonce)
+        .reduce((sum, [ , { maxCost } ]) => sum.add(maxCost), new Decimal(0));
 
     return { nonce, epoch, balance: balance.balance === undefined ? undefined : new Decimal(balance.balance), pendingCost };
 };
 
 export const forgetSentNonces = () => sentNonces.clear();
+
+const rememberSentTx = ({ from, epoch, nonce, hash, maxCost }: UnsureTx) => {
+    const sent = sentNonces.get(from);
+    const earlier = [...(sent?.epoch === epoch ? sent.txs : [])].filter(([ sentNonce ]) => sentNonce < nonce);
+
+    sentNonces.set(from, { epoch, nonce, minedNonce: sent?.epoch === epoch ? sent.minedNonce : 0, at: Date.now(), txs: new Map([...earlier, [nonce, { hash, maxCost }]]) });
+};
+
+// Has the node asked about the transactions sent before the next one takes a nonce, even within the minute: one of them
+// was dropped, and a nonce after its own would never be mined.
+export const recheckSentNonces = () => sentNonces.forEach((sent) => { sent.at = 0; });
+
+// Remembers that a transaction sent from address was seen in a block, and so every one before it: a balance from a node
+// that lags isn't used for the next one then. It would count them as still pending, and the call after a long video's
+// pieces could be refused.
+export const confirmSentTx = (address: string, hash: string) => {
+    const sent = sentNonces.get(address.toLowerCase());
+
+    sent?.txs.forEach((tx, nonce) => {
+        if (tx.hash === hash) sent.minedNonce = Math.max(sent.minedNonce, nonce);
+    });
+};
 
 // One transaction at a time, so that two sent close together (a like while a post is on its way) don't take the same nonce.
 let sendQueue: Promise<unknown> = Promise.resolve();
@@ -152,57 +223,112 @@ const unlock = async (unlockKey: UnlockKey) => {
     }
 };
 
-// How long after an upload without an answer the node is asked whether the transaction arrived after all.
+// How long after a request without an answer the node is asked whether the transaction arrived after all, and how many
+// times, that far apart, before giving up.
 const LOST_ANSWER_WAIT_MS = 3000;
+const LOST_ANSWER_LOOKS = 3;
 const TX_KNOWN = 'tx with same hash already exists';
+const NONCE_TAKEN = 'invalid nonce';
 
-// Whether a node answered with this error: its own, or a 4xx from what stands before it (a method it blocks, a file it
-// finds too large), 408 aside. Any other failed request may have reached the node, or not.
+// Whether this error is the node's own answer. A failed request gives an Error, whatever its status.
+const isNodeError = (error: unknown) => !!error && !(error instanceof Error);
+
+// Whether a request was refused: by the node, or with a 4xx by what stands before it (a method it blocks, a file it finds
+// too large), 408 aside. Any other failed request may have reached the node, or not. A 4xx only tells about the request
+// it answers, which didn't reach the node: nothing about a transaction sent before it.
 export const isNodeRefusal = (error: unknown) =>
-    !!error && (!(error instanceof Error) || /^Response status: 4(?!08)/.test(error.message));
+    isNodeError(error) || (error instanceof Error && /^Response status: 4(?!08)/.test(error.message));
 
-// Sends a signed storeToIpfs transaction along with its file, which the node adds to its IPFS first. dna_sendToIpfs
-// checks the file against the transaction, and is allowed on restricted nodes that refuse ipfs_add. An answer can get
-// lost, as uploads take a while: the same signed transaction is then looked up, and sent once more if the node doesn't
-// have it. A new one could pay for the file twice; the same one can't, as its nonce is only taken once.
-const sendWithFile = async (rpcClient: RpcClient, { hex, hash }: { hex: string, hash: string }, file: Uint8Array): Promise<{ result?: unknown, error?: unknown }> => {
-    const params = [{ tx: hex, data: toHexString(file) }];
+// A transaction's hash, null when the node doesn't have it, or undefined when that can't be told.
+type LostTx = string | null | undefined;
+
+// Looks for a transaction whose answer was lost until it's found, and gives what the last look found otherwise.
+const lookForLostTx = async (find: () => Promise<LostTx>, looks = LOST_ANSWER_LOOKS) => {
+    let found: LostTx;
+
+    for (let look = 0; look < looks && !found; look++) {
+        await wait(LOST_ANSWER_WAIT_MS);
+        found = await find();
+    }
+
+    return found;
+};
+
+const findTx = async (rpcClient: RpcClient, hash: string, skipStateUpdate: boolean): Promise<LostTx> => {
+    const { result } = await rpcClient('bcn_transaction', [hash], skipStateUpdate);
+
+    return result ? hash : result;
+};
+
+// Finds out later whether a transaction that may have been sent was. If so, its nonce is remembered, as if its answer had
+// come. A node that lags can miss it, so it only counts as not sent (null) after a few looks.
+export const findUnsureTx = async (rpcClient: RpcClient, tx: UnsureTx): Promise<LostTx> => {
+    const find = () => findTx(rpcClient, tx.hash, true);
+    const found = await find() || await lookForLostTx(find);
+    const sent = sentNonces.get(tx.from);
+
+    if (found && sent?.epoch === tx.epoch && sent.nonce > tx.nonce) {
+        sent.txs.set(tx.nonce, { hash: tx.hash, maxCost: tx.maxCost });
+    } else if (found && !(sent && sent.epoch > tx.epoch)) {
+        rememberSentTx(tx);
+    }
+
+    return found;
+};
+
+// Sends a signed transaction. file: a storeToIpfs transaction's, which the node adds to its IPFS first: dna_sendToIpfs
+// checks it against the transaction, and is allowed on restricted nodes that refuse ipfs_add. An answer can get lost: the
+// same signed transaction is then looked up, and sent once more if the node doesn't have it. A new one could be paid for
+// twice; the same one can't, as its nonce is only taken once.
+const sendSigned = async (rpcClient: RpcClient, { hex, hash }: { hex: string, hash: string }, file?: Uint8Array): Promise<SentTx> => {
+    // A lost answer doesn't make the node count as unavailable (skipStateUpdate): what it answers next does. For a file,
+    // none of it does.
+    const send = (resent: boolean) => file
+        ? rpcClient('dna_sendToIpfs', [{ tx: hex, data: toHexString(file) }], true)
+        : rpcClient('bcn_sendRawTx', [hex], !resent);
+
+    const find = () => findTx(rpcClient, hash, !!file);
 
     for (let resent = false; ; resent = true) {
-        const { result, error } = await rpcClient('dna_sendToIpfs', params, true);
+        const { result, error } = await send(resent);
 
-        if (typeof result === 'string') return { result };
+        if (typeof result === 'string') return { txHash: result };
 
-        const answered = isNodeRefusal(error);
+        const refusal = isNodeRefusal(error) ? getErrorMessage(error, NODE_REFUSED) : undefined;
 
-        if (answered && getErrorMessage(error, '').includes(TX_KNOWN)) return { result: hash };
+        if (refusal?.includes(TX_KNOWN)) return { txHash: hash };
         // Refused the first time, nothing was sent. The second time, it may be because the first one was mined since.
-        if (answered && !resent) return { error };
+        if (refusal && !resent) return { error: refusal };
 
-        if (!answered) await wait(LOST_ANSWER_WAIT_MS);
+        const found = await lookForLostTx(find, resent ? LOST_ANSWER_LOOKS : 1);
 
-        const { result: found } = await rpcClient('bcn_transaction', [hash], true);
+        if (found) return { txHash: found };
 
-        if (found) return { result: hash };
-        if (resent) return { error: answered ? error : { message: NODE_NO_ANSWER } };
+        // Several nodes answer as the public one, some of them behind, so one that doesn't have it proves little. One
+        // that refuses it itself, for another reason than its nonce, hasn't taken it, though.
+        if (resent) {
+            return isNodeError(error) && refusal && !refusal.includes(NONCE_TAKEN) && found === null ? { error: refusal } : { error: NODE_NO_ANSWER, maybeSent: true };
+        }
     }
 };
 
 const sendRaw = async (rpcClient: RpcClient, from: string, key: string, fields: TxFields, nonce: number, epoch: number, maxFee: Decimal, file?: Uint8Array): Promise<SentTx> => {
     const signed = signTransaction(key, fields, nonce, epoch, maxFee);
-    const { result, error } = file ? await sendWithFile(rpcClient, signed, file) : await rpcClient('bcn_sendRawTx', [signed.hex]);
+    const { txHash, error, maybeSent } = await sendSigned(rpcClient, signed, file);
+    const tx: UnsureTx = { from: from.toLowerCase(), epoch, nonce, hash: txHash ?? signed.hash, maxCost: fields.amount.add(maxFee) };
 
-    if (error || typeof result !== 'string') {
-        return { error: getErrorMessage(error, 'The node refused the transaction.') };
+    if (txHash) {
+        rememberSentTx(tx);
+
+        return { txHash };
     }
 
-    const address = from.toLowerCase();
-    const sent = sentNonces.get(address);
-    const earlier = [...(sent?.epoch === epoch ? sent.maxCosts : [])].filter(([ sentNonce ]) => sentNonce < nonce);
+    if (!maybeSent) return { error };
 
-    sentNonces.set(address, { epoch, nonce, at: Date.now(), maxCosts: new Map([...earlier, [nonce, fields.amount.add(maxFee)]]) });
-
-    return { txHash: result };
+    // A nonce that may not have been taken isn't remembered: a transaction after it would never be mined. If the node
+    // doesn't count the lost one, the next one takes its nonce, and only one of the two can be mined. If it does, both
+    // can: a file's is looked for before that file is stored again (storeFile.ts).
+    return fields.type === transactionType.CallContractTx ? { error: MAYBE_SENT, maybeSent } : { error, maybeSent, unsure: tx };
 };
 
 // Signs a transaction with the key you logged in with and sends it, with the max fee given. file: the file a storeToIpfs
@@ -356,6 +482,19 @@ export const sendSignedCall = (rpcClient: RpcClient, from: string, unlockKey: Un
 
     return sendRaw(rpcClient, from, key, fields, next.nonce, next.epoch, maxFee);
 });
+
+export type NodeCall = { from: string, contract: string, method: string, amount: number, args: CallContractArg[], maxFee: string };
+
+// Has your own node sign a contract call and send it. The node picks its nonce, so when its answer is lost, the call can't
+// be sent again safely, as a signed one is (sendSigned): it would get another nonce, and could be paid for twice. A lost
+// answer doesn't make the node count as unavailable (skipStateUpdate): what it answers next does.
+export const sendNodeCall = async (rpcClient: RpcClient, call: NodeCall): Promise<SentTx> => {
+    const { result, error } = await rpcClient('contract_call', [call], true);
+
+    if (typeof result === 'string') return { txHash: result };
+
+    return isNodeRefusal(error) ? { error: getErrorMessage(error, NODE_REFUSED) } : { error: MAYBE_SENT, maybeSent: true };
+};
 
 // How long the app waits for a transaction opened in the Idena Web App: it has to be signed in that tab, then mined.
 export const WEB_APP_CONFIRM_TIMEOUT_MS = 10 * 60 * 1000;

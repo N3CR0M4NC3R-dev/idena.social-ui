@@ -5,6 +5,7 @@
 
 import { cutLongVideo, LONG_VIDEO_PIECE_BYTES, MAX_LONG_VIDEO_PIECES, toThumbnailUrl, type LongVideoCut, type LongVideoDetails } from './longVideo';
 import { makeLongVideoThumbnail, setThumbnailUrl } from './longVideoThumbnail';
+import type { UnminedPiece } from './storePacing';
 
 export type LongVideoQualityId = '360p' | '480p' | '720p' | 'original';
 
@@ -29,12 +30,15 @@ const ESTIMATE_OVERHEAD = 1.04;
 export type VideoDetails = { duration: number, width: number, height: number, frameRate: number, hasAudio: boolean, fileSize: number };
 
 // A long video ready to post: the whole video (shown in the composer) and its pieces. stored: the CIDs of the pieces
-// after piece 1 stored so far, so that posting again after a failure doesn't pay for them twice.
+// after piece 1 stored so far, and firstCid: piece 1's, stored last, so that posting again after a failure doesn't pay
+// for them twice. unmined: those whose transaction isn't in a block yet, as far as is known (longVideoPost.ts).
 export type PreparedLongVideo = {
     file: File,
     cut: LongVideoCut,
     details: LongVideoDetails,
     stored: string[],
+    firstCid?: string,
+    unmined: UnminedPiece[],
     // Kept only on the poster's node (added to IPFS for free), rather than stored with storeToIpfs (paid).
     hostedByPoster: boolean,
 };
@@ -182,7 +186,7 @@ export const prepareLongVideo = async (
         const converted = new File([bytes], file.name.replace(/\.[^.]*$/, '') + '.mp4', { type: 'video/mp4' });
         if (thumbnail) setThumbnailUrl(converted, toThumbnailUrl(thumbnail));
 
-        return { file: converted, cut, details: prepared, stored: [] };
+        return { file: converted, cut, details: prepared, stored: [], unmined: [] };
     } catch (error) {
         if (signal.aborted || error instanceof mb.ConversionCanceledError) return { error: 'Canceled.' };
         console.error(error);

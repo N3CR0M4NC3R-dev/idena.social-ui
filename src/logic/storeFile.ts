@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 import { StoreToIpfsAttachment, toHexString, transactionType } from 'idena-sdk-js-lite';
 import { addFileToIpfs, storeCidToIpfs, type RpcClient } from './asyncUtils';
 import { PLACEHOLDER_CID } from './longVideo';
-import { estimateTxFee, isNodeRefusal, sendSignedTx, wait, type TxFields, type TxSigner } from './signedTx';
+import { estimateTxFee, findUnsureTx, isNodeRefusal, sendSignedTx, wait, type SentTx, type TxFields, type TxSigner, type UnlockKey, type UnsureTx } from './signedTx';
 
 // Storing a file on IPFS, paid for with a storeToIpfs transaction, so that about 20% of the network's nodes fetch a copy.
 // Logged in with your own node, the node adds and pins the file (ipfs_add), then signs the transaction
@@ -53,6 +53,39 @@ export const getStoreTxFields = ({ cid, size }: { cid: string, size: number }): 
 export const estimateStoreFee = (rpcClient: RpcClient, from: string, size: number) =>
     estimateTxFee(rpcClient, from, getStoreTxFields({ cid: PLACEHOLDER_CID, size }));
 
+// The storeToIpfs transactions that may have been sent, their answers lost, by sender and CID, until it's known.
+const unsureStores = new Map<string, UnsureTx>();
+
+// For tests.
+export const forgetUnsureStores = () => unsureStores.clear();
+
+// Signs a storeToIpfs transaction with the key you logged in with and sends it, with the file unless the node has it
+// already. One sent before for the same file that may have arrived is looked for first: the file is only paid for again
+// once the node is known not to have it. Throws when the node gives no fee.
+export const sendStoreTx = async (rpcClient: RpcClient, address: string, unlockKey: UnlockKey, { cid, size }: { cid: string, size: number }, file?: Uint8Array): Promise<SentTx> => {
+    const storeKey = `${address.toLowerCase()} ${cid}`;
+    const unsure = unsureStores.get(storeKey);
+
+    if (unsure) {
+        const found = await findUnsureTx(rpcClient, unsure);
+
+        if (found === undefined) return { error: 'The node did not answer.', maybeSent: true, unsure };
+
+        unsureStores.delete(storeKey);
+
+        if (found) return { txHash: found };
+    }
+
+    const fields = getStoreTxFields({ cid, size });
+    const fee = await estimateTxFee(rpcClient, address, fields);
+    // Twice the fee as max fee, as a node does: the gas price may change before the transaction is in a block.
+    const sent = await sendSignedTx(rpcClient, address, unlockKey, fields, fee.mul(2), file);
+
+    if (sent.unsure) unsureStores.set(storeKey, sent.unsure);
+
+    return sent;
+};
+
 const NODE_CHECK_TRIES = 3;
 const NODE_CHECK_WAIT_MS = 2000;
 
@@ -74,7 +107,11 @@ export const canSendFiles = async (rpcClient: RpcClient) => {
 const getStoreError = (reason?: string) =>
     reason?.includes('insufficient funds') ? 'there isn\'t enough iDNA to store it on IPFS' : (reason || 'it could not be stored on IPFS').replace(/\.$/, '');
 
-export type StoredFile = { ipfsUrl: string, error?: undefined } | { ipfsUrl?: undefined, error: string };
+const MAYBE_STORED = 'the node did not answer, so the file may have been stored after all. Trying again looks for it first, so that it isn\'t paid for twice';
+
+// txHash: the transaction's, when this browser signed it. maybeStored: the node's answer was lost, and the file may be
+// stored, and paid for. Storing it again finds out (sendStoreTx).
+export type StoredFile = { ipfsUrl: string, txHash?: string, error?: undefined, maybeStored?: undefined } | { ipfsUrl?: undefined, txHash?: undefined, error: string, maybeStored?: boolean };
 
 // Stores a file and pays for it. Gives its IPFS url, or why it wasn't stored, to be shown after "wasn't sent: ".
 export const storeFile = async (rpcClient: RpcClient, bytes: Uint8Array, address: string, signer: TxSigner): Promise<StoredFile> => {
@@ -99,12 +136,11 @@ export const storeFile = async (rpcClient: RpcClient, bytes: Uint8Array, address
     if (typeof cid !== 'string' || !cid) return { error: 'the node did not answer' };
 
     try {
-        const fields = getStoreTxFields({ cid, size: bytes.length });
-        const fee = await estimateTxFee(rpcClient, address, fields);
-        // Twice the fee as max fee, as a node does: the gas price may change before the transaction is in a block.
-        const { error } = await sendSignedTx(rpcClient, address, signer.unlockKey, fields, fee.mul(2), bytes);
+        const { error, txHash, maybeSent } = await sendStoreTx(rpcClient, address, signer.unlockKey, { cid, size: bytes.length }, bytes);
 
-        return error ? { error: getStoreError(error) } : { ipfsUrl: `ipfs://${cid}` };
+        if (maybeSent) return { error: MAYBE_STORED, maybeStored: true };
+
+        return error ? { error: getStoreError(error) } : { ipfsUrl: `ipfs://${cid}`, txHash };
     } catch (error) {
         return { error: getStoreError(error instanceof Error ? error.message : undefined) };
     }

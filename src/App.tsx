@@ -1,13 +1,13 @@
 import { useEffect, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
-import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, addFileToIpfs, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, buildMessageBody, getLikeCall, getSendTipCall, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
+import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, buildMessageBody, getLikeCall, getSendTipCall, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
 import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, type DeleteMarker, type LikeAction } from './logic/contract';
 import { deletesStore, getDeletedPost, getDeleteKey, getLikeNotification, getLikeNotificationKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
 import * as preV7 from './logic/preV7';
 import type { MessageBody, MessageKind, MessageReader } from './logic/messageFormat';
 import { hexToUint8Array } from 'idena-sdk-js-lite';
-import { extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getMaxPostMedia, hasLongVideo, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable, str2bytes } from './logic/utils';
+import { extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getMaxPostMedia, hasLongVideo, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable } from './logic/utils';
 import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
@@ -32,9 +32,10 @@ import { sendProfileCall, type PreparedProfileCall } from './logic/profileEdit';
 import ScrollToTopButtonComponent from './components/ScrollToTopButtonComponent';
 import { CloseIcon, DocumentIcon } from './components/icons';
 import { getMediaKind, getMediaNoun, MAX_INLINE_MEDIA_KB, MAX_POST_MEDIA_ITEMS, sniffMediaFormat } from './logic/media';
-import { buildFirstPiece, buildLongVideoList } from './logic/longVideo';
+import { storeLongVideo } from './logic/longVideoPost';
 import { canSendFiles, storeFile } from './logic/storeFile';
-import { getFeePerGas, waitForStoreRoom, type StoringProgress } from './logic/storePacing';
+import type { StoringProgress } from './logic/storePacing';
+import { findUnsentFile, storePostFiles, type UnsentFile } from './logic/unsentFiles';
 import type { PreparedLongVideo } from './logic/longVideoPrepare';
 import { estimateMessageCost, estimatePostCost, estimateSendCost } from './logic/postCost';
 import { cachePost, loadPostsCache } from './logic/postsStore';
@@ -55,7 +56,7 @@ import { mergeLatestActivity } from './logic/latestActivity';
 import { getPostActivityKey, getTipActivityKey, mergeActivityFeed } from './logic/activityFeed';
 import { checkFullAccessNode, defaultNodeUrl, endSession, onLogoutElsewhere, readBrowsingNode, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress, type NodeAccess } from './logic/session';
 import { logOutAndForget } from './logic/accountData';
-import type { TxSigner, UnlockKey } from './logic/signedTx';
+import type { SentTx, TxSigner, UnlockKey } from './logic/signedTx';
 import { getUnlockedKey, unlockExportedKey } from './logic/keyVault';
 
 const initIndexerApiUrl = 'https://api.idena.io';
@@ -86,7 +87,8 @@ const SCANNING_INTERVAL = 10;
 const ADS_INTERVAL = 10000;
 const SCAN_PAST_POSTS_TTL = 1 * 60;
 const INDEXER_API_ITEMS_LIMIT = 20;
-const SUBMITTING_POST_INTERVAL = 2000;
+// How long something sent shows as being sent, at least: your own node can answer at once.
+const MIN_SENDING_MS = 2000;
 const MODERATION_STARTUP_WAIT_MS = 5000;
 // After switching to RPC (or starting with it), moderation is still polled until a sync succeeds this long after: by
 // then the indexer has listed the transactions mined before the block scanner started reading their receipts.
@@ -211,17 +213,21 @@ function App() {
     const backwardOrphanedReplyPostsTreeRef = useRef({} as Record<string, string>);
     const continuationTokenRef = useRef(undefined as undefined | string);
     const pastContractAddressRef = useRef(CONTRACT_ADDRESS);
-    const [submitting, setSubmitting] = useState<boolean>(false);
-    const [submittingPost, setSubmittingPost] = useState<string>('');
-    const [submittingLike, setSubmittingLike] = useState<string>('');
-    const [submittingTip, setSubmittingTip] = useState<string>('');
-    const [submittingMessage, setSubmittingMessage] = useState<string>('');
     // While files are stored, before the post or message holding them is sent: its composer, and how many are stored.
     const [storingFiles, setStoringFiles] = useState<StoringProgress & { attachmentId: string }>();
     // While the names a post or message tags are looked up, before it's sent.
     const [resolvingTags, setResolvingTags] = useState<boolean>(false);
+    // Where a post, message, like or tip is being sent from, until the node answers (sendLocked). Nothing else is sent
+    // meanwhile, and no composer is used: one gets everything back if it's refused, so nothing else may be typed in it.
+    const [sendingFrom, setSendingFrom] = useState<{ kind: 'post' | 'message' | 'like' | 'tip', location: string }>();
+    const submitting = !!storingFiles || resolvingTags || !!sendingFrom;
     const browserStateHistoryRef = useRef<Record<string, BrowserStateHistorySettings>>({});
     const postMediaAttachmentsRef = useRef<Record<string, PostMediaAttachment[] | undefined>>({});
+    // What each composer stored on IPFS for a message it hasn't sent yet, by its `message-` location.
+    const unsentFilesRef = useRef<Record<string, UnsentFile[] | undefined>>({});
+    // The text of a post or message that wasn't sent, when its text box wasn't on the page, by the box's id: the box
+    // takes it once it is (TagTextareaComponent).
+    const unsentTextsRef = useRef<Record<string, string>>({});
     const tipsRef = useRef<Record<string, Tip>>({});
     const postTipsRef = useRef<Record<string, PostTips>>({});
     const postLatestActivityRef = useRef({} as Record<string, number>);
@@ -256,9 +262,9 @@ function App() {
     const modalAddMediaRef = useRef<string>('');
     const [longVideoHosting, setLongVideoHosting] = useState<LongVideoHosting>();
     const [longVideoPick, setLongVideoPick] = useState<{ attachmentId: string, file: File }>();
-    const modalRpcMakePostRef = useRef<{ location: string, replyToPostId?: string, channelId?: string, onSend?: () => void }>({ location: '' });
+    const modalRpcMakePostRef = useRef<{ location: string, replyToPostId?: string, channelId?: string, onSend?: (sent: Promise<boolean>) => void }>({ location: '' });
     const [sendToConfirm, setSendToConfirm] = useState<SendToConfirm>();
-    const modalRpcSendMessageRef = useRef<{ location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: () => void }>({ location: '', recipients: [], kind: 'private' });
+    const modalRpcSendMessageRef = useRef<{ location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: (sent: Promise<boolean>) => void }>({ location: '', recipients: [], kind: 'private' });
     const modalExpandImageRef = useRef<{ items: MediaItem[], index: number }>({ items: [], index: 0 });
     const modalSubmitPubkeyRef = useRef<{ address: string }>({ address: '' });
     const modalModerationRef = useRef<ModerationRequest>({ kind: 'moderate', address: '' });
@@ -605,6 +611,12 @@ function App() {
     useEffect(() => {
         revealedPostIdsRef.current = new Set();
     }, [pathname]);
+
+    // The window that sends a post or message reads its text from the page it was opened on, so it closes when you leave
+    // that page (the browser's Back button works with a window open). The text box is then gone, or another, empty one.
+    useEffect(() => {
+        setModalOpen((open) => ['rpcMakePost', 'rpcSendMessage'].includes(open) ? '' : open);
+    }, [locationKey]);
 
     useEffect(() => {
         if (nodeAvailable && sessionVerified && canUseMessages) {
@@ -2090,26 +2102,12 @@ function App() {
         }
     };
 
-
-    useEffect(() => {
-        let intervalSubmittingPost: NodeJS.Timeout;
-        if (submittingPost || submittingLike || submittingTip || submittingMessage) {
-            intervalSubmittingPost = setTimeout(() => {
-                setSubmittingPost('');
-                setSubmittingLike('');
-                setSubmittingTip('');
-                setSubmittingMessage('');
-            }, SUBMITTING_POST_INTERVAL);
-        }
-        return () => clearInterval(intervalSubmittingPost);
-    }, [submittingPost, submittingLike, submittingTip, submittingMessage]);
-
-    useEffect(() => {
-        setSubmitting(!!submittingPost || !!submittingLike || !!submittingTip || !!submittingMessage || !!storingFiles || resolvingTags);
-    }, [submittingPost, submittingLike, submittingTip, submittingMessage, storingFiles, resolvingTags]);
-
     const setPostMediaAttachmentHandler = async (attachmentId: string, pickedFile: File, ipfsUrl?: string) => {
-        const longVideoNote = loginMethod === 'key' && attachmentId.startsWith('post-') && getMediaKind(pickedFile.type) === 'video' ? ' Log in with your own node to post longer videos in pieces.' : '';
+        const howToStoreMore = loginMethod === 'key'
+            ? `The node you logged in with doesn't store files. Log in with another one, such as ${defaultNodeUrl}, or with your own node,`
+            : 'Log in with a private key or your own node';
+        const isPostVideo = attachmentId.startsWith('post-') && getMediaKind(pickedFile.type) === 'video';
+        const longVideoNote = !canStoreOnIpfs && isPostVideo ? ` ${howToStoreMore} to post longer videos in pieces.` : '';
 
         if (!ipfsUrl && pickedFile.size > MAX_PICKED_MEDIA_BYTES) {
             alert(`${getMediaTooLargeMessage(pickedFile)}${longVideoNote}`);
@@ -2127,15 +2125,12 @@ function App() {
         const attachments = postMediaAttachmentsRef.current[attachmentId] ?? [];
 
         if (canStoreOnIpfs && file.size > MAX_POST_MEDIA_BYTES) {
-            alert(`${getMediaTooLargeMessage(file)}${longVideoNote}`);
+            alert(getMediaTooLargeMessage(file));
             return;
         }
 
         if (!canStoreOnIpfs && !ipfsUrl && getInlineMediaBytes(attachments) + file.size > maxInlineMediaKb * 1024) {
-            const howToStoreMore = loginMethod === 'key'
-                ? `The node you logged in with doesn't store files. Log in with another one, such as ${defaultNodeUrl}, or with your own node,`
-                : 'Log in with a private key or your own node';
-            alert(`${maxInlineMediaKb} KB${attachments.length ? ' in total' : ''} is the maximum media size with this login. ${howToStoreMore} for media of up to 900 KB each.`);
+            alert(`${maxInlineMediaKb} KB${attachments.length ? ' in total' : ''} is the maximum media size with this login. ${howToStoreMore} for media of up to 900 KB each${isPostVideo ? ', or longer videos in pieces' : ''}.`);
             return;
         }
 
@@ -2151,10 +2146,10 @@ function App() {
         postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: [...attachments.slice(0, insertAt), attachment, ...attachments.slice(insertAt)] };
     };
 
-    // A video of more than 900 KB picked for a post, logged in with your own node: it's posted in pieces (longVideo.ts),
-    // prepared in ModalLongVideoComponent first.
+    // A video of more than 900 KB picked for a post, when the login can store files on IPFS: it's posted in pieces
+    // (longVideo.ts), prepared in ModalLongVideoComponent first.
     const isLongVideoPick = async (attachmentId: string, file: File, ipfsUrl?: string) => {
-        if (ipfsUrl || loginMethod !== 'rpc' || !attachmentId.startsWith('post-') || file.size <= MAX_POST_MEDIA_BYTES) return false;
+        if (ipfsUrl || !canStoreOnIpfs || !attachmentId.startsWith('post-') || file.size <= MAX_POST_MEDIA_BYTES) return false;
 
         const format = sniffMediaFormat(new Uint8Array(await file.slice(0, 64).arrayBuffer()));
 
@@ -2201,9 +2196,68 @@ function App() {
     // max fee when you sign.)
     const showsCost = loginMethod === 'rpc' || loginMethod === 'key';
 
+    const getComposerTextareaId = (kind: 'post' | 'message', location: string) => `${kind}-input-${location}`;
+
+    // Null when it isn't on the page. It's another element once you've left the page and come back.
+    const getComposerTextarea = (kind: 'post' | 'message', location: string) =>
+        document.getElementById(getComposerTextareaId(kind, location)) as HTMLTextAreaElement | null;
+
     // The text typed so far for a post or message.
-    const getComposerText = (kind: 'post' | 'message', location: string) =>
-        (document.getElementById(`${kind}-input-${location}`) as HTMLTextAreaElement | null)?.value ?? '';
+    const getComposerText = (kind: 'post' | 'message', location: string) => getComposerTextarea(kind, location)?.value ?? '';
+
+    const putBackComposerText = (kind: 'post' | 'message', location: string, text: string) => {
+        const textarea = getComposerTextarea(kind, location);
+
+        if (!textarea) {
+            unsentTextsRef.current[getComposerTextareaId(kind, location)] = text;
+        } else if (!textarea.value) {
+            textarea.value = text;
+        }
+    };
+
+    const getUnsentFiles = (attachmentId: string) => unsentFilesRef.current[attachmentId] ??= [];
+
+    // Sends a post, message, like or tip, with everything else locked until the node answers. That can take a while, when
+    // its answer is lost.
+    const sendLocked = async (kind: 'post' | 'message' | 'like' | 'tip', location: string, send: () => Promise<SentTx>) => {
+        const startedAt = Date.now();
+        setSendingFrom({ kind, location });
+
+        const result = await send().catch((error): SentTx => ({ error: error instanceof Error ? error.message : String(error) }));
+
+        if (result.error) {
+            setSendingFrom(undefined);
+        } else {
+            setTimeout(() => setSendingFrom(undefined), startedAt + MIN_SENDING_MS - Date.now());
+        }
+
+        return result;
+    };
+
+    // Sends a post or message, its files stored. Its composer is emptied at once, and gets everything back, with the IPFS
+    // urls of what was stored, if it isn't sent after all, or may not have been. Gives whether it was. Logged in with an
+    // address, it counts as sent once the Idena Web App opens: whether you sign it there isn't known here.
+    const sendFromComposer = async (kind: 'post' | 'message', location: string, text: string, send: () => Promise<SentTx>) => {
+        const attachmentId = `${kind}-${location}`;
+        const attachments = postMediaAttachmentsRef.current[attachmentId];
+        const textarea = getComposerTextarea(kind, location);
+
+        if (textarea) textarea.value = '';
+        postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: undefined };
+
+        const result = await sendLocked(kind, location, send);
+
+        if (result.error) {
+            putBackComposerText(kind, location, text);
+            postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: attachments };
+        } else {
+            unsentFilesRef.current[attachmentId] = undefined;
+        }
+
+        alertIfNotSent(kind, result);
+
+        return !result.error;
+    };
 
     // What submitPostHandler would send for this composer, estimated without sending anything.
     const estimatePostCostHandler = async (location: string, replyToPostId: string | undefined, channelId: string | undefined, storeTextIpfs: boolean, storeMediaIpfs: boolean) => {
@@ -2271,71 +2325,45 @@ function App() {
                 storeText: storeTextIpfs,
                 storeMedia: storeMediaIpfs,
                 store,
+                // A copy, as nothing is stored here.
+                unsentFiles: [...getUnsentFiles(`message-${location}`)],
             });
 
             return buildMessageContent(kind, postersAddress, recipients, body!, unlockKey, postersRef);
         });
     };
 
-    // The node's dry run can refuse a call, which then isn't sent, and the node can refuse to send it.
-    const alertIfNotSent = (what: string, result: { error?: string }) => {
-        if (result.error) {
+    // The node's dry run can refuse a call, which then isn't sent, and the node can refuse to send it. When its answer
+    // was lost, it may have been sent.
+    const alertIfNotSent = (what: string, result: SentTx) => {
+        if (result.maybeSent) {
+            alert(`The ${what} may have been sent: the node did not answer. Wait a minute or two and check whether it went through before sending it again, or you could pay for it twice.`);
+        } else if (result.error) {
             alert(`The ${what} wasn't sent: ${result.error}`);
         }
     };
 
-    // Stores a long video's pieces, piece 1 last (it lists the others' CIDs), and gives piece 1's IPFS url. Stored by the
-    // network, each piece is paid for with storeToIpfs, a few per block (storePacing.ts); kept on the poster's node, each
-    // is only added to its IPFS, for free. The CIDs stored stay on the attachment: posting again after a failure goes on
-    // from there, without paying for them again.
-    const storeLongVideo = async (location: string, longVideo: PreparedLongVideo) => {
-        const { cut, details, stored, hostedByPoster } = longVideo;
-        const total = cut.rest.length + 1;
-        const progress = { attachmentId: `post-${location}`, kind: hostedByPoster ? 'hostedVideo' : 'video', total } as const;
-        const failed = (done: number, reason?: string) => alert(hostedByPoster
-            ? `${done} of the video's ${total} pieces are saved on your node. ${reason ?? 'Something went wrong'}. Post again to go on.`
-            : `${done} of the video's ${total} pieces are stored. ${reason ?? 'Something went wrong'}. Post again to go on: the pieces already stored aren't paid for again.`);
-        const rpcClient = rpcClientRef.current!;
-        const address = postersAddressRef.current;
+    // Stores a long video's pieces (longVideoPost.ts), showing how far it got in its composer, and gives piece 1's IPFS
+    // url. Alerts why it stopped otherwise.
+    const storeLongVideoPieces = async (location: string, longVideo: PreparedLongVideo) => {
+        const { hostedByPoster } = longVideo;
+        const total = longVideo.cut.rest.length + 1;
 
-        try {
-            const startFeePerGas = hostedByPoster ? undefined : await getFeePerGas(rpcClient);
-            const store = async (bytes: Uint8Array): Promise<{ ipfsUrl?: string, error?: string }> => {
-                if (!startFeePerGas) return { ipfsUrl: await addFileToIpfs(rpcClient, bytes) };
+        const stored = await storeLongVideo({
+            rpcClient: rpcClientRef.current!,
+            address: postersAddressRef.current,
+            signer: getSigner(),
+            longVideo,
+            onProgress: (done) => setStoringFiles({ attachmentId: `post-${location}`, kind: hostedByPoster ? 'hostedVideo' : 'video', done, total }),
+        }).finally(() => setStoringFiles(undefined));
 
-                await waitForStoreRoom(rpcClient, address, startFeePerGas);
-
-                return storeFile(rpcClient, bytes, address, getSigner());
-            };
-
-            for (let index = stored.length; index < cut.rest.length; index++) {
-                setStoringFiles({ ...progress, done: index });
-
-                const { ipfsUrl, error } = await store(cut.rest[index]);
-
-                if (!ipfsUrl) {
-                    failed(index, error && `The next one wasn't: ${error}`);
-                    return;
-                }
-
-                stored.push(ipfsUrl.slice('ipfs://'.length));
-            }
-
-            setStoringFiles({ ...progress, done: cut.rest.length });
-
-            const { ipfsUrl, error } = await store(buildFirstPiece(cut.head, buildLongVideoList(cut, details, stored, hostedByPoster)));
-
-            if (!ipfsUrl) {
-                failed(cut.rest.length, error && `The last one wasn't: ${error}`);
-            }
-
-            return ipfsUrl;
-        } catch {
-            failed(stored.length, 'The node stopped answering');
-            return;
-        } finally {
-            setStoringFiles(undefined);
+        if (stored.ipfsUrl === undefined) {
+            alert(hostedByPoster
+                ? `${stored.done} of the video's ${total} pieces are saved on your node. ${stored.error}. Post again to go on.`
+                : `${stored.done} of the video's ${total} pieces are stored. ${stored.error}. Post again to go on: the pieces already stored aren't paid for again.`);
         }
+
+        return stored.ipfsUrl;
     };
 
     // Stores the files of a post or message about to be sent, count in all, one after another, showing how far it got in
@@ -2364,93 +2392,74 @@ function App() {
     const submitPostHandler = async (location: string, replyToPostId?: string, channelId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => {
         if (!nodeAvailable) {
             alert('Node unavailable, cannot post!');
-            return;
+            return false;
         }
 
-        const postTextareaElement = document.getElementById(`post-input-${location}`) as HTMLTextAreaElement;
-        const postMediaAttachments = postMediaAttachmentsRef.current[`post-${location}`] ?? [];
+        const attachmentId = `post-${location}`;
+        const postMediaAttachments = postMediaAttachmentsRef.current[attachmentId] ?? [];
+        const textarea = getComposerTextarea('post', location);
 
-        const { inputText: textareaText, media, mediaType } = await getTextAndMediaForPost(postTextareaElement, postMediaAttachments);
+        // Its media would be sent without its text.
+        if (!textarea) {
+            alert('The post wasn\'t sent: its text box is no longer on the page.');
+            return false;
+        }
+
+        const { inputText: textareaText, media, mediaType } = await getTextAndMediaForPost(textarea, postMediaAttachments);
 
         if (!textareaText && !postMediaAttachments.length) {
             alert('No text or media provided!');
-            return;
+            return false;
         }
 
         const mediaError = canStoreOnIpfs ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
 
         if (mediaError) {
             alert(mediaError);
-            return;
+            return false;
         }
 
         // Before anything is stored and paid for.
         const resolved = await resolveTagsOrAlert(textareaText);
 
         if (!resolved) {
-            return;
+            return false;
         }
-
-        const { tags } = resolved;
-        let inputText = resolved.text;
 
         // A stored media's IPFS url stays on its attachment, so that posting again after a failure doesn't store (and pay
         // for) it again; the cost preview leaves it out too.
         const rememberStoredMedia = (attachment: PostMediaAttachment, ipfsUrl: string) => {
-            const attachmentId = `post-${location}`;
             const attachments = postMediaAttachmentsRef.current[attachmentId]?.map((other) => other === attachment ? { ...attachment, ipfsUrl } : other);
 
             postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: attachments };
         };
 
-        if (canStoreOnIpfs) {
-            const storesText = !!storeTextIpfs && !!inputText;
-            const storedMediaCount = storeMediaIpfs ? postMediaAttachments.filter((attachment) => !attachment.ipfsUrl && !attachment.longVideo).length : 0;
-            const { store, finish } = createFileStore('post', `post-${location}`, storedMediaCount + (storesText ? 1 : 0));
+        const { text, tags } = resolved;
+        const storeText = canStoreOnIpfs && !!storeTextIpfs;
+        const storeMedia = canStoreOnIpfs && !!storeMediaIpfs;
+        const storedCount = (storeMedia ? postMediaAttachments.filter((attachment) => !attachment.ipfsUrl && !attachment.longVideo).length : 0)
+            + (storeText && text ? 1 : 0);
+        const { store, finish } = createFileStore('post', attachmentId, storedCount);
 
-            try {
-                // One storeToIpfs transaction per media (unless kept in the post, without storing media on IPFS), or a
-                // long video's pieces; media[index] is its attachment's.
-                for (let index = 0; index < postMediaAttachments.length; index++) {
-                    const attachment = postMediaAttachments[index];
-                    const { file, ipfsUrl, longVideo } = attachment;
+        const content = await storePostFiles({
+            text,
+            attachments: postMediaAttachments,
+            media,
+            storeText,
+            storeMedia,
+            store,
+            storeLongVideo: (longVideo) => storeLongVideoPieces(location, longVideo),
+            onMediaStored: rememberStoredMedia,
+        }).finally(finish);
 
-                    if (ipfsUrl || (!longVideo && !storeMediaIpfs)) {
-                        continue;
-                    }
-
-                    const cidAddress = longVideo ? await storeLongVideo(location, longVideo) : await store(new Uint8Array(await file.arrayBuffer()));
-
-                    if (!cidAddress) {
-                        return;
-                    }
-
-                    rememberStoredMedia(attachment, cidAddress);
-                    media[index] = cidAddress;
-                }
-
-                // The text is stored after the media: a failure storing media leaves nothing paid for that posting again
-                // pays again.
-                if (storesText) {
-                    const cidAddress = await store(str2bytes(inputText));
-
-                    if (!cidAddress) {
-                        return;
-                    }
-
-                    inputText = cidAddress;
-                }
-            } finally {
-                finish();
-            }
+        // Why was alerted.
+        if (!content) {
+            putBackComposerText('post', location, textareaText);
+            return false;
         }
 
-        postTextareaElement.value = '';
-        postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [`post-${location}`]: undefined };
-
-        setSubmittingPost(location);
-
-        alertIfNotSent('post', await submitPost(postersAddress, CONTRACT_ADDRESS, makePostMethod, inputText, media, mediaType, tags, replyToPostId ?? null, channelId ?? null, getSigner(), rpcClientRef.current!));
+        return sendFromComposer('post', location, textareaText, () =>
+            submitPost(postersAddress, CONTRACT_ADDRESS, makePostMethod, content.text, content.media, mediaType, tags, replyToPostId ?? null, channelId ?? null, getSigner(), rpcClientRef.current!));
     };
 
     const submitLikeHandler = async (location: string, postId: string) => {
@@ -2469,11 +2478,8 @@ function App() {
         await sendOrShowCost({
             what: unlike ? 'unlike' : 'like',
             estimateCost: () => estimateSendCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method, ...getLikeCall(method, postId) }),
-            submit: async () => {
-                setSubmittingLike(location);
-
-                alertIfNotSent(unlike ? 'unlike' : 'like', await submitLike(postersAddress, CONTRACT_ADDRESS, method, postId, getSigner(), rpcClientRef.current!));
-            },
+            submit: async () => alertIfNotSent(unlike ? 'unlike' : 'like', await sendLocked('like', location, () =>
+                submitLike(postersAddress, CONTRACT_ADDRESS, method, postId, getSigner(), rpcClientRef.current!))),
         });
     };
 
@@ -2520,9 +2526,8 @@ function App() {
             what: 'tip',
             estimateCost: () => estimateSendCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method: sendTipMethod, ...call }),
             submit: async () => {
-                setSubmittingTip(location);
-
-                alertIfNotSent('tip', await submitSendTip(postersAddress, CONTRACT_ADDRESS, sendTipMethod, tipToPostId, tipAmount, getSigner(), rpcClientRef.current!));
+                alertIfNotSent('tip', await sendLocked('tip', location, () =>
+                    submitSendTip(postersAddress, CONTRACT_ADDRESS, sendTipMethod, tipToPostId, tipAmount, getSigner(), rpcClientRef.current!)));
                 onSend();
             },
         });
@@ -2531,60 +2536,68 @@ function App() {
     const submitMessageHandler = async (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, storeTextIpfs?: boolean, storeMediaIpfs?: boolean) => {
         if (!nodeAvailable) {
             alert('Node unavailable, cannot message!');
-            return;
+            return false;
         }
 
-        const messageTextareaElement = document.getElementById(`message-input-${location}`) as HTMLTextAreaElement;
-        const postMediaAttachments = postMediaAttachmentsRef.current[`message-${location}`] ?? [];
+        const attachmentId = `message-${location}`;
+        const textarea = getComposerTextarea('message', location);
 
-        if (!messageTextareaElement.value && !postMediaAttachments.length) {
+        // Its media would be sent without its text.
+        if (!textarea) {
+            alert('The message wasn\'t sent: its text box is no longer on the page.');
+            return false;
+        }
+
+        const textareaText = textarea.value;
+        const [ media ] = postMediaAttachmentsRef.current[attachmentId] ?? [];
+
+        if (!textareaText && !media) {
             alert('No text or media provided!');
-            return;
+            return false;
         }
 
-        const mediaError = canStoreOnIpfs ? getRpcPostMediaError(postMediaAttachments, storeMediaIpfs) : undefined;
+        const mediaError = canStoreOnIpfs && media ? getRpcPostMediaError([media], storeMediaIpfs) : undefined;
 
         if (mediaError) {
             alert(mediaError);
-            return;
+            return false;
         }
 
         // Before anything is stored and paid for.
-        const resolved = await resolveTagsOrAlert(messageTextareaElement.value);
+        const resolved = await resolveTagsOrAlert(textareaText);
 
         if (!resolved) {
-            return;
+            return false;
         }
 
+        const unsentFiles = getUnsentFiles(attachmentId);
         const storeText = canStoreOnIpfs && !!storeTextIpfs;
         const storeMedia = canStoreOnIpfs && !!storeMediaIpfs;
-        const storedCount = (storeText && resolved.text ? 1 : 0) + (storeMedia && postMediaAttachments[0] && !postMediaAttachments[0].ipfsUrl ? 1 : 0);
-        const { store, finish } = createFileStore('message', `message-${location}`, storedCount);
+        const storedCount = [storeText && resolved.text, storeMedia && media && !media.ipfsUrl && media.file]
+            .filter((source) => source && !findUnsentFile(unsentFiles, source, kind !== 'public')?.ipfsUrl).length;
+        const { store, finish } = createFileStore('message', attachmentId, storedCount);
 
         const body = await buildMessageBody({
             text: resolved.text,
-            media: postMediaAttachments[0],
+            media,
             kind,
             replyToMessageId: getReplyToMessageId(replyToMessageId),
             storeText,
             storeMedia,
             store,
+            unsentFiles,
         }).finally(finish);
 
-        // Why was alerted.
-        if (!body) {
-            return;
+        // Without either, why was alerted.
+        const content = body && await buildMessageContentOrAlert(kind, recipients, body);
+
+        if (!content) {
+            putBackComposerText('message', location, textareaText);
+            return false;
         }
 
-        const content = await buildMessageContentOrAlert(kind, recipients, body);
-        if (!content) return;
-
-        messageTextareaElement.value = '';
-        postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [`message-${location}`]: undefined };
-
-        setSubmittingMessage(location);
-
-        alertIfNotSent('message', await submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!));
+        return sendFromComposer('message', location, textareaText, () =>
+            submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!));
     };
 
     const submitMessageLikeHandler = async (emoji: string, location: string, recipients: string[], kind: MessageKind, replyToMessageId: string) => {
@@ -2606,9 +2619,8 @@ function App() {
                 const content = await buildMessageContentOrAlert(kind, recipients, body);
                 if (!content) return;
 
-                setSubmittingLike(location);
-
-                alertIfNotSent('like', await submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!));
+                alertIfNotSent('like', await sendLocked('like', location, () =>
+                    submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!)));
             },
         });
     };
@@ -2667,7 +2679,7 @@ function App() {
         setModalOpen('addMedia');
     };
 
-    const handleOpenRpcMakePostModal = (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string, onSend?: () => void) => {
+    const handleOpenRpcMakePostModal = (e: MouseEventLocal, location: string, replyToPostId?: string, channelId?: string, onSend?: (sent: Promise<boolean>) => void) => {
         e.stopPropagation();
 
         if (!nodeAvailable) {
@@ -2675,9 +2687,7 @@ function App() {
             return;
         }
 
-        const replyToPost = location !== 'main' && postsRef.current[location];
-
-        const isBreakingChangeDisabled = replyToPost && preV7.isId(replyToPost.postId);
+        const isBreakingChangeDisabled = !!replyToPostId && preV7.isId(replyToPostId);
 
         if (inputPostDisabled || submitting || isBreakingChangeDisabled) {
             return;
@@ -2687,7 +2697,7 @@ function App() {
         setModalOpen('rpcMakePost');
     };
 
-    const handleOpenRpcSendMessageModal = (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: () => void) => {
+    const handleOpenRpcSendMessageModal = (location: string, recipients: string[], kind: MessageKind, replyToMessageId?: string, onSend?: (sent: Promise<boolean>) => void) => {
         if (!nodeAvailable) {
             alert('Node unavailable, cannot message!');
             return;
@@ -2908,6 +2918,7 @@ function App() {
     // address"). Logging in with an address doesn't: moderator actions still work, as you sign them, but not Show.
     const moderatorRole = sessionVerified ? getModeratorRole(moderatorAddress, postersRef.current[moderatorAddress]?.stake) : undefined;
     const canRevealHidden = !!moderatorRole && loginMethod !== 'address';
+    const getSendingLocation = (kind: 'post' | 'message' | 'like' | 'tip') => sendingFrom?.kind === kind ? sendingFrom.location : '';
     const messagingDisabled = !nodeAvailable || !sessionVerified || !canUseMessages;
 
     useEffect(() => {
@@ -2953,6 +2964,7 @@ function App() {
         tipsRef,
         postTipsRef,
         postMediaAttachmentsRef,
+        unsentTextsRef,
         profileActivityRef,
         notificationsRef,
         unreadNotificationsThisVisitRef,
@@ -2969,11 +2981,11 @@ function App() {
 
         inputPostDisabled,
         submitting,
-        submittingPost,
+        submittingPost: getSendingLocation('post'),
         storingFiles,
-        submittingLike,
-        submittingTip,
-        submittingMessage,
+        submittingLike: getSendingLocation('like'),
+        submittingTip: getSendingLocation('tip'),
+        submittingMessage: getSendingLocation('message'),
         submitPostHandler,
         submitLikeHandler,
         submitSendTipHandler,
@@ -3152,7 +3164,7 @@ function App() {
                     {modalOpen === 'likes' && <ModalLikesTipsComponent heading={'Likes'} modalItemsRef={modalLikePostsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'tips' && <ModalLikesTipsComponent heading={'Tips'} modalItemsRef={modalTipsRef} postersRef={postersRef} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'addMedia' && <ModalAddMediaComponent modalAddMediaRef={modalAddMediaRef} freeSlots={getFreeMediaSlots(modalAddMediaRef.current)} addMediaHandler={addMediaHandler} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} loginMethod={loginMethod} closeModal={() => setModalOpen((open) => open === 'addMedia' ? '' : open)} />}
-                    {modalOpen === 'longVideo' && longVideoPick && <ModalLongVideoComponent key={longVideoPick.attachmentId + longVideoPick.file.name} attachmentId={longVideoPick.attachmentId} file={longVideoPick.file} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} onPrepared={longVideoPreparedHandler} closeModal={() => setModalOpen('')} />}
+                    {modalOpen === 'longVideo' && longVideoPick && <ModalLongVideoComponent key={longVideoPick.attachmentId + longVideoPick.file.name} attachmentId={longVideoPick.attachmentId} file={longVideoPick.file} rpcClient={rpcClientRef.current!} postersAddress={postersAddress} canKeepOnNode={loginMethod === 'rpc'} onPrepared={longVideoPreparedHandler} closeModal={() => setModalOpen('')} />}
                     {modalOpen === 'longVideoStore' && longVideoHosting && <ModalLongVideoStoreComponent
                         video={longVideoHosting}
                         rpcClientRef={rpcClientRef}

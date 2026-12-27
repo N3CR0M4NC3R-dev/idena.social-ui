@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import { privateKeyToAddress, Transaction, transactionType } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
-import { findBuiltTx, forgetSentNonces, getFallbackMaxFee, getMaxFeeFromRawTxReceipt, sendSignedCall, sendSignedTx, sendViaIdenaApp, WEB_APP_TAB_BLOCKED, WEB_APP_TX_TOO_LARGE, type BuiltTx, type TxFields } from './signedTx';
+import { confirmSentTx, findBuiltTx, findUnsureTx, forgetSentNonces, getFallbackMaxFee, getMaxFeeFromRawTxReceipt, getNextNonce, recheckSentNonces, sendSignedCall, sendSignedTx, sendViaIdenaApp, WEB_APP_TAB_BLOCKED, WEB_APP_TX_TOO_LARGE, type BuiltTx, type TxFields } from './signedTx';
 import { MAX_INLINE_MEDIA_KB } from './media';
 import { getMakePostTransactionPayload } from './utils';
 
@@ -226,6 +226,91 @@ describe('sendSignedTx', () => {
     });
 });
 
+describe('when the answer to sending a call is lost', () => {
+    const lost = { error: new Error('Failed to fetch') };
+    const invalidNonce = { error: { code: -32000, message: 'state nonce: 1, state epoch: 243, tx nonce: 1, tx epoch: 243: invalid nonce' } };
+
+    // The answers to each send and each look for the transaction, in order; the last one from then on.
+    const send = async (sends: unknown[], looks: unknown[]) => {
+        vi.useFakeTimers();
+        const next = (answers: unknown[]) => answers.length > 1 ? answers.shift() : answers[0];
+        const node = fakeNode({ bcn_sendRawTx: () => next(sends), bcn_transaction: () => next(looks) });
+
+        const settle = async <T>(result: Promise<T>) => {
+            await vi.runAllTimersAsync();
+            return result;
+        };
+        const result = await settle(sendSignedCall(node.rpcClient, from, unlockKey, fields, new Decimal(5)));
+        const [first, ...resent] = node.sent();
+
+        return { ...node, result, first, hash: `0x${first.hash}`, resent, nextNonce: async () => (await settle(getNextNonce(node.rpcClient, from)))?.nonce };
+    };
+
+    it.each([
+        ['the connection drops', lost],
+        ['a proxy gives up', { error: new Error('Response status: 504') }],
+        ['it\'s cut short', {}],
+    ])('finds the transaction by its hash when %s, doesn\'t send it again, and remembers its nonce', async (_, answer) => {
+        const { result, resent, hash, calls, nextNonce } = await send([answer], [{ result: { type: 'callContract' } }]);
+
+        expect(result).toEqual({ txHash: hash });
+        expect(resent).toEqual([]);
+        expect(calls.find((call) => call.method === 'bcn_transaction')!.params).toEqual([hash]);
+        // The node's mempool nonce doesn't count it.
+        expect(await nextNonce()).toBe(2);
+    });
+
+    it('sends the very same transaction again when it didn\'t arrive, and remembers its nonce', async () => {
+        const { result, calls, resent, nextNonce } = await send([lost, { result: '0xhash' }], [{ result: null }]);
+        const sends = calls.filter((call) => call.method === 'bcn_sendRawTx');
+
+        expect(result).toEqual({ txHash: '0xhash' });
+        expect(resent).toHaveLength(1);
+        expect(sends[1].params).toEqual(sends[0].params);
+        expect(await nextNonce()).toBe(2);
+    });
+
+    it('counts it as sent when it arrived late, or was mined meanwhile, which makes its nonce invalid', async () => {
+        const known = await send([lost, { error: { code: -32000, message: 'tx with same hash already exists' } }], [{ result: null }]);
+        expect(known.result).toEqual({ txHash: known.hash });
+        expect(await known.nextNonce()).toBe(2);
+
+        // The nodes that answer first are behind.
+        const mined = await send([lost, invalidNonce], [{ result: null }, { result: null }, lost, { result: { type: 'callContract' } }]);
+        expect(mined.result).toEqual({ txHash: mined.hash });
+    });
+
+    it('passes on why the node refuses it the second time, when it doesn\'t have it', async () => {
+        const { result, nextNonce } = await send([lost, { error: { code: -32000, message: 'insufficient funds' } }], [{ result: null }]);
+
+        expect(result).toEqual({ error: 'insufficient funds' });
+        expect(await nextNonce()).toBe(1);
+    });
+
+    it.each([
+        ['no answer comes at all', [lost], [lost]],
+        ['both answers are lost, though the node doesn\'t have it', [lost], [{ result: null }]],
+        ['its nonce was taken, though it isn\'t found', [lost, invalidNonce], [{ result: null }]],
+        ['it\'s refused, and the node stops answering', [lost, { error: { message: 'insufficient funds' } }], [lost]],
+        // What stands before the node refused the second request, which says nothing about the first.
+        ['there are too many requests by then', [lost, { error: new Error('Response status: 429') }], [{ result: null }]],
+        ['the second request is blocked', [lost, { error: new Error('Response status: 403') }], [{ result: null }]],
+    ])('says it may have been sent when %s, and leaves its nonce to the next one', async (_, sends, looks) => {
+        const { result, resent, nextNonce } = await send([...sends], [...looks]);
+
+        expect(result).toEqual({ error: expect.stringContaining('may have been sent'), maybeSent: true });
+        expect(resent).toHaveLength(1);
+        expect(await nextNonce()).toBe(1);
+    });
+
+    it('doesn\'t look for one the node refused', async () => {
+        const { result, calls } = await send([{ error: new Error('Response status: 403') }], [lost]);
+
+        expect(result).toEqual({ error: 'Response status: 403' });
+        expect(calls.map((call) => call.method)).not.toContain('bcn_transaction');
+    });
+});
+
 describe('nonces', () => {
     it('gives transactions sent together consecutive nonces, though the node\'s mempool lags', async () => {
         const { rpcClient, sent } = fakeNode();
@@ -263,6 +348,125 @@ describe('nonces', () => {
         await sendSignedTx(rpcClient, from, unlockKey, fields, new Decimal(1));
 
         expect(sent().map((tx) => [tx.epoch, tx.nonce])).toEqual([[243, 1], [244, 1], [244, 1]]);
+    });
+});
+
+// The public node's mempool nonce can miss what's pending (seen on mainnet, 2026-12-26), and a block can take minutes.
+describe('nonces after more than a minute', () => {
+    // Sends 3 transactions, then a fourth over a minute later, when the node knows those of `known`.
+    const sendLater = async (known: string[], { nonce = 0, answers = {} as Answers } = {}) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        forgetSentNonces();
+        const balance = { nonce: 0 };
+        const node = fakeNode({
+            dna_getBalance: () => ({ result: { balance: '24', nonce: balance.nonce, mempoolNonce: balance.nonce } }),
+            bcn_transaction: ([ hash ]) => ({ result: known.includes(hash as string) ? {} : null }),
+            ...answers,
+        });
+        const send = () => sendSignedTx(node.rpcClient, from, unlockKey, fields, new Decimal(1));
+
+        await send();
+        await send();
+        await send();
+        vi.advanceTimersByTime(61_000);
+        balance.nonce = nonce;
+        const last = await send();
+
+        return { ...node, last, nonces: node.sent().map((tx) => tx.nonce) };
+    };
+
+    it('are kept while the node still knows the transactions', async () => {
+        expect((await sendLater(['0xhash1', '0xhash2', '0xhash3'])).nonces).toEqual([1, 2, 3, 4]);
+    });
+
+    it('only looks up those not mined yet', async () => {
+        const { nonces, calls } = await sendLater(['0xhash3'], { nonce: 2 });
+
+        expect(nonces).toEqual([1, 2, 3, 4]);
+        expect(calls.filter((call) => call.method === 'bcn_transaction').map((call) => call.params)).toEqual([['0xhash3']]);
+    });
+
+    it('go back to the first one the node dropped, which the later ones wait for', async () => {
+        expect((await sendLater(['0xhash1', '0xhash3'])).nonces).toEqual([1, 2, 3, 2]);
+        expect((await sendLater([])).nonces).toEqual([1, 2, 3, 1]);
+    });
+
+    it('are looked up within the minute once one is known to be dropped', async () => {
+        const { rpcClient, sent } = fakeNode({ bcn_transaction: () => ({ result: null }) });
+
+        await sendSignedTx(rpcClient, from, unlockKey, fields, new Decimal(1));
+        recheckSentNonces();
+        await sendSignedTx(rpcClient, from, unlockKey, fields, new Decimal(1));
+        await sendSignedTx(rpcClient, from, unlockKey, fields, new Decimal(1));
+
+        expect(sent().map((tx) => tx.nonce)).toEqual([1, 1, 2]);
+    });
+
+    it('uses an answer from before a transaction known to be mined only when no newer one comes', async () => {
+        vi.useFakeTimers();
+        const { rpcClient, calls } = fakeNode({ dna_getBalance: () => ({ result: { balance: '24', nonce: 0, mempoolNonce: 0 } }) });
+        const { txHash } = await sendSignedTx(rpcClient, from, unlockKey, fields, new Decimal(1));
+
+        const balances = () => calls.filter((call) => call.method === 'dna_getBalance').length;
+        expect((await getNextNonce(rpcClient, from))?.pendingCost.toString()).toBe('1');
+        expect(balances()).toBe(2);
+
+        confirmSentTx(from, txHash!);
+        const next = getNextNonce(rpcClient, from);
+        await vi.runAllTimersAsync();
+
+        expect(await next).toMatchObject({ nonce: 2 });
+        expect(balances()).toBe(10);
+    });
+
+    it.each(['Failed to fetch', 'Response status: 429', 'Response status: 403'])('sends nothing when the node doesn\'t answer about them (%s)', async (message) => {
+        const { nonces, last } = await sendLater([], { answers: { bcn_transaction: () => ({ error: new Error(message) }) } });
+
+        expect(nonces).toEqual([1, 2, 3]);
+        expect(last.error).toContain('did not answer');
+    });
+});
+
+describe('findUnsureTx', () => {
+    const unsure = { from: from.toLowerCase(), epoch: 243, nonce: 1, hash: '0xunsure', maxCost: new Decimal(3) };
+
+    // The answers to each look, in order; the last one from then on.
+    const find = async (looks: unknown[], node = fakeNode()) => {
+        vi.useFakeTimers();
+        const rpcClient = (async (method: string, params: unknown[]) => method === 'bcn_transaction'
+            ? looks.length > 1 ? looks.shift() : looks[0]
+            : node.rpcClient(method, params)) as RpcClient;
+        const found = findUnsureTx(rpcClient, unsure);
+        await vi.runAllTimersAsync();
+
+        return { found: await found, next: await getNextNonce(rpcClient, from) };
+    };
+
+    it('finds it, from a node that lags as well, and counts it as sent from then on', async () => {
+        const { found, next } = await find([{ result: null }, { error: new Error('Failed to fetch') }, { result: {} }]);
+
+        expect(found).toBe('0xunsure');
+        expect(next).toMatchObject({ nonce: 2, pendingCost: new Decimal(3) });
+    });
+
+    it('leaves its nonce to the next one when the node doesn\'t have it', async () => {
+        const { found, next } = await find([{ result: null }]);
+
+        expect(found).toBeNull();
+        expect(next).toMatchObject({ nonce: 1, pendingCost: new Decimal(0) });
+    });
+
+    it('can\'t tell when the node doesn\'t answer', async () => {
+        expect((await find([{ error: new Error('Response status: 429') }])).found).toBeUndefined();
+    });
+
+    it('keeps the nonces sent since', async () => {
+        const node = fakeNode();
+        node.state.mempoolNonce = 1;
+        await sendSignedTx(node.rpcClient, from, unlockKey, fields, new Decimal(1));
+        expect(node.sent()[0].nonce).toBe(2);
+
+        expect((await find([{ result: {} }], node)).next).toMatchObject({ nonce: 3, pendingCost: new Decimal(4) });
     });
 });
 

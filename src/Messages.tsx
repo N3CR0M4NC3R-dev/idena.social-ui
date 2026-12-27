@@ -70,7 +70,8 @@ function Messages() {
     const mainPostMediaAttachment = postMediaAttachmentsRef.current['message-main']?.[0];
 
     // App clears the text and media as it starts sending them, and the recipients go with them. Until then, a failure
-    // keeps all of the message.
+    // keeps all of the message; after that, it puts all of it back (localSubmitMessageHandler). Who it's for and its kind
+    // can't be changed meanwhile, like its text: they would end up with a text meant for others, or meant to be private.
     const [lastSubmittingMessage, setLastSubmittingMessage] = useState<string>(submittingMessage);
 
     if (submittingMessage !== lastSubmittingMessage) {
@@ -155,12 +156,16 @@ function Messages() {
             return;
         }
 
+        const onSend = async (sent: Promise<boolean>) => {
+            if (!await sent) setRecipients(recipients);
+        };
+
         if (showsCost) {
-            handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId);
+            handleOpenRpcSendMessageModal(location, recipients, kind, replyToMessageId, onSend);
             return;
         }
 
-        submitMessageHandler(location, recipients, kind, replyToMessageId);
+        onSend(submitMessageHandler(location, recipients, kind, replyToMessageId));
     };
 
     const removeRecipient = (recipient: string) => {
@@ -202,8 +207,8 @@ function Messages() {
                 <div className="flex flex-col gap-1.5">
                     <p className="text-[13px] text-ink-muted">Start New Conversation</p>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                        <input className="form-field min-w-0 flex-1 text-[12px] md:text-[15px]" placeholder="Recipient address (0x...)" value={addNewRecipient} onChange={e => { setAddressInvalid(''); setAddNewRecipient(e.target.value); }} />
-                        <button type="button" className="btn-outline h-8 flex-none self-start px-4 text-[14px] sm:self-auto" disabled={loadingNewRecipient} onClick={() => addRecipient()}>
+                        <input className="form-field min-w-0 flex-1 text-[12px] md:text-[15px]" placeholder="Recipient address (0x...)" disabled={submitting} value={addNewRecipient} onChange={e => { setAddressInvalid(''); setAddNewRecipient(e.target.value); }} />
+                        <button type="button" className="btn-outline h-8 flex-none self-start px-4 text-[14px] sm:self-auto" disabled={loadingNewRecipient || submitting} onClick={() => addRecipient()}>
                             <UserPlusIcon className="size-4" />
                             {loadingNewRecipient ? 'Loading...' : 'Add Recipient'}
                         </button>
@@ -212,14 +217,14 @@ function Messages() {
                         <span>Invalid address: {addressInvalid}.</span>
                         {addressInvalid === 'pubkey missing' && addNewRecipient !== zeroAddress && <><span className="cursor-pointer text-link hover:underline" onClick={(e) => handleSubmitPubkeyModal(e, addNewRecipient.toLowerCase())}>Manually Provide Pubkey</span><span>then try again{!recipients.length && ', or'}</span></>}
                         {/* The kind can't be chosen before there's a recipient, and a public message needs no pubkey. */}
-                        {addressInvalid === 'pubkey missing' && !recipients.length && <button type="button" className="cursor-pointer text-link hover:underline" disabled={loadingNewRecipient} onClick={() => addRecipient('public')}>Send a Public Message</button>}
+                        {addressInvalid === 'pubkey missing' && !recipients.length && <button type="button" className="cursor-pointer text-link hover:underline" disabled={loadingNewRecipient || submitting} onClick={() => addRecipient('public')}>Send a Public Message</button>}
                     </div>}
                 </div>
                 {/* Hidden rather than removed, as the text box holds its own text: removing the last recipient keeps the draft. */}
                 <div className={formShown ? 'flex flex-col gap-3' : 'hidden'}>
                     <div className="flex flex-col gap-1.5" role="radiogroup" aria-label="Conversation">
                         <div className="flex flex-wrap gap-2">
-                            {messageKinds.map((item) => <button key={item.kind} type="button" role="radio" aria-checked={kind === item.kind} className={`h-8 cursor-pointer rounded-full border px-3 text-[13px] ${kind === item.kind ? 'border-accent bg-accent/25 text-ink ring-1 ring-accent' : 'border-line-strong text-ink-muted hover:bg-ink/5'}`} onClick={() => setKind(item.kind)}>{item.label}</button>)}
+                            {messageKinds.map((item) => <button key={item.kind} type="button" role="radio" aria-checked={kind === item.kind} disabled={submitting} className={`h-8 cursor-pointer rounded-full border px-3 text-[13px] disabled:cursor-default ${kind === item.kind ? 'border-accent bg-accent/25 text-ink ring-1 ring-accent' : 'border-line-strong text-ink-muted enabled:hover:bg-ink/5'}`} onClick={() => setKind(item.kind)}>{item.label}</button>)}
                         </div>
                         <p className="text-[13px] text-ink-muted">{messageKinds.find((item) => item.kind === kind)!.description}</p>
                     </div>
@@ -228,7 +233,7 @@ function Messages() {
                         <div className="flex flex-wrap gap-2">
                             {recipients.map(recipient => <div key={recipient} className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-line-strong pr-1 pl-3 text-[13px] sm:text-[14px]">
                                 <span className="min-w-0 break-all">{recipient}</span>
-                                <button type="button" aria-label="Remove recipient" title="Remove recipient" className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-full hover:bg-ink/10" onClick={() => removeRecipient(recipient)}>
+                                <button type="button" aria-label="Remove recipient" title="Remove recipient" disabled={submitting} className="inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-full enabled:hover:bg-ink/10 disabled:cursor-default" onClick={() => removeRecipient(recipient)}>
                                     <CloseIcon className="size-3.5" />
                                 </button>
                             </div>)}

@@ -129,10 +129,15 @@ function ConversationComponent(props: ConversationComponentProps) {
             return;
         }
 
-        const onSend = () => {
+        // The message quoted is no longer, unless the reply isn't sent.
+        const onSend = async (sent: Promise<boolean>) => {
             const conversation = conversationsRef.current[location];
-            if (conversation) {
-                setDiscussReplyToPostIdHandler(location);
+            if (!conversation) return;
+
+            setDiscussReplyToPostIdHandler(location);
+
+            if (!await sent && !getPostDomSettings(location).discussReplyToPostId) {
+                setPostDomSettings(location, { discussReplyToPostId: replyToMessageId }, true);
             }
         };
 
@@ -141,8 +146,7 @@ function ConversationComponent(props: ConversationComponentProps) {
             return;
         }
 
-        submitMessageHandler(location, recipients, kind, replyToMessageId);
-        onSend();
+        onSend(submitMessageHandler(location, recipients, kind, replyToMessageId));
     };
 
     const localSubmitLikeHandler = async (location: string, recipients: string[], replyToMessageId: string) => {
