@@ -10,7 +10,7 @@ import { RetryIcon, SpinnerIcon } from './icons';
 // export its private key with, a backup of the exported key, done. Nothing is saved or sent anywhere: the exported key
 // and its password are what you log in with, and are filled in on the "Private key" tab once you're done.
 //
-// It closes only with Cancel, on the first step, or Log in, on the last.
+// It closes only with Cancel, on the first step, or Done, on the last.
 
 type Step = 'address' | 'password' | 'backup' | 'done';
 
@@ -259,7 +259,7 @@ function ModalCreateAccountComponent({ onCancel, onCreated }: ModalCreateAccount
                         <p className="mt-1 text-ink-muted [word-break:break-all]">{account.address}</p>
                         <a className="mt-1 text-[15px] text-link hover:underline" href={`https://scan.idena.io/address/${account.address}`} target="_blank" rel="noopener noreferrer">View the address on the explorer</a>
                         <div className="mt-8 flex w-full flex-col gap-3">
-                            <button type="button" className="btn-primary h-10 px-4 text-[15px]" onClick={() => onCreated({ encryptedPrivateKey, password })}>Log in</button>
+                            <button type="button" className="btn-primary h-10 px-4 text-[15px]" onClick={() => onCreated({ encryptedPrivateKey, password })}>Done</button>
                             <button type="button" className="btn-outline h-10 px-4 text-[15px]" onClick={() => goTo('backup')}>Back</button>
                         </div>
                     </div>}
