@@ -9,9 +9,6 @@ type ModalRpcSendMessageComponentProps = {
     modalRpcSendMessageRef: React.RefObject<{ location: string; recipients: string[]; kind: MessageKind; replyToMessageId?: string; onSend?: (sent: Promise<boolean>) => void; }>,
     // Otherwise, everything goes in the transaction.
     canStoreOnIpfs: boolean,
-    // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
-    // left in the transaction unless you choose otherwise when logged in with a private key.
-    storeTextByDefault: boolean,
     // Whether the message has any text.
     hasTextToStore: boolean,
     // Whether the message holds media that can go either way: media picked by IPFS url is already stored.
@@ -27,7 +24,6 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
     const {
         modalRpcSendMessageRef,
         canStoreOnIpfs,
-        storeTextByDefault,
         hasTextToStore,
         hasMediaToStore,
         estimateMessageCostHandler,
@@ -36,7 +32,9 @@ function ModalRpcSendMessageComponent(props: ModalRpcSendMessageComponentProps) 
         closeModal,
     } = props;
 
-    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(canStoreOnIpfs && storeTextByDefault);
+    // Text in the transaction can always be read. On IPFS, only your own node is sure to keep it (it pins it), so it's
+    // left in the transaction unless you choose otherwise.
+    const [storeTextIpfs, setStoreTextIpfs] = useState<boolean>(false);
     const [storeMediaIpfs, setStoreMediaIpfs] = useState<boolean>(canStoreOnIpfs);
 
     const sendCost = useSendCost(`${storeTextIpfs}-${storeMediaIpfs}`, () => {
