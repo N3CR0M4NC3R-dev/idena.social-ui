@@ -9,7 +9,7 @@ type ModalExpandImageComponentProps = {
     modalExpandImageRef: React.RefObject<{ items: MediaItem[], index: number }>,
 };
 
-const pageButtonClassName = 'absolute top-1/2 z-10 flex size-9 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/40 text-white hover:bg-black/60';
+const pageButtonClassName = 'fixed top-1/2 z-10 flex size-12 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/40 text-white hover:bg-neutral-800/75';
 
 function ModalExpandImageComponent(props: ModalExpandImageComponentProps) {
 
@@ -51,13 +51,13 @@ function ModalExpandImageComponent(props: ModalExpandImageComponentProps) {
             <img className="block max-h-[90vh] max-w-[90vw] rounded-2xl" src={objectUrl} />
         </a>
         {imageCount > 1 && <>
-            <button type="button" aria-label="Previous picture" title="Previous picture" className={`${pageButtonClassName} left-2`} onClick={(e) => showOtherHandler(e, -1)}>
-                <ArrowLeftIcon className="size-5" />
+            <button type="button" aria-label="Previous picture" title="Previous picture" className={`${pageButtonClassName} left-3`} onClick={(e) => showOtherHandler(e, -1)}>
+                <ArrowLeftIcon className="size-7" />
             </button>
-            <button type="button" aria-label="Next picture" title="Next picture" className={`${pageButtonClassName} right-2`} onClick={(e) => showOtherHandler(e, 1)}>
-                <ArrowRightIcon className="size-5" />
+            <button type="button" aria-label="Next picture" title="Next picture" className={`${pageButtonClassName} right-3`} onClick={(e) => showOtherHandler(e, 1)}>
+                <ArrowRightIcon className="size-7" />
             </button>
-            <p className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/40 px-2.5 py-0.5 text-[13px] text-white">{`${shownIndex + 1} / ${imageCount}`}</p>
+            <p className="fixed bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-black/40 px-2.5 py-0.5 text-[13px] text-white">{`${shownIndex + 1} / ${imageCount}`}</p>
         </>}
     </>);
 }

@@ -137,9 +137,10 @@ if (!DEBUG) {
 }
 
 const modalExpandImageClassNames = {
-    overlay: modalClassNames.overlay,
-    content: 'absolute top-1/2 left-1/2 max-h-[90vh] max-w-[90vw] -translate-x-1/2 -translate-y-1/2 outline-none',
-    closeButton: 'absolute top-2 left-2 bg-black/40 text-white hover:bg-black/60',
+    overlay: 'fixed inset-0 z-50 flex items-center justify-center bg-black/90',
+    // Centered by the overlay, not by a transform: a transform would keep the fixed buttons and counter inside the picture.
+    content: 'relative max-h-[90vh] max-w-[90vw] outline-none',
+    closeButton: 'fixed top-3 left-3 bg-black/40 text-white hover:bg-neutral-800/75',
 };
 
 Modal.setAppElement('#root');
