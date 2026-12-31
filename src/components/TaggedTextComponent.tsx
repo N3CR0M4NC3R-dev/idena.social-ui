@@ -17,12 +17,16 @@ function TaggedTextComponent({ lines }: { lines: string[] }) {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tags]);
 
-    return lines.map((line, i) => <Fragment key={i}>
+    // Nothing at all, not an empty span: a message without text hides its bubble (empty:hidden).
+    if (lines.length < 2 && !lines[0]) return null;
+
+    // pre-wrap keeps the text's own spaces (indents, ASCII art), which HTML would collapse.
+    return <span className="whitespace-pre-wrap">{lines.map((line, i) => <Fragment key={i}>
         {splitTags(line).map(({ text, address }, j) => address
             ? <Link key={j} to={`/profile/${address}`} title={address} className="text-link hover:underline">{getDisplayTag(address, postersRef.current[address])}</Link>
             : text)}
         {i < lines.length - 1 && <br />}
-    </Fragment>);
+    </Fragment>)}</span>;
 }
 
 export default TaggedTextComponent;
