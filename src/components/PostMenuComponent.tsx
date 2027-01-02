@@ -17,7 +17,7 @@ const itemClassName = 'block w-full cursor-pointer px-4 py-2.5 text-left text-[1
 const MENU_HEIGHT_ESTIMATE = 360;
 const MENU_GAP = 4;
 
-// Actions the contract would refuse are shown disabled, with the reason.
+// Actions the contract would refuse, or that have to wait, are shown disabled, with the reason.
 function PostMenuComponent(props: PostMenuComponentProps) {
 
     const {
@@ -31,6 +31,7 @@ function PostMenuComponent(props: PostMenuComponentProps) {
         sessionVerified,
         moderatorRole,
         handleOpenModerationSheet,
+        submitting,
         submitDeletePostHandler,
     } = useAppContext();
 
@@ -133,7 +134,12 @@ function PostMenuComponent(props: PostMenuComponentProps) {
             {open && createPortal(<div ref={menuRef} role="menu" style={position} className="z-40 w-64 overflow-hidden rounded-xl border border-line bg-canvas py-1 shadow-lg" onMouseDown={stop} onClick={stop}>
                 <button type="button" role="menuitem" className={itemClassName} onClick={copyLink}>{copied ? 'Link copied' : 'Copy link'}</button>
                 <a role="menuitem" className={itemClassName} href={`https://scan.idena.io/transaction/${post.txHash}`} target="_blank" rel="noopener noreferrer" onClick={close}>View on explorer</a>
-                {canDelete && <button type="button" role="menuitem" className={itemClassName} onClick={deletePost}>Delete post…</button>}
+                {canDelete && (submitting
+                    ? <div role="menuitem" aria-disabled="true" className="px-4 py-2.5 text-[15px]/5 text-ink-muted">
+                        Delete post
+                        <span className="block text-[13px]">Wait until what you're sending is sent.</span>
+                    </div>
+                    : <button type="button" role="menuitem" className={itemClassName} onClick={deletePost}>Delete post…</button>)}
                 {moderationConfig && canReport && <>
                     <button type="button" role="menuitem" className={itemClassName} onClick={(e) => openSheet(e, { kind: 'reportPost', hash: post.txHash, author })}>Report post…</button>
                     <button type="button" role="menuitem" className={itemClassName} onClick={(e) => openSheet(e, { kind: 'reportAccount', address: author })}>{`Report ${authorDisplay}…`}</button>

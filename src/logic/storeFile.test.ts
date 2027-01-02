@@ -156,7 +156,7 @@ describe('storeFile', () => {
     it('with your own node: adds and pins the file, then has the node pay', async () => {
         const { rpcClient, calls } = fakeNode();
 
-        expect(await storeFile(rpcClient, bytes, from, { loginMethod: 'rpc' })).toEqual({ ipfsUrl: `ipfs://${rawCid}` });
+        expect(await storeFile(rpcClient, bytes, from, { loginMethod: 'rpc' })).toEqual({ ipfsUrl: `ipfs://${rawCid}`, txHash: '0xhash' });
         expect(calls.map((call) => call.method)).toEqual(['ipfs_add', 'dna_getBalance', 'dna_epoch', 'dna_storeToIpfs']);
         expect(calls[0].params).toEqual(['0x010203ff', true]);
         expect(calls[3].params).toEqual([{ cid: rawCid, nonce: 7, epoch: 248 }]);

@@ -1,6 +1,6 @@
 import type { PostMediaAttachment } from '../App.exports';
-import type { StoreFile } from './asyncUtils';
 import type { PreparedLongVideo } from './longVideoPrepare';
+import type { StoreFile } from './asyncUtils';
 import { str2bytes } from './utils';
 
 // A text or media stored on IPFS, and paid for, for a message that isn't sent yet. Its composer keeps it until it's sent,
@@ -10,7 +10,8 @@ import { str2bytes } from './utils';
 // Without ipfsUrl, it couldn't be stored, as far as is known. encryptedBytes: what was to be stored then, for a private
 // message. Encrypted anew, it would be another file, and the first one paid for in vain if it was stored after all
 // (sendStoreTx in storeFile.ts).
-export type UnsentFile = { source: string | File, ipfsUrl?: string, password?: string, encryptedBytes?: Uint8Array };
+// storeTxHash: of the transaction that stored it.
+export type UnsentFile = { source: string | File, ipfsUrl?: string, storeTxHash?: string, password?: string, encryptedBytes?: Uint8Array };
 
 // A file stored for a private message isn't used in a public one, which can't hold its key, nor one stored for a public
 // message in a private one, as anyone can read it.
@@ -33,7 +34,7 @@ type PostFilesInput = {
     storeMedia: boolean,
     store: StoreFile,
     storeLongVideo: (longVideo: PreparedLongVideo) => Promise<string | undefined>,
-    onMediaStored: (attachment: PostMediaAttachment, ipfsUrl: string) => void,
+    onMediaStored: (attachment: PostMediaAttachment, stored: Pick<PostMediaAttachment, 'ipfsUrl' | 'storeTxHash'>) => void,
 };
 
 // Stores a post's files, but for the media stored already, and gives its text and media as the post then holds them.
@@ -49,18 +50,18 @@ export const storePostFiles = async (input: PostFilesInput): Promise<{ text: str
 
         if (attachment.ipfsUrl || (!longVideo && !storeMedia)) continue;
 
-        const ipfsUrl = longVideo ? await storeLongVideo(longVideo) : await store(new Uint8Array(await file.arrayBuffer()));
+        const stored = longVideo ? { ipfsUrl: await storeLongVideo(longVideo) } : await store(new Uint8Array(await file.arrayBuffer()));
 
-        if (!ipfsUrl) return;
+        if (!stored?.ipfsUrl) return;
 
-        onMediaStored(attachment, ipfsUrl);
-        media[index] = ipfsUrl;
+        onMediaStored(attachment, stored);
+        media[index] = stored.ipfsUrl;
     }
 
     if (!storeText || !text) return { text, media };
 
     // After the media: when one of them couldn't be stored, the text isn't paid for in vain.
-    const ipfsUrl = await store(str2bytes(text));
+    const stored = await store(str2bytes(text));
 
-    return ipfsUrl ? { text: ipfsUrl, media } : undefined;
+    return stored?.ipfsUrl ? { text: stored.ipfsUrl, media } : undefined;
 };

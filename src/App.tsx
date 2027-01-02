@@ -1,13 +1,13 @@
-import { useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useReducer, useRef, useState } from 'react';
 import Modal from 'react-modal';
 import { IdenaApprovedAds, type ApprovedAd } from 'idena-approved-ads';
 import { type Post, type Poster, type Tip, saveReplyPostId, deOrphanReplyPosts, submitPost, submitSendTip, prepareMediaAttachment, getPastTxsWithIdenaIndexerApi, getRpcClient, type RpcClient, getNewPostLatestActivity, getblockTxsWithIdenaIndexerApi, getBlockAtWithIdenaIndexerApi, getLastBlockWithIdenaIndexerApi, submitMessage, buildMessageBody, getLikeCall, getSendTipCall, resolveNewTextForPosts, resolveNewMediaForPosts, type Message, getPubkeyWithIdenaIndexerApi, getPubkeyWithRpc, buildMessageContent, type PostTips, getTxEventsWithIdenaIndexerApi, getMedia, getMessage, getPosterPromise, resolveNewTextForMessages, resolveNewMediaForMessages, getTxWithIdenaIndexerApi, hasRetryableMediaError, hasRetryablePostMediaError, IndexerRateLimitedError, getErrorLoadingMediaFile, getPostMedia, type MessagePromise, type MediaPromise, type MediaItem, type PostMediaPromise, postNeedsContent, isPostTextOnIpfs, isPostMediaOnIpfs, submitLike, submitDeletePost, getPayloadWithRpc, getPayloadWithIndexerApiOrRpc, getNameHolderWithRpc, TEXT_NOT_LOADED } from './logic/asyncUtils';
-import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, type DeleteMarker, type LikeAction } from './logic/contract';
+import { allContractMethods, CONTRACT_ADDRESS, CONTRACT_FIRST_BLOCK, CONTRACT_FROM, contractMethods, findEvent, isLaterLikeAction, lowerAddress, payloadMethods, readId, readIndexerEvents, readRpcEvents, tipToBaseUnits, unverifiedDetails, type DeleteMarker, type IdentityDetails, type LikeAction } from './logic/contract';
 import { deletesStore, getDeletedPost, getDeleteKey, getLikeNotification, getLikeNotificationKey, getLikePost, getModerationPreview, getNewPost, likesStore, processDelete, processLike, processMessage, processTip, withPostContent } from './logic/contractScan';
 import * as preV7 from './logic/preV7';
-import type { MessageBody, MessageKind, MessageReader } from './logic/messageFormat';
+import { getConversationKey, type MessageBody, type MessageKind, type MessageReader } from './logic/messageFormat';
 import { hexToUint8Array } from 'idena-sdk-js-lite';
-import { extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getMaxPostMedia, hasLongVideo, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable } from './logic/utils';
+import { extractPubkeyAddressFromPrivateKey, filterIndexerApiBalanceUpdates, filterTransactionsByCutoffTimestamp, getContractAt, getDisplayAddress, getNextContract, getNotifications, getNotificationKey, getInlineMediaBytes, getMakePostTransactionPayload, getMaxPostMedia, getSendMessageTransactionPayload, hasLongVideo, getTextAndMediaForPost, getTimestampFromIndexerApi, isObjectEmpty, isProfilePicUnavailable, likeEmoji } from './logic/utils';
 import IdenaAdPng from './assets/idena_ad.png';
 import IdenaAdThumbPng from './assets/idena_ad_thumb.png';
 import IdenaLogo from './assets/idena_logo.png';
@@ -30,9 +30,11 @@ import ModalLongVideoKeepCopyComponent from './components/ModalLongVideoKeepCopy
 import ModalLongVideoStoreComponent from './components/ModalLongVideoStoreComponent';
 import { sendProfileCall, type PreparedProfileCall } from './logic/profileEdit';
 import ScrollToTopButtonComponent from './components/ScrollToTopButtonComponent';
+import SendFailuresComponent from './components/SendFailuresComponent';
 import { CloseIcon, DocumentIcon } from './components/icons';
 import { getMediaKind, getMediaNoun, MAX_INLINE_MEDIA_KB, MAX_POST_MEDIA_ITEMS, sniffMediaFormat } from './logic/media';
-import { storeLongVideo } from './logic/longVideoPost';
+import { isStoringOnNetwork } from './logic/longVideoNetworkStore';
+import { holdsPaidPieces, KEEP_PAGE_OPEN, storeLongVideo } from './logic/longVideoPost';
 import { canSendFiles, storeFile } from './logic/storeFile';
 import type { StoringProgress } from './logic/storePacing';
 import { findUnsentFile, storePostFiles, type UnsentFile } from './logic/unsentFiles';
@@ -50,12 +52,17 @@ import { getModeratorRole, getPostHiddenStatus, getVouchesGiven, isPublicMessage
 import { sendModerationCall, type PreparedModerationCall } from './logic/moderationActions';
 import ModalModerationComponent from './components/ModalModerationComponent';
 import { applyScannedTransaction, isModerationContractCall, loadModeration, pruneConfirmedTransactions, refreshModerationEpoch, setOwnReporter, syncModeration, syncModerationFromNode, syncModerationReports } from './logic/moderationSync';
-import { countNewReportGroups, notePostTxHash } from './logic/moderationReports';
+import { countNewReportGroups, findPostByTxHash, notePostTxHash } from './logic/moderationReports';
 import { findTags, getTagStatus, resolveTags } from './logic/userTags';
-import { mergeLatestActivity } from './logic/latestActivity';
+import { insertByTime, mergeLatestActivity, mergeSortedByTime } from './logic/latestActivity';
 import { getPostActivityKey, getTipActivityKey, mergeActivityFeed } from './logic/activityFeed';
 import { checkFullAccessNode, defaultNodeUrl, endSession, onLogoutElsewhere, readBrowsingNode, readSession, removeStaleSessionData, setLoginNotice, takeLoginNotice, updateSessionAddress, type NodeAccess } from './logic/session';
 import { logOutAndForget } from './logic/accountData';
+import { addSendFailure, getFailedOutcome, getPendingDelete as findPendingDelete, getPendingLike, getPendingMessageLikes as getPendingMessageLikeActions, getPendingTips, withoutFailedSend, type FailedOutcome, type PendingAction, type SendFailure, type WithPendingStatus } from './logic/pendingActions';
+import { checkDropped, getFailedSend } from './logic/pendingContent';
+import { createPendingMessage, findSentMessage, withSentMessageContent, type PendingMessage } from './logic/pendingMessages';
+import { createPendingPost, findSentPost, getPendingPostParent, withSentContent, type PendingPost } from './logic/pendingPosts';
+import { followTx, type TxOutcome } from './logic/pendingTx';
 import type { SentTx, TxSigner, UnlockKey } from './logic/signedTx';
 import { getUnlockedKey, unlockExportedKey } from './logic/keyVault';
 
@@ -73,6 +80,8 @@ const {
     unlike: unlikeMethod,
 } = contractMethods;
 const messageMethods: string[] = [sendMessageMethod, sendPublicMessageMethod];
+
+type SendingKind = 'post' | 'message' | 'like' | 'tip' | 'delete';
 const validatedStates = ['Newbie', 'Verified', 'Human'];
 const defaultAd = {
     title: 'IDENA: Proof-of-Person blockchain',
@@ -87,8 +96,6 @@ const SCANNING_INTERVAL = 10;
 const ADS_INTERVAL = 10000;
 const SCAN_PAST_POSTS_TTL = 1 * 60;
 const INDEXER_API_ITEMS_LIMIT = 20;
-// How long something sent shows as being sent, at least: your own node can answer at once.
-const MIN_SENDING_MS = 2000;
 const MODERATION_STARTUP_WAIT_MS = 5000;
 // After switching to RPC (or starting with it), moderation is still polled until a sync succeeds this long after: by
 // then the indexer has listed the transactions mined before the block scanner started reading their receipts.
@@ -218,9 +225,9 @@ function App() {
     const [storingFiles, setStoringFiles] = useState<StoringProgress & { attachmentId: string }>();
     // While the names a post or message tags are looked up, before it's sent.
     const [resolvingTags, setResolvingTags] = useState<boolean>(false);
-    // Where a post, message, like or tip is being sent from, until the node answers (sendLocked). Nothing else is sent
+    // Where a post, message, like, tip or delete is being sent from, until the node answers (sendLocked). Nothing else is sent
     // meanwhile, and no composer is used: one gets everything back if it's refused, so nothing else may be typed in it.
-    const [sendingFrom, setSendingFrom] = useState<{ kind: 'post' | 'message' | 'like' | 'tip', location: string }>();
+    const [sendingFrom, setSendingFrom] = useState<{ kind: SendingKind, location: string }>();
     const submitting = !!storingFiles || resolvingTags || !!sendingFrom;
     const browserStateHistoryRef = useRef<Record<string, BrowserStateHistorySettings>>({});
     const postMediaAttachmentsRef = useRef<Record<string, PostMediaAttachment[] | undefined>>({});
@@ -229,6 +236,8 @@ function App() {
     // The text of a post or message that wasn't sent, when its text box wasn't on the page, by the box's id: the box
     // takes it once it is (TagTextareaComponent).
     const unsentTextsRef = useRef<Record<string, string>>({});
+    // The message quoted by one that's back in its conversation's composer, by conversationKey: its page takes it.
+    const unsentQuotesRef = useRef<Record<string, string>>({});
     const tipsRef = useRef<Record<string, Tip>>({});
     const postTipsRef = useRef<Record<string, PostTips>>({});
     const postLatestActivityRef = useRef({} as Record<string, number>);
@@ -255,11 +264,24 @@ function App() {
 
     // postId → liker → their latest like or unlike.
     const postLikesRef = useRef<Record<string, Record<string, LikeAction>>>({});
+    // The transactions of the likes and unlikes read so far. Yours are read twice: once in a block, then by the scan.
+    const readLikesRef = useRef<Set<string>>(new Set());
+    // Your likes and tips not in a block yet, in the order they were sent (pendingActions.ts), and what failed.
+    const pendingActionsRef = useRef<PendingAction[]>([]);
+    // Your posts, replies and comments not in a block yet, or that failed, in the order they were sent (pendingPosts.ts).
+    const pendingPostsRef = useRef<PendingPost[]>([]);
+    // Your messages, as the posts above (pendingMessages.ts).
+    const pendingMessagesRef = useRef<PendingMessage[]>([]);
+    // postId, or messagePrefix and a message's id → the id it had as a pending one: lists keep the same element for it, so
+    // that its pictures don't flash.
+    const pendingPostIdsRef = useRef<Record<string, string>>({});
+    const settlingRef = useRef<Promise<void>>(Promise.resolve());
+    const [sendFailures, setSendFailures] = useState<SendFailure[]>([]);
     const deleteMarkersRef = useRef<Record<string, DeleteMarker>>({});
 
     const [modalOpen, setModalOpen] = useState<string>('');
-    const modalLikePostsRef = useRef<(Post | Message)[]>([]);
-    const modalTipsRef = useRef<Tip[]>([]);
+    const modalLikePostsRef = useRef<WithPendingStatus<Post | Message>[]>([]);
+    const modalTipsRef = useRef<WithPendingStatus<Tip>[]>([]);
     const modalAddMediaRef = useRef<string>('');
     const [longVideoHosting, setLongVideoHosting] = useState<LongVideoHosting>();
     const [longVideoPick, setLongVideoPick] = useState<{ attachmentId: string, file: File }>();
@@ -452,7 +474,41 @@ function App() {
         ? syncModerationFromNode(rpcClientRef.current!, !!moderatorRoleRef.current)
         : syncModeration(indexerApiUrlRef.current);
 
+    const isStoringVideo = (location: string) => storingFiles?.kind === 'video' && storingFiles.attachmentId === `post-${location}`;
+
+    // Under a composer's buttons, from when a long video's first piece is stored until it's posted.
+    const getComposerWarning = (location: string) =>
+        isStoringVideo(location) || holdsPaidPieces(postMediaAttachmentsRef.current[`post-${location}`]) ? KEEP_PAGE_OPEN : undefined;
+
+    // Whether a reload would forget which pieces of a long video are paid for: one being stored, in a composer, or in a post
+    // that isn't in a block yet.
+    const wouldLosePaidPieces = () => storingFiles?.kind === 'video'
+        || isStoringOnNetwork()
+        || Object.values(postMediaAttachmentsRef.current).some(holdsPaidPieces)
+        || pendingPostsRef.current.some(({ attachments }) => holdsPaidPieces(attachments));
+
+    // The browser then asks whether to leave. Not when the session has ended: the page can't be used any more. Phones may
+    // not ask, and close tabs of their own accord, so it's also said on the page (KEEP_PAGE_OPEN).
+    const sessionEndedRef = useRef(false);
+
+    const beforeUnloadHandler = useEffectEvent((e: BeforeUnloadEvent) => {
+        if (sessionEndedRef.current || !wouldLosePaidPieces()) return;
+
+        e.preventDefault();
+        // For older browsers.
+        e.returnValue = true;
+    });
+
+    useEffect(() => {
+        const handler = (e: BeforeUnloadEvent) => beforeUnloadHandler(e);
+
+        window.addEventListener('beforeunload', handler);
+
+        return () => window.removeEventListener('beforeunload', handler);
+    }, []);
+
     const endSessionAndReload = (notice: string) => {
+        sessionEndedRef.current = true;
         endSession({ manual: false });
         setLoginNotice(notice);
         clearBlocksCapturedRange().then(() => window.location.replace('/login'));
@@ -461,10 +517,13 @@ function App() {
     // Logs out and forgets the account in this browser: its session, and its messages, notifications and read status.
     // Other tabs logged in with it log out too.
     const logoutHandler = () => {
-        if (!confirm('Log out? Your login, messages and notifications will be removed from this browser.')) {
+        const videoNote = wouldLosePaidPieces() ? ' The video you\'re storing or posting isn\'t done yet: you could have to pay to store it again.' : '';
+
+        if (!confirm(`Log out? Your login, messages and notifications will be removed from this browser.${videoNote}`)) {
             return;
         }
 
+        sessionEndedRef.current = true;
         logOutAndForget(postersAddressRef.current);
     };
 
@@ -476,6 +535,7 @@ function App() {
         // The tab that logged out clears the account's data: this one only ends its session.
         return onLogoutElsewhere((address) => {
             if (address === postersAddressRef.current.toLowerCase()) {
+                sessionEndedRef.current = true;
                 endSession({ manual: true });
                 window.location.replace('/');
             }
@@ -1013,7 +1073,10 @@ function App() {
 
         if (method === makePostMethod) {
             const postId = readId(event?.args[1]);
-            if (!postId || deleteMarkersRef.current[getDeleteKey(postId, sender)] || getPostHiddenStatus(getModerationPreview(eventTransaction, sender, postId))) return;
+            if (!postId || deleteMarkersRef.current[getDeleteKey(postId, sender)] || getPostHiddenStatus(getModerationPreview(eventTransaction, sender, postId))) {
+                eventTransaction.payloadArgs = undefined;
+                return;
+            }
         } else if (method === sendPublicMessageMethod) {
             if (getPostHiddenStatus(getModerationPreview(eventTransaction, sender))) {
                 eventTransaction.payloadUnavailable = true;
@@ -1022,6 +1085,9 @@ function App() {
         } else if (!canUseMessages) {
             return;
         }
+
+        // You sent it from here.
+        if (eventTransaction.payloadArgs) return;
 
         const expected = { txHash: eventTransaction.txHash, contract: contract!, method, sender };
         const payloadArgs = isContentSourceRpc
@@ -1041,7 +1107,8 @@ function App() {
         const postLikes = postLikesRef.current[likeAction.postId] ?? {};
         const current = postLikes[likeAction.liker];
 
-        if (current?.txHash === likeAction.txHash) return {};
+        if (readLikesRef.current.has(likeAction.txHash)) return {};
+        readLikesRef.current.add(likeAction.txHash);
         if (!isLaterLikeAction(current, likeAction, isRecurseForward)) return { supersededLike: likeAction.liked ? likeAction : undefined };
 
         postLikesRef.current[likeAction.postId] = { ...postLikes, [likeAction.liker]: likeAction };
@@ -1059,7 +1126,7 @@ function App() {
         if (likeAction.liked) {
             likePost = getLikePost(likeAction, postsRef.current[likeAction.postId]);
             postsRef.current[likePost.postId] = likePost;
-            profileActivity.likes = isRecurseForward ? [likePost.postId, ...profileActivity.likes] : [...profileActivity.likes, likePost.postId];
+            profileActivity.likes = insertByTime(profileActivity.likes, likePost.postId, (postId) => postsRef.current[postId]?.timestamp, isRecurseForward);
         }
 
         profileActivityRef.current[likeAction.liker] = profileActivity;
@@ -1067,12 +1134,91 @@ function App() {
         return { likePost, supersededLike: current?.liked ? current : undefined };
     };
 
-    const getPostLikes = (postId: string) => Object.values(postLikesRef.current[postId] ?? {})
-        .filter((likeAction) => likeAction.liked)
-        .sort((a, b) => b.timestamp - a.timestamp)
-        .map((likeAction) => postsRef.current[getLikePost(likeAction).postId] ?? getLikePost(likeAction, postsRef.current[postId]));
+    // Your likes and tips not in a block yet, less the ones the scan has read since: those show as everyone's.
+    const getPendingActions = () => pendingActionsRef.current.filter(({ txHash }) => !txHash || !(readLikesRef.current.has(txHash) || tipsRef.current[txHash]));
 
-    const isPostLikedByYou = (postId: string) => !!postLikesRef.current[postId]?.[postersAddressRef.current.toLowerCase()]?.liked;
+    const getPendingLikeStatus = (postId: string) => getPendingLike(getPendingActions(), postId)?.status;
+
+    const getPendingDelete = (postId: string) => postsRef.current[postId]?.deleted ? undefined : findPendingDelete(pendingActionsRef.current, postId);
+
+    const getOwnDetails = (): IdentityDetails => {
+        const poster = postersRef.current[postersAddressRef.current.toLowerCase()];
+        return poster ? { stake: Math.round(Number(poster.stake)) || 0, state: poster.state, age: poster.age } : unverifiedDetails;
+    };
+
+    const isPostLikedByYouInBlock = (postId: string) => !!postLikesRef.current[postId]?.[postersAddressRef.current.toLowerCase()]?.liked;
+
+    const isPostLikedByYou = (postId: string) => {
+        const pendingLike = getPendingLike(getPendingActions(), postId);
+        return pendingLike ? pendingLike.kind === 'like' : isPostLikedByYouInBlock(postId);
+    };
+
+    const getPostLikes = (postId: string): WithPendingStatus<Post>[] => {
+        const liker = postersAddressRef.current.toLowerCase();
+        const pendingLike = getPendingLike(getPendingActions(), postId);
+        const likePosts = Object.values(postLikesRef.current[postId] ?? {})
+            .filter((likeAction) => likeAction.liked && !(pendingLike?.kind === 'unlike' && likeAction.liker === liker))
+            .sort((a, b) => b.timestamp - a.timestamp)
+            .map((likeAction) => postsRef.current[getLikePost(likeAction).postId] ?? getLikePost(likeAction, postsRef.current[postId]));
+
+        if (pendingLike?.kind !== 'like' || isPostLikedByYouInBlock(postId)) return likePosts;
+
+        const likeAction = { txHash: pendingLike.txHash ?? '', postId, liker, liked: true, timestamp: 0, likerDetails_atTimeOfLike: getOwnDetails() };
+        return [{ ...getLikePost(likeAction), pendingStatus: pendingLike.status }, ...likePosts];
+    };
+
+    // pendingStatus: the last one's that isn't in a block yet.
+    const getPostTips = (postId: string): WithPendingStatus<{ totalAmount: number, tips: WithPendingStatus<Tip>[] }> => {
+        const { totalAmount = 0, tips = [] } = postTipsRef.current[postId] ?? {};
+        const pendingTips = getPendingTips(getPendingActions(), postId).map(({ amount = 0, txHash = '', status }) => ({
+            postId,
+            txHash,
+            timestamp: 0,
+            tipper: postersAddressRef.current.toLowerCase(),
+            tipperDetails_atTimeOfTip: getOwnDetails(),
+            amount,
+            leftoverAmount: 0,
+            pendingStatus: status,
+        }));
+
+        return {
+            totalAmount: pendingTips.reduce((sum, tip) => sum + tip.amount, totalAmount),
+            tips: [...pendingTips, ...tips.map((txHash) => tipsRef.current[txHash])],
+            pendingStatus: pendingTips[0]?.pendingStatus,
+        };
+    };
+
+    // Your posts not in a block yet, or that failed, listed under parentId (getPendingPostParent): newest first. Less the
+    // ones the scan has read since, once they show as everyone's.
+    const getPendingPosts = (parentId: string) => pendingPostsRef.current.filter((pending) => {
+        if (getPendingPostParent(pending) !== parentId) return false;
+
+        const scannedPost = pending.txHash && findPostByTxHash(postsRef.current, pending.txHash);
+        return !scannedPost || (scannedPost.postLevel === 'Post' && !latestPostsRef.current.includes(scannedPost.postId));
+    }).reverse();
+
+    const getPendingPost = (postId: string) => pendingPostsRef.current.find(({ id }) => id === postId);
+
+    // Your messages not in a block yet, or that failed, newest first. Less the ones listed in the conversation since.
+    const getPendingMessages = (conversationKey: string) => pendingMessagesRef.current.filter(({ message, messageId }) =>
+        message.conversationKey === conversationKey && !(messageId && conversationsRef.current[conversationKey].messages.includes(messageId))).reverse();
+
+    const getPendingMessageLikes = (messageId: string) => getPendingMessageLikeActions(pendingActionsRef.current, messagePrefix + messageId).map(({ txHash = '', status }) => ({
+        txHash,
+        timestamp: 0,
+        sender: postersAddressRef.current.toLowerCase(),
+        sendersDetails_atTimeOfMessage: getOwnDetails(),
+        message: likeEmoji,
+        isLike: true,
+        pendingStatus: status,
+    } as WithPendingStatus<Message>));
+
+    // A conversation moves to the top when you send a message, and keeps its place there once it's in a block.
+    const getConversationActivity = () => pendingMessagesRef.current.length
+        ? [...new Set([...pendingMessagesRef.current.map(({ message }) => message.conversationKey).reverse(), ...latestConversationActivity])]
+        : latestConversationActivity;
+
+    const getPostListKey = (postId: string) => pendingPostIdsRef.current[postId] ?? postId;
 
     const applyDeleteMarker = async (deleteMarker: DeleteMarker) => {
         deleteMarkersRef.current[getDeleteKey(deleteMarker.postId, deleteMarker.deleter)] = deleteMarker;
@@ -1104,6 +1250,466 @@ function App() {
         if (posterPromises.length) {
             Promise.allSettled(posterPromises).then(() => forceUpdate());
         }
+    };
+
+    // Adds what these transactions did (posts, tips, likes, deletes and messages) to what the app shows, and notifies you of
+    // it. Scanning forward, they're newer than everything there, and scanning backward, older. What's there already is left
+    // as it is. Gives the transactions that count as captured: the others are ignored from now on (cacheIgnore).
+    const applyTransactions = async (
+        transactionsWithDetails: (EventTransaction | TransactionCached)[],
+        isRecurseForward: boolean,
+        isContentSourceRpc: boolean,
+        address: string,
+    ) => {
+        await Promise.all(transactionsWithDetails.map((transaction) => fetchPayload(transaction, isContentSourceRpc)));
+
+        const timeOfPost = (postId: string) => postsRef.current[postId]?.timestamp ?? 0;
+        const newLatestPosts: string[] = [];
+        // Posts whose latest activity this step changed, to move in the Latest activity feed.
+        const changedActivityPostIds = new Set<string>();
+        // Posts and tips this step added, to merge into the Activity feed.
+        const newActivityKeys: string[] = [];
+        // Yours among them that were shown as unconfirmed, or failed, until now.
+        const sentPostsRead: PendingPost[] = [];
+
+        const posterPromises: Promise<Poster | undefined>[] = [];
+        const messagePromises = [];
+        const mediaPromises: PostMediaPromise[] = [];
+
+        const transactionsAccepted: (EventTransaction | TransactionCached)[] = [];
+        const messageTransactions: (EventTransaction | TransactionCached)[] = [];
+
+        for (let index = 0; index < transactionsWithDetails.length; index++) {
+            const transaction = transactionsWithDetails[index];
+            const cachedTx = (transaction as TransactionCached).cachedItem;
+
+            const isPreV7 = !cachedTx && preV7.isContract(transaction.contract);
+
+            if ([sendTipMethod].includes(transaction.method)) {
+
+                const { newTip, continued: tipContinued } = cachedTx
+                    ? { newTip: (cachedTx as Tip) }
+                    : isPreV7 ? await preV7.processTip(transaction as EventTransaction, tipsRef) : await processTip(transaction as EventTransaction, tipsRef);
+
+                const continued = newTip && tipsRef.current[newTip.txHash] ? 'already-captured' : tipContinued;
+
+                if (continued) {
+                    if (continued === 'already-captured') {
+                        transactionsAccepted.push(transaction);
+                    } else {
+                        await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
+                    }
+                    continue;
+                }
+
+                transactionsAccepted.push(transaction);
+
+                const posterPromise = getPosterPromise(
+                    newTip!.tipper,
+                    postersRef,
+                    findPostsWithRef.current === 'indexer-api',
+                    rpcClientRef.current!,
+                    indexerApiUrlRef,
+                );
+
+                const existingPostTips = postTipsRef.current[newTip!.postId];
+                tipsRef.current[newTip!.txHash] = newTip!;
+
+                // By time: a tip you sent is added once it's in a block, before the scan gets to those ahead of it.
+                const updatedPostTips: PostTips = {
+                    postId: newTip!.postId,
+                    totalAmount: (existingPostTips?.totalAmount ?? 0) + newTip!.amount,
+                    tips: insertByTime(existingPostTips?.tips ?? [], newTip!.txHash, (txHash) => tipsRef.current[txHash].timestamp, isRecurseForward),
+                };
+
+                postTipsRef.current[newTip!.postId] = updatedPostTips;
+
+                // The one you sent, whose hash isn't known yet (signed in the Idena Web App, say): it would count twice.
+                if (isRecurseForward && newTip!.tipper === address.toLowerCase() && !pendingActionsRef.current.some(({ txHash }) => txHash === newTip!.txHash)) {
+                    const pendingTip = getPendingTips(pendingActionsRef.current, newTip!.postId).filter(({ txHash, amount }) => !txHash && amount === newTip!.amount).at(-1);
+                    if (pendingTip) pendingTip.txHash = newTip!.txHash;
+                }
+
+                newActivityKeys.push(getTipActivityKey(newTip!.txHash));
+
+                if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
+
+                // transient Post representation of a Tip
+                const newPost = {
+                    postId: newTip!.txHash,
+                    replyToPostId: newTip!.postId,
+                    timestamp: newTip!.timestamp,
+                } as Post;
+
+                const newPostLatestActivity = getNewPostLatestActivity(
+                    isRecurseForward,
+                    newPost!,
+                    postsRef,
+                    postLatestActivityRef,
+                );
+
+                Object.assign(postLatestActivityRef.current, newPostLatestActivity);
+                Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
+
+                const profileActivity = { ...(profileActivityRef.current[newTip!.tipper] ?? defaultProfileActivity) };
+                profileActivity.tips = insertByTime(profileActivity.tips, `${newTip!.postId}|${newTip!.txHash}`, (postIdTxHash) => tipsRef.current[postIdTxHash.split('|')[1]].timestamp, isRecurseForward);
+                profileActivityRef.current[newTip!.tipper] = profileActivity;
+
+                if (postsRef.current[newTip!.postId!]?.poster === address.toLowerCase()) {
+                    const newNotification: NotificationItem = { timestamp: newTip!.timestamp, postId: newTip!.postId, type: 'tip', read: false, tipTxHash: newTip!.txHash };
+                    const added = await addNotification(newNotification, address);
+                    if (added) setUnreadNotifications(current => current + 1);
+                }
+
+                continue;
+            }
+
+            if ([likeMethod, unlikeMethod].includes(transaction.method)) {
+                const { likeAction } = cachedTx ? { likeAction: cachedTx as LikeAction } : await processLike(transaction as EventTransaction);
+
+                if (!likeAction) {
+                    await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
+                    continue;
+                }
+
+                transactionsAccepted.push(transaction);
+
+                const { likePost, supersededLike } = applyLikeAction(likeAction, isRecurseForward);
+
+                if (supersededLike) {
+                    await removeNotification(getLikeNotificationKey(supersededLike), address);
+                }
+
+                if (likePost) {
+                    newActivityKeys.push(getPostActivityKey(likePost.postId));
+
+                    // Scanning backward, the liked post usually isn't loaded yet: it notifies when it is.
+                    const likeNotification = getLikeNotification(likeAction, postsRef.current[likeAction.postId], address);
+                    if (likeNotification && await addNotification(likeNotification, address)) {
+                        setUnreadNotifications(current => current + 1);
+                    }
+
+                    const newPostLatestActivity = getNewPostLatestActivity(isRecurseForward, likePost, postsRef, postLatestActivityRef);
+                    Object.assign(postLatestActivityRef.current, newPostLatestActivity);
+                    Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
+
+                    const posterPromise = getPosterPromise(likePost.poster, postersRef, findPostsWithRef.current === 'indexer-api', rpcClientRef.current!, indexerApiUrlRef);
+                    if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
+                }
+
+                continue;
+            }
+
+            if (transaction.method === deletePostMethod) {
+                const { deleteMarker } = cachedTx ? { deleteMarker: cachedTx as DeleteMarker } : await processDelete(transaction as EventTransaction);
+
+                if (!deleteMarker) {
+                    await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
+                    continue;
+                }
+
+                transactionsAccepted.push(transaction);
+                await applyDeleteMarker(deleteMarker);
+
+                continue;
+            }
+
+            if (messageMethods.includes(transaction.method)) {
+                if (isPreV7 && !preV7.isMessageReadable(transaction)) {
+                    await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: MESSAGE_BEFORE_CONTRACT_V6 });
+                } else {
+                    messageTransactions.push(transaction);
+                }
+
+                transactionsAccepted.push(transaction);
+
+                continue;
+            }
+
+            const {
+                newPost: scannedPost,
+                continued: postContinued,
+            } = cachedTx ? { newPost: (cachedTx as Post) } : isPreV7 ? await preV7.getNewPost(
+                transaction as EventTransaction,
+                thisChannelId,
+                discussPrefix,
+                postsRef,
+            ) : await getNewPost(
+                transaction as EventTransaction,
+                thisChannelId,
+                discussPrefix,
+                postsRef,
+            );
+
+            const continued = scannedPost && postsRef.current[scannedPost.postId] ? 'already-captured' : postContinued;
+
+            if (continued) {
+                if (continued === 'already-captured' || continued === 'unavailable') {
+                    transactionsAccepted.push(transaction);
+                } else {
+                    await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
+                }
+                continue;
+            }
+
+            transactionsAccepted.push(transaction);
+
+            // Its delete can come first: scanning backward, or in an earlier session.
+            let newPost = scannedPost;
+            if (!newPost!.deleted && deleteMarkersRef.current[getDeleteKey(newPost!.postId, newPost!.poster)]) {
+                newPost = getDeletedPost(newPost!);
+                await cachePost(newPost);
+            }
+
+            // Hidden posts' text and media aren't fetched, so viewers' browsers don't download or keep them. Text and
+            // media stored on IPFS are fetched when the post is about to show (requestPostContent): only inline ones
+            // here, which need no download.
+            const postHidden = !!getPostHiddenStatus(newPost!);
+            const sentPost = isRecurseForward && newPost!.poster === address.toLowerCase() ? findSentPost(pendingPostsRef.current, newPost!) : undefined;
+
+            if (sentPost) {
+                sentPost.txHash = newPost!.txHash;
+                sentPostsRead.push(sentPost);
+                pendingPostIdsRef.current[newPost!.postId] = sentPost.id;
+
+                if (!postHidden && !newPost!.deleted) {
+                    newPost = withSentContent(newPost!, sentPost);
+                    cachePost(newPost);
+                }
+            }
+
+            const messagePromise = !postHidden && newPost!.message && !newPost!.messageResolved && !isPostTextOnIpfs(newPost!) && getMessage(newPost!.postId, newPost!.message, rpcClientRef.current!);
+            const mediaPromise = !postHidden && newPost!.media && !newPost!.mediaResolved && !isPostMediaOnIpfs(newPost!) && getPostMedia(newPost!.postId, newPost!.media, newPost!.mediaType, rpcClientRef.current!);
+
+            const posterPromise = getPosterPromise(
+                newPost!.poster,
+                postersRef,
+                findPostsWithRef.current === 'indexer-api',
+                rpcClientRef.current!,
+                indexerApiUrlRef,
+            );
+
+            if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
+            messagePromise && messagePromises.push(messagePromise);
+            mediaPromise && mediaPromises.push(mediaPromise);
+
+            if (newPost!.postLevel === 'Post') {
+                newLatestPosts.push(newPost!.postId);
+            }
+
+            if (!postHidden || newPost!.postLevel === 'Post') {
+                const newPostLatestActivity = getNewPostLatestActivity(
+                    isRecurseForward,
+                    newPost!,
+                    postsRef,
+                    postLatestActivityRef,
+                );
+
+                Object.assign(postLatestActivityRef.current, newPostLatestActivity);
+                Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
+            }
+
+            const newPosts = { [newPost!.postId]: newPost as Post };
+            const timeOfReply = (postId: string) => postId === newPost!.postId ? newPost!.timestamp : timeOfPost(postId);
+
+            const newReplyPosts: Record<string, string> = {};
+            const newForwardOrphanedReplyPosts: Record<string, string> = {};
+            const newBackwardOrphanedReplyPosts: Record<string, string> = {};
+            const newDeOrphanedReplyPosts: Record<string, string> = {};
+
+            const updatedDeorphanedPosts: Record<string, Post> = {};
+
+            if (newPost!.postLevel === 'Comment') {
+                const discussionPostId = newPost!.channelPostId;
+                const discussionPost = postsRef.current[discussionPostId];
+                const orphaned = !discussionPost || discussionPost.orphaned;
+
+                const channelId = discussPrefix + discussionPostId;
+                postsRef.current[channelId] = { orphaned } as Post;
+
+                const replyToPost = postsRef.current[channelId];
+
+                saveReplyPostId(
+                    newPost!.postId,
+                    channelId,
+                    replyToPost,
+                    isRecurseForward,
+                    replyPostsTreeRef.current,
+                    forwardOrphanedReplyPostsTreeRef.current,
+                    backwardOrphanedReplyPostsTreeRef.current,
+                    newReplyPosts,
+                    newForwardOrphanedReplyPosts,
+                    newBackwardOrphanedReplyPosts,
+                    timeOfReply,
+                );
+
+                if (!isObjectEmpty(newForwardOrphanedReplyPosts) || !isObjectEmpty(newBackwardOrphanedReplyPosts)) {
+                    newPost!.orphaned = true;
+                }
+
+            } else {
+                const replyToPost = postsRef.current[newPost!.replyToPostId];
+
+                saveReplyPostId(
+                    newPost!.postId,
+                    newPost!.replyToPostId,
+                    replyToPost,
+                    isRecurseForward,
+                    replyPostsTreeRef.current,
+                    forwardOrphanedReplyPostsTreeRef.current,
+                    backwardOrphanedReplyPostsTreeRef.current,
+                    newReplyPosts,
+                    newForwardOrphanedReplyPosts,
+                    newBackwardOrphanedReplyPosts,
+                    timeOfReply,
+                );
+
+                if (!isObjectEmpty(newForwardOrphanedReplyPosts) || !isObjectEmpty(newBackwardOrphanedReplyPosts)) {
+                    newPost!.orphaned = true;
+                }
+
+                deOrphanReplyPosts(
+                    newPost!.postId,
+                    newPost!,
+                    forwardOrphanedReplyPostsTreeRef.current,
+                    backwardOrphanedReplyPostsTreeRef.current,
+                    postsRef.current,
+                    newForwardOrphanedReplyPosts,
+                    newBackwardOrphanedReplyPosts,
+                    newDeOrphanedReplyPosts,
+                    updatedDeorphanedPosts,
+                );
+
+                deOrphanReplyPosts(
+                    discussPrefix + newPost!.postId,
+                    newPost!,
+                    forwardOrphanedReplyPostsTreeRef.current,
+                    backwardOrphanedReplyPostsTreeRef.current,
+                    postsRef.current,
+                    newForwardOrphanedReplyPosts,
+                    newBackwardOrphanedReplyPosts,
+                    newDeOrphanedReplyPosts,
+                    updatedDeorphanedPosts,
+                );
+            }
+
+            Object.assign(postsRef.current, updatedDeorphanedPosts, newPosts);
+            notePostTxHash(newPost!);
+            newActivityKeys.push(getPostActivityKey(newPost!.postId));
+            Object.assign(replyPostsTreeRef.current, newReplyPosts);
+            Object.assign(deOrphanedReplyPostsTreeRef.current, newDeOrphanedReplyPosts);
+            Object.assign(forwardOrphanedReplyPostsTreeRef.current, newForwardOrphanedReplyPosts);
+            Object.assign(backwardOrphanedReplyPostsTreeRef.current, newBackwardOrphanedReplyPosts);
+
+            const profileActivity = { ...(profileActivityRef.current[newPost!.poster] ?? defaultProfileActivity) };
+            const addByTime = (postIds: string[]) => insertByTime(postIds, newPost!.postId, (postId) => postsRef.current[postId]?.timestamp, isRecurseForward);
+            if (newPost!.isLike) {
+                profileActivity.likes = addByTime(profileActivity.likes);
+            }
+            if (newPost!.postLevel === 'Comment' && !newPost!.isLike) {
+                profileActivity.comments = addByTime(profileActivity.comments);
+            }
+            if (newPost!.postLevel === 'Reply' && !newPost!.isLike) {
+                profileActivity.replies = addByTime(profileActivity.replies);
+            }
+            if (newPost!.postLevel === 'Post' && !newPost!.isLike) {
+                profileActivity.posts = addByTime(profileActivity.posts);
+            }
+            if (newPost!.media) {
+                profileActivity.media = addByTime(profileActivity.media);
+            }
+            profileActivityRef.current[newPost!.poster] = profileActivity;
+
+
+            let newNotifications: NotificationItem[] = [];
+
+            if (newPost!.poster === address.toLowerCase()) {
+                const postTips = postTipsRef.current[newPost!.postId];
+
+                if (postTips) {
+                    const tips = postTips.tips;
+
+                    for (let index = 0; index < tips.length; index++) {
+                        const tip = tipsRef.current[tips[index]];
+                        newNotifications = [ ...newNotifications, { timestamp: tip.timestamp, postId: tip.postId, type: 'tip', read: false, tipTxHash: tip.txHash } ];
+                    }
+                }
+
+                // likes scanned before the post (scanning backward)
+                const likeActions = Object.values(postLikesRef.current[newPost!.postId] ?? {});
+
+                for (let index = 0; index < likeActions.length; index++) {
+                    const likeNotification = getLikeNotification(likeActions[index], newPost!, address);
+                    newNotifications = likeNotification ? [ ...newNotifications, likeNotification ] : newNotifications;
+                }
+            }
+
+            if (!newPost!.orphaned) {
+                newNotifications = [ ...newNotifications, ...getNotifications(newPost!, address, postsRef) ];
+            }
+
+            const updatedDeorphanedPostsArray = Object.keys(updatedDeorphanedPosts);
+            for (let index = 0; index < updatedDeorphanedPostsArray.length; index++) {
+                const post = updatedDeorphanedPosts[updatedDeorphanedPostsArray[index]];
+                newNotifications = post ? [ ...newNotifications, ...getNotifications(post, address, postsRef) ] : newNotifications;
+            }
+
+            newNotifications = newNotifications.filter((notification) => {
+                const activityPost = postsRef.current[notification.postId];
+                return notification.type === 'tip' || !activityPost || !getPostHiddenStatus(activityPost);
+            });
+
+            for (let index = 0; index < newNotifications.length; index++) {
+                const { type, postId } = newNotifications[index];
+                if (type === 'tag' && getTagStatus(postsRef.current[postId], address) === 'unread') {
+                    // Not awaited: IPFS can be slow.
+                    notifyOnceTextTags(newNotifications[index], address).catch(console.error);
+                    continue;
+                }
+
+                const added = await addNotification(newNotifications[index], address);
+                if (added) setUnreadNotifications(current => current + 1);
+            }
+        }
+
+        // Posts show before their posters' details (name, picture, identity), which are looked up in the background
+        // and drawn when they arrive: a new poster's profile picture comes from IPFS, which can be slow. A lookup
+        // that fails is tried again by the forward scan (retryPosters).
+        if (posterPromises.length) {
+            Promise.allSettled(posterPromises).then(() => forceUpdate());
+        }
+
+        await resolveNewTextForPosts(messagePromises, postsRef);
+        await resolveNewMediaForPosts(mediaPromises, postsRef);
+
+        if (newLatestPosts.length) {
+            latestPostsRef.current = mergeSortedByTime(latestPostsRef.current, newLatestPosts, timeOfPost, isRecurseForward);
+            setLatestPosts(latestPostsRef.current);
+        }
+
+        const latestActivityUpdated = mergeLatestActivity(latestActivityRef.current, newLatestPosts, changedActivityPostIds, postLatestActivityRef.current, isRecurseForward);
+
+        if (latestActivityUpdated !== latestActivityRef.current) {
+            latestActivityRef.current = latestActivityUpdated;
+            setLatestActivity(latestActivityUpdated);
+        }
+
+        const activityFeedUpdated = mergeActivityFeed(activityFeedRef.current, newActivityKeys, postsRef.current, tipsRef.current, isRecurseForward);
+
+        if (activityFeedUpdated !== activityFeedRef.current) {
+            activityFeedRef.current = activityFeedUpdated;
+            setActivityFeed(activityFeedUpdated);
+        }
+
+        // One still being sent goes once the node answers.
+        sentPostsRead.filter(({ status }) => status !== 'sending').forEach(removePendingContent);
+
+        // After the step's posts show, before its blocks count as scanned.
+        if (messageTransactions.length) {
+            await processMessages(messageTransactions, isRecurseForward, address);
+        }
+
+        return transactionsAccepted;
     };
 
     const postScannerFactory = (
@@ -1361,422 +1967,7 @@ function App() {
                 }
                 if (moderationChanged) forceUpdate();
 
-                await Promise.all(transactionsWithDetails.map((transaction) => fetchPayload(transaction, isContentSourceRpc)));
-
-                const newLatestPosts: string[] = [];
-                // Posts whose latest activity this step changed, to move in the Latest activity feed.
-                const changedActivityPostIds = new Set<string>();
-                // Posts and tips this step added, to merge into the Activity feed.
-                const newActivityKeys: string[] = [];
-
-                const posterPromises: Promise<Poster | undefined>[] = [];
-                const messagePromises = [];
-                const mediaPromises: PostMediaPromise[] = [];
-
-                const transactionsAccepted: (EventTransaction | TransactionCached)[] = [];
-                const messageTransactions: (EventTransaction | TransactionCached)[] = [];
-
-                for (let index = 0; index < transactionsWithDetails.length; index++) {
-                    const transaction = transactionsWithDetails[index];
-                    const cachedTx = (transaction as TransactionCached).cachedItem;
-
-                    const isPreV7 = !cachedTx && preV7.isContract(transaction.contract);
-
-                    if ([sendTipMethod].includes(transaction.method)) {
-
-                        const { newTip, continued: tipContinued } = cachedTx
-                            ? { newTip: (cachedTx as Tip) }
-                            : isPreV7 ? await preV7.processTip(transaction as EventTransaction, tipsRef) : await processTip(transaction as EventTransaction, tipsRef);
-
-                        const continued = newTip && tipsRef.current[newTip.txHash] ? 'already-captured' : tipContinued;
-
-                        if (continued) {
-                            if (continued === 'already-captured') {
-                                transactionsAccepted.push(transaction);
-                            } else {
-                                await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
-                            }
-                            continue;
-                        }
-
-                        transactionsAccepted.push(transaction);
-
-                        const posterPromise = getPosterPromise(
-                            newTip!.tipper,
-                            postersRef,
-                            findPostsWithRef.current === 'indexer-api',
-                            rpcClientRef.current!,
-                            indexerApiUrlRef,
-                        );
-
-                        const existingPostTips = postTipsRef.current[newTip!.postId];
-
-                        const updatedPostTips: PostTips = {
-                            postId: newTip!.postId,
-                            totalAmount: (existingPostTips?.totalAmount ?? 0) + newTip!.amount,
-                            tips: isRecurseForward ? [ newTip!.txHash, ...(existingPostTips?.tips ?? []) ] : [ ...(existingPostTips?.tips ?? []), newTip!.txHash ],
-                        };
-
-                        tipsRef.current[newTip!.txHash] = newTip!;
-                        postTipsRef.current[newTip!.postId] = updatedPostTips;
-                        newActivityKeys.push(getTipActivityKey(newTip!.txHash));
-
-                        if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
-
-                        // transient Post representation of a Tip
-                        const newPost = {
-                            postId: newTip!.txHash,
-                            replyToPostId: newTip!.postId,
-                            timestamp: newTip!.timestamp,
-                        } as Post;
-
-                        const newPostLatestActivity = getNewPostLatestActivity(
-                            isRecurseForward,
-                            newPost!,
-                            postsRef,
-                            postLatestActivityRef,
-                        );
-
-                        Object.assign(postLatestActivityRef.current, newPostLatestActivity);
-                        Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
-
-                        const profileActivity = { ...(profileActivityRef.current[newTip!.tipper] ?? defaultProfileActivity) };
-                        profileActivity.tips = isRecurseForward ? [`${newTip!.postId}|${newTip!.txHash}`, ...profileActivity.tips] : [...profileActivity.tips, `${newTip!.postId}|${newTip!.txHash}`];
-                        profileActivityRef.current[newTip!.tipper] = profileActivity;
-
-                        if (postsRef.current[newTip!.postId!]?.poster === address.toLowerCase()) {
-                            const newNotification: NotificationItem = { timestamp: newTip!.timestamp, postId: newTip!.postId, type: 'tip', read: false, tipTxHash: newTip!.txHash };
-                            const added = await addNotification(newNotification, address);
-                            if (added) setUnreadNotifications(current => current + 1);
-                        }
-
-                        continue;
-                    }
-
-                    if ([likeMethod, unlikeMethod].includes(transaction.method)) {
-                        const { likeAction } = cachedTx ? { likeAction: cachedTx as LikeAction } : await processLike(transaction as EventTransaction);
-
-                        if (!likeAction) {
-                            await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
-                            continue;
-                        }
-
-                        transactionsAccepted.push(transaction);
-
-                        const { likePost, supersededLike } = applyLikeAction(likeAction, isRecurseForward);
-
-                        if (supersededLike) {
-                            await removeNotification(getLikeNotificationKey(supersededLike), address);
-                        }
-
-                        if (likePost) {
-                            newActivityKeys.push(getPostActivityKey(likePost.postId));
-
-                            // Scanning backward, the liked post usually isn't loaded yet: it notifies when it is.
-                            const likeNotification = getLikeNotification(likeAction, postsRef.current[likeAction.postId], address);
-                            if (likeNotification && await addNotification(likeNotification, address)) {
-                                setUnreadNotifications(current => current + 1);
-                            }
-
-                            const newPostLatestActivity = getNewPostLatestActivity(isRecurseForward, likePost, postsRef, postLatestActivityRef);
-                            Object.assign(postLatestActivityRef.current, newPostLatestActivity);
-                            Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
-
-                            const posterPromise = getPosterPromise(likePost.poster, postersRef, findPostsWithRef.current === 'indexer-api', rpcClientRef.current!, indexerApiUrlRef);
-                            if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
-                        }
-
-                        continue;
-                    }
-
-                    if (transaction.method === deletePostMethod) {
-                        const { deleteMarker } = cachedTx ? { deleteMarker: cachedTx as DeleteMarker } : await processDelete(transaction as EventTransaction);
-
-                        if (!deleteMarker) {
-                            await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
-                            continue;
-                        }
-
-                        transactionsAccepted.push(transaction);
-                        await applyDeleteMarker(deleteMarker);
-
-                        continue;
-                    }
-
-                    if (messageMethods.includes(transaction.method)) {
-                        if (isPreV7 && !preV7.isMessageReadable(transaction)) {
-                            await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: MESSAGE_BEFORE_CONTRACT_V6 });
-                        } else {
-                            messageTransactions.push(transaction);
-                        }
-
-                        transactionsAccepted.push(transaction);
-
-                        continue;
-                    }
-
-                    const {
-                        newPost: scannedPost,
-                        continued: postContinued,
-                    } = cachedTx ? { newPost: (cachedTx as Post) } : isPreV7 ? await preV7.getNewPost(
-                        transaction as EventTransaction,
-                        thisChannelId,
-                        discussPrefix,
-                        postsRef,
-                    ) : await getNewPost(
-                        transaction as EventTransaction,
-                        thisChannelId,
-                        discussPrefix,
-                        postsRef,
-                    );
-
-                    const continued = scannedPost && postsRef.current[scannedPost.postId] ? 'already-captured' : postContinued;
-
-                    if (continued) {
-                        if (continued === 'already-captured' || continued === 'unavailable') {
-                            transactionsAccepted.push(transaction);
-                        } else {
-                            await cacheIgnore({ txHash: transaction.txHash, method: transaction.method, reason: 'non-compliance' });
-                        }
-                        continue;
-                    }
-
-                    transactionsAccepted.push(transaction);
-
-                    // Its delete can come first: scanning backward, or in an earlier session.
-                    let newPost = scannedPost;
-                    if (!newPost!.deleted && deleteMarkersRef.current[getDeleteKey(newPost!.postId, newPost!.poster)]) {
-                        newPost = getDeletedPost(newPost!);
-                        await cachePost(newPost);
-                    }
-
-                    // Hidden posts' text and media aren't fetched, so viewers' browsers don't download or keep them. Text and
-                    // media stored on IPFS are fetched when the post is about to show (requestPostContent): only inline ones
-                    // here, which need no download.
-                    const postHidden = !!getPostHiddenStatus(newPost!);
-                    const messagePromise = !postHidden && newPost!.message && !newPost!.messageResolved && !isPostTextOnIpfs(newPost!) && getMessage(newPost!.postId, newPost!.message, rpcClientRef.current!);
-                    const mediaPromise = !postHidden && newPost!.media && !newPost!.mediaResolved && !isPostMediaOnIpfs(newPost!) && getPostMedia(newPost!.postId, newPost!.media, newPost!.mediaType, rpcClientRef.current!);
-
-                    const posterPromise = getPosterPromise(
-                        newPost!.poster,
-                        postersRef,
-                        findPostsWithRef.current === 'indexer-api',
-                        rpcClientRef.current!,
-                        indexerApiUrlRef,
-                    );
-
-                    if (posterPromise instanceof Promise) posterPromises.push(posterPromise);
-                    messagePromise && messagePromises.push(messagePromise);
-                    mediaPromise && mediaPromises.push(mediaPromise);
-
-                    if (newPost!.postLevel === 'Post') {
-                        newLatestPosts.push(newPost!.postId);
-                    }
-
-                    if (!postHidden || newPost!.postLevel === 'Post') {
-                        const newPostLatestActivity = getNewPostLatestActivity(
-                            isRecurseForward,
-                            newPost!,
-                            postsRef,
-                            postLatestActivityRef,
-                        );
-
-                        Object.assign(postLatestActivityRef.current, newPostLatestActivity);
-                        Object.keys(newPostLatestActivity).forEach((postId) => changedActivityPostIds.add(postId));
-                    }
-
-                    const newPosts = { [newPost!.postId]: newPost as Post };
-
-                    const newReplyPosts: Record<string, string> = {};
-                    const newForwardOrphanedReplyPosts: Record<string, string> = {};
-                    const newBackwardOrphanedReplyPosts: Record<string, string> = {};
-                    const newDeOrphanedReplyPosts: Record<string, string> = {};
-
-                    const updatedDeorphanedPosts: Record<string, Post> = {};
-
-                    if (newPost!.postLevel === 'Comment') {
-                        const discussionPostId = newPost!.channelPostId;
-                        const discussionPost = postsRef.current[discussionPostId];
-                        const orphaned = !discussionPost || discussionPost.orphaned;
-
-                        const channelId = discussPrefix + discussionPostId;
-                        postsRef.current[channelId] = { orphaned } as Post;
-
-                        const replyToPost = postsRef.current[channelId];
-
-                        saveReplyPostId(
-                            newPost!.postId,
-                            channelId,
-                            replyToPost,
-                            isRecurseForward,
-                            replyPostsTreeRef.current,
-                            forwardOrphanedReplyPostsTreeRef.current,
-                            backwardOrphanedReplyPostsTreeRef.current,
-                            newReplyPosts,
-                            newForwardOrphanedReplyPosts,
-                            newBackwardOrphanedReplyPosts,
-                        );
-
-                        if (!isObjectEmpty(newForwardOrphanedReplyPosts) || !isObjectEmpty(newBackwardOrphanedReplyPosts)) {
-                            newPost!.orphaned = true;
-                        }
-
-                    } else {
-                        const replyToPost = postsRef.current[newPost!.replyToPostId];
-
-                        saveReplyPostId(
-                            newPost!.postId,
-                            newPost!.replyToPostId,
-                            replyToPost,
-                            isRecurseForward,
-                            replyPostsTreeRef.current,
-                            forwardOrphanedReplyPostsTreeRef.current,
-                            backwardOrphanedReplyPostsTreeRef.current,
-                            newReplyPosts,
-                            newForwardOrphanedReplyPosts,
-                            newBackwardOrphanedReplyPosts,
-                        );
-
-                        if (!isObjectEmpty(newForwardOrphanedReplyPosts) || !isObjectEmpty(newBackwardOrphanedReplyPosts)) {
-                            newPost!.orphaned = true;
-                        }
-
-                        deOrphanReplyPosts(
-                            newPost!.postId,
-                            newPost!,
-                            forwardOrphanedReplyPostsTreeRef.current,
-                            backwardOrphanedReplyPostsTreeRef.current,
-                            postsRef.current,
-                            newForwardOrphanedReplyPosts,
-                            newBackwardOrphanedReplyPosts,
-                            newDeOrphanedReplyPosts,
-                            updatedDeorphanedPosts,
-                        );
-
-                        deOrphanReplyPosts(
-                            discussPrefix + newPost!.postId,
-                            newPost!,
-                            forwardOrphanedReplyPostsTreeRef.current,
-                            backwardOrphanedReplyPostsTreeRef.current,
-                            postsRef.current,
-                            newForwardOrphanedReplyPosts,
-                            newBackwardOrphanedReplyPosts,
-                            newDeOrphanedReplyPosts,
-                            updatedDeorphanedPosts,
-                        );
-                    }
-
-                    Object.assign(postsRef.current, updatedDeorphanedPosts, newPosts);
-                    notePostTxHash(newPost!);
-                    newActivityKeys.push(getPostActivityKey(newPost!.postId));
-                    Object.assign(replyPostsTreeRef.current, newReplyPosts);
-                    Object.assign(deOrphanedReplyPostsTreeRef.current, newDeOrphanedReplyPosts);
-                    Object.assign(forwardOrphanedReplyPostsTreeRef.current, newForwardOrphanedReplyPosts);
-                    Object.assign(backwardOrphanedReplyPostsTreeRef.current, newBackwardOrphanedReplyPosts);
-
-                    const profileActivity = { ...(profileActivityRef.current[newPost!.poster] ?? defaultProfileActivity) };
-                    if (newPost!.isLike) {
-                        profileActivity.likes = isRecurseForward ? [newPost!.postId, ...profileActivity.likes] : [...profileActivity.likes, newPost!.postId];
-                    }
-                    if (newPost!.postLevel === 'Comment' && !newPost!.isLike) {
-                        profileActivity.comments = isRecurseForward ? [newPost!.postId, ...profileActivity.comments] : [...profileActivity.comments, newPost!.postId];
-                    }
-                    if (newPost!.postLevel === 'Reply' && !newPost!.isLike) {
-                        profileActivity.replies = isRecurseForward ? [newPost!.postId, ...profileActivity.replies] : [...profileActivity.replies, newPost!.postId];
-                    }
-                    if (newPost!.postLevel === 'Post' && !newPost!.isLike) {
-                        profileActivity.posts = isRecurseForward ? [newPost!.postId, ...profileActivity.posts] : [...profileActivity.posts, newPost!.postId];
-                    }
-                    if (newPost!.media) {
-                        profileActivity.media = isRecurseForward ? [newPost!.postId, ...profileActivity.media] : [...profileActivity.media, newPost!.postId];
-                    }
-                    profileActivityRef.current[newPost!.poster] = profileActivity;
-
-
-                    let newNotifications: NotificationItem[] = [];
-
-                    if (newPost!.poster === address.toLowerCase()) {
-                        const postTips = postTipsRef.current[newPost!.postId];
-
-                        if (postTips) {
-                            const tips = postTips.tips;
-
-                            for (let index = 0; index < tips.length; index++) {
-                                const tip = tipsRef.current[tips[index]];
-                                newNotifications = [ ...newNotifications, { timestamp: tip.timestamp, postId: tip.postId, type: 'tip', read: false, tipTxHash: tip.txHash } ];
-                            }
-                        }
-
-                        // likes scanned before the post (scanning backward)
-                        const likeActions = Object.values(postLikesRef.current[newPost!.postId] ?? {});
-
-                        for (let index = 0; index < likeActions.length; index++) {
-                            const likeNotification = getLikeNotification(likeActions[index], newPost!, address);
-                            newNotifications = likeNotification ? [ ...newNotifications, likeNotification ] : newNotifications;
-                        }
-                    }
-
-                    if (!newPost!.orphaned) {
-                        newNotifications = [ ...newNotifications, ...getNotifications(newPost!, address, postsRef) ];
-                    }
-
-                    const updatedDeorphanedPostsArray = Object.keys(updatedDeorphanedPosts);
-                    for (let index = 0; index < updatedDeorphanedPostsArray.length; index++) {
-                        const post = updatedDeorphanedPosts[updatedDeorphanedPostsArray[index]];
-                        newNotifications = post ? [ ...newNotifications, ...getNotifications(post, address, postsRef) ] : newNotifications;
-                    }
-
-                    newNotifications = newNotifications.filter((notification) => {
-                        const activityPost = postsRef.current[notification.postId];
-                        return notification.type === 'tip' || !activityPost || !getPostHiddenStatus(activityPost);
-                    });
-
-                    for (let index = 0; index < newNotifications.length; index++) {
-                        const { type, postId } = newNotifications[index];
-                        if (type === 'tag' && getTagStatus(postsRef.current[postId], address) === 'unread') {
-                            // Not awaited: IPFS can be slow.
-                            notifyOnceTextTags(newNotifications[index], address).catch(console.error);
-                            continue;
-                        }
-
-                        const added = await addNotification(newNotifications[index], address);
-                        if (added) setUnreadNotifications(current => current + 1);
-                    }
-                }
-
-                // Posts show before their posters' details (name, picture, identity), which are looked up in the background
-                // and drawn when they arrive: a new poster's profile picture comes from IPFS, which can be slow. A lookup
-                // that fails is tried again by the forward scan (retryPosters).
-                if (posterPromises.length) {
-                    Promise.allSettled(posterPromises).then(() => forceUpdate());
-                }
-
-                await resolveNewTextForPosts(messagePromises, postsRef);
-                await resolveNewMediaForPosts(mediaPromises, postsRef);
-
-                if (newLatestPosts.length) {
-                    latestPostsRef.current = isRecurseForward ? [...newLatestPosts, ...latestPostsRef.current] : [...latestPostsRef.current, ...newLatestPosts];
-                    setLatestPosts(latestPostsRef.current);
-                }
-
-                const latestActivityUpdated = mergeLatestActivity(latestActivityRef.current, newLatestPosts, changedActivityPostIds, postLatestActivityRef.current, isRecurseForward);
-
-                if (latestActivityUpdated !== latestActivityRef.current) {
-                    latestActivityRef.current = latestActivityUpdated;
-                    setLatestActivity(latestActivityUpdated);
-                }
-
-                const activityFeedUpdated = mergeActivityFeed(activityFeedRef.current, newActivityKeys, postsRef.current, tipsRef.current, isRecurseForward);
-
-                if (activityFeedUpdated !== activityFeedRef.current) {
-                    activityFeedRef.current = activityFeedUpdated;
-                    setActivityFeed(activityFeedUpdated);
-                }
-
-                // After the step's posts show, before its blocks count as scanned.
-                if (messageTransactions.length) {
-                    await processMessages(messageTransactions, isRecurseForward, address);
-                }
+                const transactionsAccepted = await applyTransactions(transactionsWithDetails, isRecurseForward, isContentSourceRpc, address);
 
                 const lastValidTransaction = transactionsAccepted[transactionsAccepted.length - 1];
                 let lastBlockHeight;
@@ -1884,6 +2075,10 @@ function App() {
         isRecurseForward: boolean,
         address: string,
     ) => {
+        const timeOfMessage = (messageId: string) => messagesRef.current[messageId]?.timestamp;
+        // Yours among them that were shown as unconfirmed, or failed, until now.
+        const sentMessagesRead: PendingMessage[] = [];
+
         try {
             const ownAddress = address.toLowerCase();
             const posterPromises = [];
@@ -1925,8 +2120,8 @@ function App() {
                     continue;
                 }
 
-                const { newMessage, continued: messageContinued } = decoded;
-                const continued = newMessage && messagesRef.current[newMessage.messageId] ? 'already-captured' : messageContinued;
+                const { newMessage: scannedMessage, continued: messageContinued } = decoded;
+                const continued = scannedMessage && messagesRef.current[scannedMessage.messageId] ? 'already-captured' : messageContinued;
 
                 if (continued) {
                     if (continued === true) {
@@ -1935,9 +2130,21 @@ function App() {
                     continue;
                 }
 
+                const sentMessage = isRecurseForward ? findSentMessage(pendingMessagesRef.current, transaction as EventTransaction) : undefined;
+                const newMessage = sentMessage ? withSentMessageContent(scannedMessage!, sentMessage) : scannedMessage;
+
                 // pre-v7: preV7.processMessage caches its own.
                 if (!cachedTx && !isPreV7) {
                     await cacheAnyMessage(newMessage!, address, reader && unlockKey);
+                }
+
+                // One you sent is read by the scan, and on its own once it's in a block: the other one got here first.
+                if (messagesRef.current[newMessage!.messageId]) continue;
+
+                if (sentMessage) {
+                    sentMessage.messageId = newMessage!.messageId;
+                    sentMessagesRead.push(sentMessage);
+                    pendingPostIdsRef.current[messagePrefix + newMessage!.messageId] = sentMessage.id;
                 }
 
                 const messagePromise = newMessage!.message && !newMessage!.messageResolved && getMessage(newMessage!.messageId, newMessage!.message, rpcClientRef.current!, newMessage!.textPassword)
@@ -1987,11 +2194,16 @@ function App() {
                         newReplyPosts,
                         newForwardOrphanedReplyPosts,
                         newBackwardOrphanedReplyPosts,
+                        (messageId) => (messageId === newMessage!.messageId ? newMessage!.timestamp : timeOfMessage(messageId)) ?? 0,
                     );
 
                     if (!isObjectEmpty(newForwardOrphanedReplyPosts) || !isObjectEmpty(newBackwardOrphanedReplyPosts)) {
                         newMessage!.orphaned = true;
                     }
+
+                    // Yours, which shows as everyone's from here on.
+                    const sentLike = isRecurseForward ? findSentMessage(pendingActionsRef.current, transaction as EventTransaction) : undefined;
+                    if (sentLike) removePendingAction(sentLike);
                 }
 
                 deOrphanReplyPosts(
@@ -2047,7 +2259,8 @@ function App() {
 
                     const conversationKey = newMessage.conversationKey;
                     const conversationMessages = conversationsRef.current[conversationKey]?.messages ?? [];
-                    const messages = isRecurseForward ? [ newMessage.messageId, ...conversationMessages ] : [ ...conversationMessages, newMessage.messageId ];
+                    // By time: one you sent is added once it's in a block, before the scan gets to those ahead of it.
+                    const messages = insertByTime(conversationMessages, newMessage.messageId, timeOfMessage, isRecurseForward);
 
                     const conversation = { participants, messages, kind: newMessage.kind };
                     conversationsRef.current = { ...conversationsRef.current, [conversationKey]: conversation };
@@ -2079,27 +2292,22 @@ function App() {
                 }
             }
 
-            setLatestConversationActivity((currentValue) => {
-                let newLatestConversationActivity = currentValue;
-                if (isRecurseForward) {
-                    for (let index = 0; index < conversationKeys.length; index++) {
-                        const conversationKey = conversationKeys[index];
-                        const currentValueExcluding = newLatestConversationActivity.filter(item => item !== conversationKey);
-                        newLatestConversationActivity = [ conversationKey, ...currentValueExcluding ];
-                    }
-                } else {
-                    for (let index = 0; index < conversationKeys.length; index++) {
-                        const conversationKey = conversationKeys[index];
-                        const conversationKeyExists = newLatestConversationActivity.includes(conversationKey);
-                        newLatestConversationActivity = conversationKeyExists ? newLatestConversationActivity : [...newLatestConversationActivity, conversationKey];
-                    }
-                }
+            const timeOfConversation = (conversationKey: string) => {
+                const lastMessageId = conversationsRef.current[conversationKey]?.messages.find((messageId) => messagesRef.current[messageId]);
+                return lastMessageId && timeOfMessage(lastMessageId) || undefined;
+            };
 
-                return newLatestConversationActivity;
-            });
+            setLatestConversationActivity((current) => conversationKeys.reduce((keys, conversationKey) => {
+                if (isRecurseForward) return insertByTime(keys.filter((key) => key !== conversationKey), conversationKey, timeOfConversation, true);
+
+                return keys.includes(conversationKey) ? keys : [...keys, conversationKey];
+            }, current));
 
         } catch (error) {
             console.error(error);
+        } finally {
+            // Listed in their conversations by now.
+            sentMessagesRead.forEach(removePendingContent);
         }
     };
 
@@ -2218,41 +2426,140 @@ function App() {
 
     const getUnsentFiles = (attachmentId: string) => unsentFilesRef.current[attachmentId] ??= [];
 
-    // Sends a post, message, like or tip, with everything else locked until the node answers. That can take a while, when
-    // its answer is lost.
-    const sendLocked = async (kind: 'post' | 'message' | 'like' | 'tip', location: string, send: () => Promise<SentTx>) => {
-        const startedAt = Date.now();
+    // Sends a post, message, like, tip or delete, with everything else locked until the node answers. That can take a while, when
+    // its answer is lost. By then, it shows as unconfirmed.
+    const sendLocked = async (kind: SendingKind, location: string, send: () => Promise<SentTx>) => {
         setSendingFrom({ kind, location });
 
         const result = await send().catch((error): SentTx => ({ error: error instanceof Error ? error.message : String(error) }));
 
-        if (result.error) {
-            setSendingFrom(undefined);
-        } else {
-            setTimeout(() => setSendingFrom(undefined), startedAt + MIN_SENDING_MS - Date.now());
-        }
+        setSendingFrom(undefined);
 
         return result;
     };
 
-    // Sends a post or message, its files stored. Its composer is emptied at once, and gets everything back, with the IPFS
-    // urls of what was stored, if it isn't sent after all, or may not have been. Gives whether it was. Logged in with an
-    // address, it counts as sent once the Idena Web App opens: whether you sign it there isn't known here.
-    const sendFromComposer = async (kind: 'post' | 'message', location: string, text: string, send: () => Promise<SentTx>) => {
+    const removePendingAction = (action: PendingAction) => {
+        pendingActionsRef.current = pendingActionsRef.current.filter((other) => other !== action);
+        forceUpdate();
+    };
+
+    const addPendingContent = (pending: PendingPost | PendingMessage) => {
+        if (pending.kind !== 'message') {
+            pendingPostsRef.current = [...pendingPostsRef.current, pending];
+            return;
+        }
+
+        const { conversationKey, participants, kind } = pending.message;
+        pendingMessagesRef.current = [...pendingMessagesRef.current, pending];
+
+        // The first one of a conversation.
+        if (!conversationsRef.current[conversationKey]) {
+            conversationsRef.current = { ...conversationsRef.current, [conversationKey]: { participants, messages: [], kind } };
+        }
+    };
+
+    const removePendingContent = (pending: PendingPost | PendingMessage) => {
+        pending.following.abort();
+        pendingPostsRef.current = pendingPostsRef.current.filter((other) => other !== pending);
+        pendingMessagesRef.current = pendingMessagesRef.current.filter((other) => other !== pending);
+        setSendFailures((failures) => withoutFailedSend(failures, pending.id));
+        forceUpdate();
+    };
+
+    // Sends a like, unlike, tip or delete, which shows at once: as unconfirmed until it's in a block, and no longer if it
+    // isn't sent, or fails after. path: the page of what it's for.
+    const sendAction = async (sent: Pick<PendingAction, 'kind' | 'postId' | 'amount' | 'payloadArgs'>, path: string, location: string, send: () => Promise<SentTx>) => {
+        const { kind, amount } = sent;
+        const action: PendingAction = { ...sent, status: 'sending', following: new AbortController() };
+        pendingActionsRef.current = [...pendingActionsRef.current, action];
+
+        const result = await sendLocked(kind === 'unlike' ? 'like' : kind, location, send);
+
+        if (result.error) {
+            removePendingAction(action);
+            alertIfNotSent(kind, result);
+            return;
+        }
+
+        followPending(action, result, (failure) => {
+            if (failure) setSendFailures((failures) => addSendFailure(failures, { kind, amount, path }, failure));
+
+            removePendingAction(action);
+        });
+    };
+
+    // A post or message that fails stays in its place, until you send it again or dismiss it.
+    const followContent = (pending: PendingPost | PendingMessage, sent: SentTx) => followPending(pending, sent, (failure) => {
+        if (!failure) {
+            // The scan can have read a message already, and be loading others before it lists them: it then removes this.
+            if (pending.kind !== 'message' || !pending.messageId) removePendingContent(pending);
+            return;
+        }
+
+        pending.failure = failure;
+        setSendFailures((failures) => addSendFailure(failures, getFailedSend(pending), failure));
+        forceUpdate();
+    });
+
+    // Follows what the node took, or what was opened in the Idena Web App, until it's in a block, or never will be. onEnd
+    // runs then, and is told why when it failed.
+    const followPending = (pending: PendingAction | PendingPost | PendingMessage, sent: SentTx, onEnd: (failure?: FailedOutcome) => void) => {
+        pending.txHash = sent.txHash;
+        pending.status = sent.built ? 'signing' : 'unconfirmed';
+        forceUpdate();
+
+        const onSigned = () => {
+            pending.status = 'unconfirmed';
+            forceUpdate();
+        };
+
+        // One at a time, in the order they were sent, which followTx gives them in.
+        followTx(rpcClientRef.current!, postersAddressRef.current, sent, { signal: pending.following.signal, onSigned }).then((outcome) => {
+            settlingRef.current = settlingRef.current.then(() => settlePending(pending, outcome)).then(() => onEnd(getFailedOutcome(outcome)));
+        });
+    };
+
+    // Once in a block, it's read as the scan would, without waiting for it: the scan then finds it there already.
+    const settlePending = async (pending: PendingAction | PendingPost | PendingMessage, outcome: TxOutcome) => {
+        if (outcome.status !== 'mined' || !outcome.receipt.success) return;
+
+        const { txHash, timestamp, receipt } = outcome;
+        const contract = CONTRACT_ADDRESS.toLowerCase();
+        pending.txHash = txHash;
+
+        await applyTransactions([{
+            txHash,
+            timestamp,
+            method: receipt.method,
+            contract,
+            events: readRpcEvents(receipt.events, contract),
+            ...(pending.payloadArgs && { payloadArgs: pending.payloadArgs }),
+        }], true, true, postersAddressRef.current).catch(console.error);
+    };
+
+    // Sends a post or message, its files stored. Its composer is emptied at once, and it shows until it's in a block. If it
+    // isn't sent after all, or may not have been, the composer gets everything back, with the IPFS urls of what was stored,
+    // and it no longer shows. Gives whether it was sent: logged in with an address, once the Idena Web App opens.
+    const sendFromComposer = async (pending: PendingPost | PendingMessage, send: () => Promise<SentTx>) => {
+        const { location, text } = pending;
+        const kind = pending.kind === 'message' ? 'message' : 'post';
         const attachmentId = `${kind}-${location}`;
         const attachments = postMediaAttachmentsRef.current[attachmentId];
         const textarea = getComposerTextarea(kind, location);
 
         if (textarea) textarea.value = '';
         postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: undefined };
+        addPendingContent(pending);
 
         const result = await sendLocked(kind, location, send);
 
         if (result.error) {
+            removePendingContent(pending);
             putBackComposerText(kind, location, text);
             postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: attachments };
         } else {
             unsentFilesRef.current[attachmentId] = undefined;
+            followContent(pending, result);
         }
 
         alertIfNotSent(kind, result);
@@ -2376,7 +2683,7 @@ function App() {
             store: async (bytes: Uint8Array) => {
                 setStoringFiles({ attachmentId, kind: 'files', done, total: count });
 
-                const { ipfsUrl, error } = await storeFile(rpcClientRef.current!, bytes, postersAddressRef.current, getSigner());
+                const { ipfsUrl, txHash, error } = await storeFile(rpcClientRef.current!, bytes, postersAddressRef.current, getSigner());
 
                 if (error) {
                     alert(`The ${what} wasn't sent: ${error}.`);
@@ -2384,7 +2691,7 @@ function App() {
 
                 done++;
 
-                return ipfsUrl;
+                return { ipfsUrl, storeTxHash: txHash };
             },
             finish: () => setStoringFiles(undefined),
         };
@@ -2429,8 +2736,8 @@ function App() {
 
         // A stored media's IPFS url stays on its attachment, so that posting again after a failure doesn't store (and pay
         // for) it again; the cost preview leaves it out too.
-        const rememberStoredMedia = (attachment: PostMediaAttachment, ipfsUrl: string) => {
-            const attachments = postMediaAttachmentsRef.current[attachmentId]?.map((other) => other === attachment ? { ...attachment, ipfsUrl } : other);
+        const rememberStoredMedia = (attachment: PostMediaAttachment, stored: Pick<PostMediaAttachment, 'ipfsUrl' | 'storeTxHash'>) => {
+            const attachments = postMediaAttachmentsRef.current[attachmentId]?.map((other) => other === attachment ? { ...attachment, ...stored } : other);
 
             postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: attachments };
         };
@@ -2459,8 +2766,101 @@ function App() {
             return false;
         }
 
-        return sendFromComposer('post', location, textareaText, () =>
+        const pendingPost = createPendingPost({
+            poster: postersAddress,
+            posterDetails: getOwnDetails(),
+            message: text,
+            mediaType: mediaType.join(','),
+            tags,
+            replyToPostId,
+            channelId,
+            held: { message: content.text, media: content.media.join(',') },
+            payloadArgs: getMakePostTransactionPayload(makePostMethod, content.text, replyToPostId ?? null, channelId ?? null, content.media, mediaType, tags).payload.args!,
+            location,
+            text: textareaText,
+            attachments: postMediaAttachmentsRef.current[attachmentId] ?? [],
+        });
+
+        return sendFromComposer(pendingPost, () =>
             submitPost(postersAddress, CONTRACT_ADDRESS, makePostMethod, content.text, content.media, mediaType, tags, replyToPostId ?? null, channelId ?? null, getSigner(), rpcClientRef.current!));
+    };
+
+    // Puts a post or message that failed, or that you haven't signed yet, back in the composer at location, its files with
+    // where they're stored, and no longer shows it. A message's composer is its conversation's, whose page this opens. Gives
+    // whether it did: not when that composer isn't empty, or when one the node dropped is there after all.
+    const editPendingHandler = async (pendingId: string, location: string) => {
+        const pending = getPendingContent(pendingId);
+
+        if (!pending || pending.checking || submitting) return false;
+
+        const kind = pending.kind === 'message' ? 'message' : 'post';
+        const attachmentId = `${kind}-${location}`;
+        const textareaId = getComposerTextareaId(kind, location);
+
+        const isComposerInUse = () => {
+            const inUse = !!getComposerText(kind, location) || !!unsentTextsRef.current[textareaId] || !!postMediaAttachmentsRef.current[attachmentId]?.length;
+            if (inUse) alert('There is something in the text box already. Send it or clear it first, so that it isn\'t lost.');
+            return inUse;
+        };
+
+        if (isComposerInUse()) return false;
+
+        let { attachments, unsentFiles } = pending;
+
+        if (pending.failure?.status === 'dropped') {
+            pending.checking = true;
+            forceUpdate();
+
+            const checked = await checkDropped(rpcClientRef.current!, pending).catch(() => undefined);
+
+            pending.checking = false;
+            forceUpdate();
+
+            // Read by the scan meanwhile, or dismissed.
+            if (getPendingContent(pendingId) !== pending) return false;
+
+            if (checked === 'sent') {
+                pending.failure = undefined;
+                setSendFailures((failures) => withoutFailedSend(failures, pendingId));
+                followContent(pending, { txHash: pending.txHash });
+                return false;
+            }
+
+            if (!checked) {
+                alert(`The node did not answer, so it isn't known whether this was ${kind === 'message' ? 'sent' : 'posted'} after all. Try again in a moment.`);
+                return false;
+            }
+
+            if (isComposerInUse()) return false;
+
+            ({ attachments, unsentFiles } = checked);
+        }
+
+        postMediaAttachmentsRef.current = { ...postMediaAttachmentsRef.current, [attachmentId]: attachments.length ? attachments : undefined };
+
+        if (pending.kind === 'message') {
+            unsentFilesRef.current[attachmentId] = [...unsentFiles, ...getUnsentFiles(attachmentId)];
+            unsentQuotesRef.current[location] = pending.message.replyToMessageId;
+        }
+
+        // On the Messages page, the conversation goes back to its place, or away when there's nothing else in it.
+        if (pending.kind === 'message' && window.location.pathname !== pending.path) {
+            unsentTextsRef.current[textareaId] = pending.text;
+            navigate(pending.path);
+        } else {
+            putBackComposerText(kind, location, pending.text);
+        }
+
+        removePendingContent(pending);
+
+        return true;
+    };
+
+    const getPendingContent = (pendingId: string) => [...pendingPostsRef.current, ...pendingMessagesRef.current].find(({ id }) => id === pendingId);
+
+    const dismissPendingHandler = (pendingId: string) => {
+        const pending = getPendingContent(pendingId);
+        if (pending) removePendingContent(pending);
     };
 
     const submitLikeHandler = async (location: string, postId: string) => {
@@ -2473,14 +2873,23 @@ function App() {
             return;
         }
 
+        const pendingLike = getPendingLike(getPendingActions(), postId);
+
+        // Not signed in the Idena Web App, as far as the node knows: taken back, as there's nothing to undo.
+        if (pendingLike?.status === 'signing') {
+            pendingLike.following.abort();
+            removePendingAction(pendingLike);
+            return;
+        }
+
         const unlike = isPostLikedByYou(postId);
         const method = unlike ? unlikeMethod : likeMethod;
 
         await sendOrShowCost({
             what: unlike ? 'unlike' : 'like',
             estimateCost: () => estimateSendCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method, ...getLikeCall(method, postId) }),
-            submit: async () => alertIfNotSent(unlike ? 'unlike' : 'like', await sendLocked('like', location, () =>
-                submitLike(postersAddress, CONTRACT_ADDRESS, method, postId, getSigner(), rpcClientRef.current!))),
+            submit: () => sendAction({ kind: unlike ? 'unlike' : 'like', postId }, `/post/${postId}`, location, () =>
+                submitLike(postersAddress, CONTRACT_ADDRESS, method, postId, getSigner(), rpcClientRef.current!)),
         });
     };
 
@@ -2503,11 +2912,22 @@ function App() {
 
         const post = postsRef.current[postId];
 
-        if (!post || post.deleted || preV7.isId(postId) || post.poster !== postersAddress.toLowerCase()) {
+        if (!post || post.deleted || preV7.isId(postId) || post.poster !== postersAddress.toLowerCase() || submitting || getPendingDelete(postId)) {
             return;
         }
 
-        alertIfNotSent('delete', await submitDeletePost(postersAddress, CONTRACT_ADDRESS, deletePostMethod, postId, getSigner(), rpcClientRef.current!));
+        await sendAction({ kind: 'delete', postId }, `/post/${postId}`, postId, () =>
+            submitDeletePost(postersAddress, CONTRACT_ADDRESS, deletePostMethod, postId, getSigner(), rpcClientRef.current!));
+    };
+
+    // Not signed in the Idena Web App, as far as the node knows.
+    const cancelPendingDeleteHandler = (postId: string) => {
+        const pendingDelete = getPendingDelete(postId);
+
+        if (pendingDelete?.status !== 'signing') return;
+
+        pendingDelete.following.abort();
+        removePendingAction(pendingDelete);
     };
 
     // onSend runs once the tip is sent, or refused, and not when you close the window with its cost.
@@ -2527,8 +2947,8 @@ function App() {
             what: 'tip',
             estimateCost: () => estimateSendCost(rpcClientRef.current!, { signer: getSigner(), from: postersAddress, contract: CONTRACT_ADDRESS, method: sendTipMethod, ...call }),
             submit: async () => {
-                alertIfNotSent('tip', await sendLocked('tip', location, () =>
-                    submitSendTip(postersAddress, CONTRACT_ADDRESS, sendTipMethod, tipToPostId, tipAmount, getSigner(), rpcClientRef.current!)));
+                await sendAction({ kind: 'tip', postId: tipToPostId, amount: Number(tipToBaseUnits(tipAmount)!.baseUnits) }, `/post/${tipToPostId}`, location, () =>
+                    submitSendTip(postersAddress, CONTRACT_ADDRESS, sendTipMethod, tipToPostId, tipAmount, getSigner(), rpcClientRef.current!));
                 onSend();
             },
         });
@@ -2597,7 +3017,21 @@ function App() {
             return false;
         }
 
-        return sendFromComposer('message', location, textareaText, () =>
+        const pendingMessage = createPendingMessage({
+            sender: postersAddress,
+            senderDetails: getOwnDetails(),
+            recipients,
+            messageKind: kind,
+            message: resolved.text,
+            media,
+            replyToMessageId: body.replyToMessageId,
+            payloadArgs: getSendMessageTransactionPayload(getMessageMethod(kind), content).payload.args!,
+            location,
+            text: textareaText,
+            unsentFiles,
+        });
+
+        return sendFromComposer(pendingMessage, () =>
             submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!));
     };
 
@@ -2620,8 +3054,10 @@ function App() {
                 const content = await buildMessageContentOrAlert(kind, recipients, body);
                 if (!content) return;
 
-                alertIfNotSent('like', await sendLocked('like', location, () =>
-                    submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!)));
+                const sent = { kind: 'like' as const, postId: messagePrefix + likedMessageId, payloadArgs: getSendMessageTransactionPayload(getMessageMethod(kind), content).payload.args };
+
+                await sendAction(sent, `/conversation/${getConversationKey(kind, [postersAddress, ...recipients])}`, location, () =>
+                    submitMessage(postersAddress, CONTRACT_ADDRESS, getMessageMethod(kind), content, getSigner(), rpcClientRef.current!));
             },
         });
     };
@@ -2640,15 +3076,14 @@ function App() {
         }
     };
 
-    const handleOpenLikesModal = (e: MouseEventLocal, likes: (Post | Message)[]) => {
+    const handleOpenLikesModal = (e: MouseEventLocal, likes: WithPendingStatus<Post | Message>[]) => {
         e.stopPropagation();
         modalLikePostsRef.current = [ ...likes ];
         setModalOpen('likes');
     };
 
-    const handleOpenTipsModal = (e: MouseEventLocal, txHashArray: string[]) => {
+    const handleOpenTipsModal = (e: MouseEventLocal, tips: WithPendingStatus<Tip>[]) => {
         e.stopPropagation();
-        const tips = txHashArray.map(txHash => tipsRef.current[txHash]);
         modalTipsRef.current = [ ...tips ];
         setModalOpen('tips');
     };
@@ -2919,7 +3354,7 @@ function App() {
     // address"). Logging in with an address doesn't: moderator actions still work, as you sign them, but not Show.
     const moderatorRole = sessionVerified ? getModeratorRole(moderatorAddress, postersRef.current[moderatorAddress]?.stake) : undefined;
     const canRevealHidden = !!moderatorRole && loginMethod !== 'address';
-    const getSendingLocation = (kind: 'post' | 'message' | 'like' | 'tip') => sendingFrom?.kind === kind ? sendingFrom.location : '';
+    const getSendingLocation = (kind: SendingKind) => sendingFrom?.kind === kind ? sendingFrom.location : '';
     const messagingDisabled = !nodeAvailable || !sessionVerified || !canUseMessages;
 
     useEffect(() => {
@@ -2963,9 +3398,9 @@ function App() {
         replyPostsTreeRef,
         deOrphanedReplyPostsTreeRef,
         tipsRef,
-        postTipsRef,
         postMediaAttachmentsRef,
         unsentTextsRef,
+        unsentQuotesRef,
         profileActivityRef,
         notificationsRef,
         unreadNotificationsThisVisitRef,
@@ -2973,7 +3408,7 @@ function App() {
         browserStateHistoryRef,
         setBrowserStateHistorySettings,
 
-        latestConversationActivity,
+        latestConversationActivity: getConversationActivity(),
         conversationsRef,
         messagesRef,
         messageReadStatusRef,
@@ -2984,6 +3419,7 @@ function App() {
         submitting,
         submittingPost: getSendingLocation('post'),
         storingFiles,
+        getComposerWarning,
         submittingLike: getSendingLocation('like'),
         submittingTip: getSendingLocation('tip'),
         submittingMessage: getSendingLocation('message'),
@@ -2991,10 +3427,21 @@ function App() {
         submitLikeHandler,
         submitSendTipHandler,
         submitDeletePostHandler,
+        getPendingDelete,
+        cancelPendingDeleteHandler,
         submitMessageHandler,
         submitMessageLikeHandler,
         getPostLikes,
         isPostLikedByYou,
+        getPendingLikeStatus,
+        getPostTips,
+        getPendingPosts,
+        getPendingPost,
+        getPostListKey,
+        getPendingMessages,
+        getPendingMessageLikes,
+        editPendingHandler,
+        dismissPendingHandler,
         retryPostMediaHandler,
         requestPostContent,
         requestPoster,
@@ -3152,6 +3599,7 @@ function App() {
                 <MenuComponent loggedIn={loginMethod !== 'none'} postersAddress={postersAddress} postersName={postersRef.current[postersAddress.toLowerCase()]?.name} unreadNotifications={unreadNotifications} unreadMessages={unreadMessages} showModeration={showModeration} newReportGroups={newReportGroups} variant="bottom" />
             </div>
             <ScrollToTopButtonComponent variant="fab" className="fixed right-4 bottom-[calc(69px+env(safe-area-inset-bottom))] z-30 sm:bottom-6 lg:hidden" />
+            <SendFailuresComponent failures={sendFailures} onDismiss={(id) => setSendFailures((failures) => failures.filter((failure) => failure.id !== id))} />
             <div onClick={(e) => e.stopPropagation()}>
                 <Modal
                     isOpen={!!modalOpen} 

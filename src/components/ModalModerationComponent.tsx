@@ -202,7 +202,7 @@ function ModalModerationComponent(props: ModalModerationComponentProps) {
         });
 
         stopWaitingRef.current = new AbortController();
-        const result = await waitForModerationCall(rpcClient, call, sent, stopWaitingRef.current.signal);
+        const result = await waitForModerationCall(rpcClient, postersAddress, call, sent, stopWaitingRef.current.signal);
         if (result.stopped) {
             setStatus({ text: `${prefix}Stopped waiting. If you signed it, it still goes through, and shows once it's in a block.` });
             return false;

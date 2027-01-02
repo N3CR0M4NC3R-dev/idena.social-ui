@@ -123,7 +123,7 @@ export const estimateMessageCost = async (rpcClient: RpcClient, input: { signer:
     const content = await buildContent(async (bytes) => {
         storeFees.push(await estimateStoreFee(rpcClient, input.from, bytes.length));
 
-        return `ipfs://${PLACEHOLDER_CID}`;
+        return { ipfsUrl: `ipfs://${PLACEHOLDER_CID}` };
     });
 
     return estimateSendCost(rpcClient, { ...input, ...getSendMessageTransactionPayload(input.method, content), storeFees });

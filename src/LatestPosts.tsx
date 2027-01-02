@@ -31,6 +31,8 @@ function LatestPosts() {
     const {
         latestPosts,
         latestActivity,
+        getPendingPosts,
+        getPostListKey,
         postsRef,
         replyPostsTreeRef,
         deOrphanedReplyPostsTreeRef,
@@ -40,6 +42,7 @@ function LatestPosts() {
         submitPostHandler,
         submittingPost,
         storingFiles,
+        getComposerWarning,
         browserStateHistoryRef,
         setBrowserStateHistorySettings,
         handleOpenAddMediaModal,
@@ -61,7 +64,10 @@ function LatestPosts() {
     const resolveDisplay = createPostDisplayResolverFromRefs(postsRef, replyPostsTreeRef, deOrphanedReplyPostsTreeRef);
     const isInTopic = (postId: string) => getTopicFromChannelId(postsRef.current[postId]?.channelId ?? '') === topic;
     const feedPostIds = (sortPostsBy === 'latest-posts' ? latestPosts : latestActivity).filter((postId) => resolveDisplay(postId) !== 'removed');
-    const shownPostIds = topic ? (topicValid ? feedPostIds.filter(isInTopic) : []) : feedPostIds;
+    const postIds = topic ? (topicValid ? feedPostIds.filter(isInTopic) : []) : feedPostIds;
+    // Yours that aren't in a block yet, or that failed, come first, whatever the order.
+    const pendingPostIds = getPendingPosts('').map((pending) => pending.post).filter(({ channelId }) => !topic || getTopicFromChannelId(channelId) === topic).map(({ postId }) => postId);
+    const shownPostIds = [...pendingPostIds, ...postIds];
 
     const { visibleItems: visiblePostIds, hasMore, sentinelRef } = useInfiniteScroll(
         shownPostIds,
@@ -97,7 +103,7 @@ function LatestPosts() {
 
     const topicHeader = topic && <PageHeaderComponent
         title={getDisplayTopic(topic)}
-        subtitle={topicValid ? `${shownPostIds.length} ${shownPostIds.length === 1 ? 'post' : 'posts'}` : undefined}
+        subtitle={topicValid ? `${postIds.length} ${postIds.length === 1 ? 'post' : 'posts'}` : undefined}
         onBack={handleGoBack}
     />;
 
@@ -142,7 +148,8 @@ function LatestPosts() {
                         submitText={storingFiles?.attachmentId === `post-${composerLocation}` ? getStoringText(storingFiles) : submittingPost === composerLocation ? 'Posting...' : 'Post'}
                         onSubmit={(e) => showsCost ? handleOpenRpcMakePostModal(e, composerLocation, undefined, composerChannelId) : submitPostHandler(composerLocation, undefined, composerChannelId)}
                         submitDisabled={inputPostDisabled || submitting}
-                        hint="Your post will take time to display due to blockchain acceptance."
+                        hint="Your post will show as unconfirmed until it's in a block."
+                        warning={getComposerWarning(composerLocation)}
                     />
                 </div>
             </div>
@@ -153,7 +160,7 @@ function LatestPosts() {
         {topic && !shownPostIds.length && <p className="px-8 py-6 text-center text-[15px] text-ink-muted">No posts found in {getDisplayTopic(topic)} yet. Write the first one, or use “Scan more past blocks” below to search further back.</p>}
         <ul>
             {visiblePostIds.map((postId) => (
-                <li key={postId}>
+                <li key={getPostListKey(postId)}>
                     <PostComponent
                         uniqueKey={postId}
                         postId={postId}

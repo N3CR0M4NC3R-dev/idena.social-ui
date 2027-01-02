@@ -54,3 +54,19 @@ export const mergeSortedByTime = (
 
     return merged;
 };
+
+// Adds an id to a list sorted newest first, at the end the scan adds at, but for the ids it belongs behind there: one you
+// sent is added once it's in a block, before the scan gets to those ahead of it. Ties as in mergeSortedByTime. An id
+// whose time isn't known (undefined) isn't passed.
+export const insertByTime = (sorted: string[], newId: string, timeOf: (id: string) => number | undefined, isRecurseForward: boolean) => {
+    const time = timeOf(newId) ?? 0;
+    let index = isRecurseForward ? 0 : sorted.length;
+
+    if (isRecurseForward) {
+        while (index < sorted.length && (timeOf(sorted[index]) ?? 0) > time) index++;
+    } else {
+        while (index > 0 && (timeOf(sorted[index - 1]) ?? time) < time) index--;
+    }
+
+    return [...sorted.slice(0, index), newId, ...sorted.slice(index)];
+};

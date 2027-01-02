@@ -109,7 +109,7 @@ const getStoreError = (reason?: string) =>
 
 const MAYBE_STORED = 'the node did not answer, so the file may have been stored after all. Trying again looks for it first, so that it isn\'t paid for twice';
 
-// txHash: the transaction's, when this browser signed it. maybeStored: the node's answer was lost, and the file may be
+// txHash: the transaction's. maybeStored: the node's answer was lost, and the file may be
 // stored, and paid for. Storing it again finds out (sendStoreTx).
 export type StoredFile = { ipfsUrl: string, txHash?: string, error?: undefined, maybeStored?: undefined } | { ipfsUrl?: undefined, txHash?: undefined, error: string, maybeStored?: boolean };
 
@@ -120,9 +120,9 @@ export const storeFile = async (rpcClient: RpcClient, bytes: Uint8Array, address
 
         if (!ipfsUrl) return { error: 'your node could not add the file to its IPFS' };
 
-        const { error } = await storeCidToIpfs(rpcClient, ipfsUrl.slice('ipfs://'.length), address);
+        const { txHash, error } = await storeCidToIpfs(rpcClient, ipfsUrl.slice('ipfs://'.length), address);
 
-        return error ? { error: getStoreError(error) } : { ipfsUrl };
+        return error ? { error: getStoreError(error) } : { ipfsUrl, txHash };
     }
 
     // The Idena Web App only sends the transaction, so the file would reach no node.

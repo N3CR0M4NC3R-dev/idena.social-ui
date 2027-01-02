@@ -4,7 +4,8 @@ import { type RpcClient } from './asyncUtils';
 import { isAddressHex, isHashHex, moderationConfig, normalizeHex, type ModeratorRole } from './moderation';
 import { zeroAddress } from '../App.exports';
 import { dnaBase } from './utils';
-import { findBuiltTx, sendSignedTx, sendViaIdenaApp, wait, WEB_APP_CONFIRM_TIMEOUT_MS, type SentTx, type TxSigner } from './signedTx';
+import { followTx, type ReceiptEvent } from './pendingTx';
+import { sendSignedTx, sendViaIdenaApp, WEB_APP_CONFIRM_TIMEOUT_MS, type SentTx, type TxSigner } from './signedTx';
 
 // Actions on the idena.social-mod contract (rules in its README and assembly/index.ts): moderators' bans and hides,
 // stakers' vouches, and everyone's reports. As with idena-profile, the rules are checked here, from the contract's maps,
@@ -59,7 +60,6 @@ const GAS_PER_TX_BYTE = 10;
 const TX_BYTES_BESIDES_PAYLOAD = 200;
 const FEE_MARGIN = 1.25; // the fee per gas can rise before the block
 
-const CONFIRM_POLL_MS = 10_000;
 const CONFIRM_TIMEOUT_MS = 5 * 60 * 1000;
 
 export const getReasonBytes = (reason: string) => new TextEncoder().encode(reason).length;
@@ -359,8 +359,6 @@ const getReceiptError = (receipt: { error?: string, actionResult?: unknown }) =>
     return errors[0];
 };
 
-export type ReceiptEvent = { contract?: string, event: string, args: string[] };
-
 const EXPECTED_EVENTS: Record<ModerationCall['method'], string> = {
     ban: 'ban',
     unban: 'unban',
@@ -388,50 +386,41 @@ export type ModerationCallResult = { applied: boolean, stopped?: boolean, error?
 // without the action's event. Every other check runs inside the call and fails the transaction, with the reason in
 // receipt.error: that covers reports, withdrawals, and actions other than a ban by a vouched moderator or by a staker
 // the contract has confirmed this epoch. So the events are what count, not the contract's state (which another
-// moderator can change meanwhile). The hash is the one the node gave when the call was sent, or, for a call opened in
-// the Idena Web App, the one found once it's mined. The signal stops the wait (stopped: true).
-export const waitForModerationCall = async (rpcClient: RpcClient, call: ModerationCall, sent: SentTx, signal?: AbortSignal): Promise<ModerationCallResult> => {
+// moderator can change meanwhile). The signal stops the wait (stopped: true), and so does its time limit.
+export const waitForModerationCall = async (rpcClient: RpcClient, from: string, call: ModerationCall, sent: SentTx, signal?: AbortSignal): Promise<ModerationCallResult> => {
     const timeoutMs = sent.built ? WEB_APP_CONFIRM_TIMEOUT_MS : CONFIRM_TIMEOUT_MS;
-    const deadline = Date.now() + timeoutMs;
-    const notConfirmed = `Not confirmed after ${timeoutMs / 60_000} minutes. ${sent.built ? 'If you signed it, check' : 'Check'} it in the explorer: the contract may have refused it.`;
-    let txHash = sent.txHash;
+    const waiting = new AbortController();
+    const stopWaiting = () => waiting.abort();
+    const timer = setTimeout(stopWaiting, timeoutMs);
+    signal?.addEventListener('abort', stopWaiting, { once: true });
 
     try {
-        if (!txHash && sent.built) {
-            const found = await findBuiltTx(rpcClient, sent.built, { deadline, signal });
+        if (!sent.txHash && !sent.built) return { applied: false, error: 'The node gave no transaction hash, so it can\'t be followed. Check your account in the explorer.' };
 
-            if (signal?.aborted) return { applied: false, stopped: true };
-            if (!found) return { applied: false, error: notConfirmed };
-            if ('taken' in found) return { applied: false, error: 'Another transaction from your account took this one\'s place, so it was never sent. Nothing was charged for it.' };
+        const outcome = await followTx(rpcClient, from, sent, { signal: waiting.signal });
 
-            txHash = found.txHash;
-        }
-
-        if (!txHash) return { applied: false, error: 'The node gave no transaction hash, so it can\'t be followed. Check your account in the explorer.' };
-
-        // A transaction found in a block is mined already: its receipt is read at once.
-        let readNow = !!sent.built;
-
-        while (Date.now() < deadline && !signal?.aborted) {
-            if (!readNow) await wait(CONFIRM_POLL_MS, signal);
-            readNow = false;
-            if (signal?.aborted) break;
-
-            const { result: receipt } = await rpcClient('bcn_txReceipt', [txHash], true);
-            if (!receipt) continue;
-
-            const events = getAppliedEvents(call, (receipt.events ?? []) as ReceiptEvent[]);
+        switch (outcome.status) {
+        case 'mined': {
+            const { txHash, receipt } = outcome;
+            const events = getAppliedEvents(call, receipt.events ?? []);
             const error = getReceiptError(receipt);
             // A batch skips posts already hidden: it applies even if it emits fewer events, or none.
             if (receipt.success && !error && (events.length || call.method === 'banTransactions')) return { applied: true, txHash, events };
 
             return { applied: false, txHash, error: `Rejected: ${error ?? 'the contract changed nothing'}. The fee was still charged.` };
         }
+        case 'dropped':
+            return { applied: false, txHash: outcome.txHash, error: 'The node dropped the transaction before it was in a block, so nothing was charged for it. Try again.' };
+        case 'replaced':
+            return { applied: false, error: 'Another transaction from your account took this one\'s place, so it was never sent. Nothing was charged for it.' };
+        }
 
         if (signal?.aborted) return { applied: false, stopped: true };
 
-        return { applied: false, error: notConfirmed };
+        return { applied: false, error: `Not confirmed after ${timeoutMs / 60_000} minutes. ${sent.built ? 'If you signed it, check' : 'Check'} it in the explorer: it may still go through.` };
     } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', stopWaiting);
         inFlightTargets.delete(getTargetKey(call));
     }
 };

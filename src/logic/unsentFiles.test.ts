@@ -38,7 +38,10 @@ const fakeNode = (refusals = 0) => {
     return { rpcClient, calls, sent };
 };
 
-const storeWith = (rpcClient: RpcClient): StoreFile => async (bytes) => (await storeFile(rpcClient, bytes, from, rpc)).ipfsUrl;
+const storeWith = (rpcClient: RpcClient): StoreFile => async (bytes) => {
+    const { ipfsUrl, txHash } = await storeFile(rpcClient, bytes, from, rpc);
+    return { ipfsUrl, storeTxHash: txHash };
+};
 
 // A post's composer, as App keeps it: its attachments, with where they're stored.
 const createComposer = (rpcClient: RpcClient, attachments: PostMediaAttachment[], storeLongVideo: (longVideo: PreparedLongVideo) => Promise<string | undefined> = async () => undefined) => {
@@ -51,10 +54,13 @@ const createComposer = (rpcClient: RpcClient, attachments: PostMediaAttachment[]
                 media: composer.attachments.map(({ ipfsUrl }) => ipfsUrl ?? 'inline'),
                 storeText: true,
                 storeMedia: true,
-                store: storeWith(rpcClient),
+                store: async (bytes) => {
+                    const { ipfsUrl, txHash } = await storeFile(rpcClient, bytes, from, rpc);
+                    return { ipfsUrl, storeTxHash: txHash };
+                },
                 storeLongVideo,
-                onMediaStored: (stored, ipfsUrl) => {
-                    composer.attachments = composer.attachments.map((other) => other === stored ? { ...stored, ipfsUrl } : other);
+                onMediaStored: (attachment, stored) => {
+                    composer.attachments = composer.attachments.map((other) => other === attachment ? { ...attachment, ...stored } : other);
                 },
             });
 
@@ -73,7 +79,7 @@ describe('storePostFiles', () => {
         expect(await composer.post('hello')).toEqual({ error: 'not enough iDNA' });
         expect(calls.filter((method) => method === 'dna_storeToIpfs')).toHaveLength(3);
         expect(sent).toHaveLength(0);
-        expect(composer.attachments.map(({ ipfsUrl }) => ipfsUrl)).toEqual(['ipfs://cid1000', 'ipfs://cid2000']);
+        expect(composer.attachments).toMatchObject([{ ipfsUrl: 'ipfs://cid1000', storeTxHash: '0xstored' }, { ipfsUrl: 'ipfs://cid2000', storeTxHash: '0xstored' }]);
 
         calls.length = 0;
 
@@ -129,6 +135,8 @@ describe('a message sent again after a failure', () => {
 
         expect(first).toMatchObject({ textPassword: expect.any(String), mediaPassword: expect.any(String) });
         expect(await build(rpcClient, unsentFiles)).toEqual(first);
+        // To know whether they're there, if the message itself is dropped.
+        expect(unsentFiles.map(({ storeTxHash }) => storeTxHash)).toEqual(['0xstored', '0xstored']);
         // Private with its recipients shown: encrypted the same way.
         expect(await build(rpcClient, unsentFiles, { kind: 'clear' })).toEqual(first);
         expect(calls).toEqual([]);
@@ -138,7 +146,7 @@ describe('a message sent again after a failure', () => {
         const { rpcClient } = fakeNode();
         const unsentFiles: UnsentFile[] = [];
         const urls = ['ipfs://text', undefined, 'ipfs://media'];
-        const store = vi.fn(async () => urls.shift());
+        const store = vi.fn(async () => ({ ipfsUrl: urls.shift() }));
 
         expect(await build(rpcClient, unsentFiles, { store })).toBeUndefined();
         expect(await build(rpcClient, unsentFiles, { store })).toMatchObject({ text: 'ipfs://text', media: 'ipfs://media' });
@@ -152,7 +160,7 @@ describe('a message sent again after a failure', () => {
         const uploads: string[] = [];
         const store = async (bytes: Uint8Array) => {
             uploads.push(Buffer.from(bytes).toString('hex'));
-            return uploads.length === 1 ? undefined : `ipfs://${uploads.length}`;
+            return uploads.length === 1 ? undefined : { ipfsUrl: `ipfs://${uploads.length}` };
         };
 
         expect(await build(rpcClient, unsentFiles, { store })).toBeUndefined();

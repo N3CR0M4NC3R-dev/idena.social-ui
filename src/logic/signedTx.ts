@@ -13,9 +13,9 @@ export type CallContractArg = {
 type CallReceiptAction = { success?: boolean, error?: string, inputAction?: { gasLimit?: number }, subActionResults?: CallReceiptAction[] };
 export type CallReceipt = { success: boolean, error?: string, txFee: string, gasCost: string, gasUsed?: number, actionResult?: CallReceiptAction, minGasLimitCost?: string };
 
-// The errors of a dry run: the call's own, then its actions', a promise's callback included (a refused callback only
-// shows in its action result).
-const getCallReceiptErrors = (receipt: CallReceipt) => {
+// The errors of a receipt or dry run: the call's own, then its actions', a promise's callback included (a refused
+// callback only shows in its action result).
+export const getCallReceiptErrors = (receipt: CallReceipt) => {
     const errors: string[] = [];
 
     const walk = (action?: CallReceiptAction) => {
@@ -260,11 +260,18 @@ const findTx = async (rpcClient: RpcClient, hash: string, skipStateUpdate: boole
     return result ? hash : result;
 };
 
+// Whether the node has a transaction sent a while ago. One that lags can miss it, so it only counts as not there (null)
+// after a few looks.
+export const findSentTx = async (rpcClient: RpcClient, hash: string): Promise<LostTx> => {
+    const find = () => findTx(rpcClient, hash, true);
+
+    return await find() || await lookForLostTx(find);
+};
+
 // Finds out later whether a transaction that may have been sent was. If so, its nonce is remembered, as if its answer had
-// come. A node that lags can miss it, so it only counts as not sent (null) after a few looks.
+// come.
 export const findUnsureTx = async (rpcClient: RpcClient, tx: UnsureTx): Promise<LostTx> => {
-    const find = () => findTx(rpcClient, tx.hash, true);
-    const found = await find() || await lookForLostTx(find);
+    const found = await findSentTx(rpcClient, tx.hash);
     const sent = sentNonces.get(tx.from);
 
     if (found && sent?.epoch === tx.epoch && sent.nonce > tx.nonce) {

@@ -8,6 +8,7 @@ import ErrorLoadingMedia from '../assets/error-loading-media.png?inline';
 import { cachePoster, completePoster, isPosterMissingOrStale, noteIncompletePoster, notePosterLookup } from "./postersStore";
 import { cachePost } from "./postsStore";
 import { cacheAnyMessage } from "./messagesStore";
+import type { PostMediaAttachment } from '../App.exports';
 import { isAddressBanned } from "./moderation";
 import { getFallbackMaxFee, getMaxFeeFromReceipt, sendNodeCall, sendSignedCall, sendViaIdenaApp, type CallContractArg, type CallReceipt, type SentTx, type TxSigner, type UnlockKey } from "./signedTx";
 import { readRawTxPayload, readRpcTxPayload, tipToBaseUnits, type PayloadExpectation } from "./contract";
@@ -872,6 +873,9 @@ export const saveReplyPostId = (
     newReplyPosts: Record<string, string>,
     newForwardOrphanedReplyPosts: Record<string, string>,
     newBackwardOrphanedReplyPosts: Record<string, string>,
+    // Places the reply by time, rather than last: one you sent is added once it's in a block, before the scan gets to
+    // those ahead of it.
+    timeOf?: (replyPostId: string) => number,
 ) => {
     if (replyToPostId) {
         if (!replyToPost || replyToPost.orphaned) {
@@ -884,7 +888,13 @@ export const saveReplyPostId = (
             }
         } else {
             const childPostIds = getChildPostIds(replyToPostId, replyPostsTreeRef);
-            newReplyPosts[`${replyToPostId}-${childPostIds.length}`] = newReplyPostId;
+            let index = childPostIds.length;
+
+            for (; timeOf && index > 0 && timeOf(childPostIds[index - 1]) > timeOf(newReplyPostId); index--) {
+                newReplyPosts[`${replyToPostId}-${index}`] = childPostIds[index - 1];
+            }
+
+            newReplyPosts[`${replyToPostId}-${index}`] = newReplyPostId;
         }
     }
 };
@@ -1177,12 +1187,13 @@ export const addFileToIpfs = async (rpcClient: RpcClient, bytes: Uint8Array) => 
 };
 
 // Pays a storeToIpfs transaction, signed by the node, so that nodes across the network keep a file. The node must hold
-// the file: added to its IPFS, or just loaded with ipfs_get. Gives the node's reason when it refuses.
-export const storeCidToIpfs = async (rpcClient: RpcClient, cid: string, address: string): Promise<{ error?: string }> => {
+// the file: added to its IPFS, or just loaded with ipfs_get. Gives the transaction's hash, or the node's reason when it
+// refuses.
+export const storeCidToIpfs = async (rpcClient: RpcClient, cid: string, address: string): Promise<{ txHash?: string, error?: string }> => {
     const { nonce, epoch } = await getNonceAndEpoch(rpcClient, address);
     const { result, error } = await rpcClient('dna_storeToIpfs', [{ cid, nonce, epoch }]);
 
-    if (result) return {};
+    if (result) return { txHash: typeof result === 'string' ? result : undefined };
 
     return { error: typeof error?.message === 'string' && error.message ? error.message : 'The node refused the transaction.' };
 };
@@ -1199,7 +1210,8 @@ export const getNewPostLatestActivity = (
         let loopPost: Post | undefined = newPost;
 
         while (loopPost) {
-            newPostLatestActivity[loopPost!.postId] = newPost!.timestamp;
+            // One you sent shows before the blocks ahead of its own are scanned: what's in those doesn't take the time back.
+            newPostLatestActivity[loopPost!.postId] = Math.max(postLatestActivityRef.current[loopPost!.postId] ?? 0, newPost!.timestamp);
 
             const replyToPostId: string = loopPost!.replyToPostId;
             const postLevel = loopPost!.postLevel;
@@ -1393,8 +1405,8 @@ export const getPubkeyWithRpc = async (rpcClient: RpcClient, address: string, se
     return txHash && blockHash ? getSenderPubkeyWithRpc(rpcClient, address, txHash, blockHash) : '';
 };
 
-// Stores a file on IPFS and gives its url, or undefined when it couldn't.
-export type StoreFile = (bytes: Uint8Array) => Promise<string | undefined>;
+// Stores a file on IPFS and gives its url, and the transaction that did, or undefined when it couldn't.
+export type StoreFile = (bytes: Uint8Array) => Promise<Pick<PostMediaAttachment, 'ipfsUrl' | 'storeTxHash'> | undefined>;
 
 type MessageBodyInput = {
     text: string,
@@ -1427,9 +1439,9 @@ export const buildMessageBody = async ({ text, media, kind, replyToMessageId, st
         if (earlier?.ipfsUrl) return { ipfsUrl: earlier.ipfsUrl, password: earlier.password };
 
         const { password, encryptedBytes }: Partial<UnsentFile> = earlier ?? (encrypted ? await encryptFile(bytes) : {});
-        const ipfsUrl = await store(encryptedBytes ?? bytes);
+        const { ipfsUrl, storeTxHash } = await store(encryptedBytes ?? bytes) ?? {};
 
-        keepUnsentFile(unsentFiles, ipfsUrl ? { source, ipfsUrl, password } : { source, password, encryptedBytes });
+        keepUnsentFile(unsentFiles, ipfsUrl ? { source, ipfsUrl, storeTxHash, password } : { source, password, encryptedBytes });
 
         return ipfsUrl ? { ipfsUrl, password } : undefined;
     };

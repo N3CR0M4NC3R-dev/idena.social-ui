@@ -2,7 +2,7 @@ import Decimal from 'decimal.js';
 import { privateKeyToAddress, StoreToIpfsAttachment, Transaction } from 'idena-sdk-js-lite';
 import type { RpcClient } from './asyncUtils';
 import { readLongVideo } from './longVideo';
-import { storeLongVideo } from './longVideoPost';
+import { holdsPaidPieces, storeLongVideo } from './longVideoPost';
 import type { PreparedLongVideo } from './longVideoPrepare';
 import { forgetSentNonces, getNextNonce, type TxSigner } from './signedTx';
 import { cidToBytes, forgetUnsureStores } from './storeFile';
@@ -145,6 +145,32 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.useRealTimers());
+
+describe('holdsPaidPieces', () => {
+    it('is so from the first piece stored by the network on, as a reload would forget it', async () => {
+        const longVideo = makeLongVideo(3);
+        const attachments = [{}, { longVideo }];
+
+        expect(holdsPaidPieces()).toBe(false);
+        expect(holdsPaidPieces(attachments)).toBe(false);
+
+        const node = fakeChain();
+        // The node goes silent once two pieces are sent.
+        await store({ ...node, rpcClient: (async (method: string, params: unknown[]) => node.chain.sent.length === 2 ? { error: new Error('down') } : node.rpcClient(method, params)) as RpcClient }, longVideo);
+
+        expect(longVideo.stored).toHaveLength(2);
+        expect(holdsPaidPieces(attachments)).toBe(true);
+
+        await store(node, longVideo);
+
+        expect(longVideo.firstCid).toBeDefined();
+        expect(holdsPaidPieces(attachments)).toBe(true);
+    });
+
+    it('is never so when it\'s kept on the poster\'s node, for free', () => {
+        expect(holdsPaidPieces([{ longVideo: { ...makeLongVideo(3, true), stored: [cidOfSize(1000)], firstCid: cidOfSize(1) } }])).toBe(false);
+    });
+});
 
 describe('storeLongVideo with a private key', () => {
     it('sends at most 2 pieces a block though the mempool nonce misses them, piece 1 last, and ends once all are mined', async () => {
@@ -312,14 +338,15 @@ describe('storeLongVideo with a private key', () => {
 describe('storeLongVideo with your own node', () => {
     const rpc: TxSigner = { loginMethod: 'rpc' };
 
-    it('paces by the node\'s own count, and doesn\'t wait for the last pieces to be mined', async () => {
+    it('paces by the node\'s own count, and waits until every piece is in a block', async () => {
         const node = fakeChain({ countsPending: true });
         const { result } = await store(node, makeLongVideo(5), rpc);
 
         expect(result.ipfsUrl).toBeDefined();
         expect(node.chain.mostPending).toBe(2);
         expect(node.chain.added).toHaveLength(6);
-        expect(node.chain.pending.length).toBeGreaterThan(0);
+        expect(node.chain.pending).toEqual([]);
+        expect(node.chain.mined).toHaveLength(6);
     });
 
     it('only adds the pieces, for free, when kept on it', async () => {

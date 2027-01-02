@@ -66,7 +66,7 @@ export type StorePiece = (piece: LongVideoPiece) => Promise<{ error?: string, tx
 // would have to be signed in the Idena Web App: undefined.
 export const getStorePiece = (rpcClient: RpcClient, address: string, signer: TxSigner): StorePiece | undefined => {
     if (signer.loginMethod === 'rpc') {
-        return (piece) => storeCidToIpfs(rpcClient, piece.cid, address);
+        return async (piece) => ({ error: (await storeCidToIpfs(rpcClient, piece.cid, address)).error });
     }
 
     if (signer.loginMethod === 'key') {
@@ -169,6 +169,9 @@ export const subscribeNetworkStoreJobs = (listener: () => void) => {
 };
 
 export const getNetworkStoreJob = (firstCid: string) => jobs.get(firstCid);
+
+// A reload would forget which pieces are paid for.
+export const isStoringOnNetwork = () => [...jobs.values()].some(({ state }) => state === 'storing');
 
 const setJob = (firstCid: string, job: NetworkStoreJob) => {
     jobs.set(firstCid, job);

@@ -148,7 +148,7 @@ describe('prepareModerationCall with confirmed stakers', () => {
     });
 });
 
-describe('waitForModerationCall, signed in the Idena Web App', () => {
+describe('waitForModerationCall', () => {
     const contract = moderationConfig!.contractAddress.toLowerCase();
     const call: ModerationCall = { method: 'report', args: { address: bob, reason: 'Spam' } };
     const built: BuiltTx = { from: alice, epoch: EPOCH, nonce: 7, to: contract, payload: '0x0a06', fromHeight: 100 };
@@ -158,31 +158,35 @@ describe('waitForModerationCall, signed in the Idena Web App', () => {
         vi.useFakeTimers();
     });
 
-    afterEach(() => {
+    afterEach(async () => {
+        // The loop following transactions (pendingTx.ts) ends, with none left.
+        await vi.advanceTimersByTimeAsync(3000);
         vi.useRealTimers();
     });
 
+    const inBlock = { blockHash: '0x' + 'bb'.repeat(32), timestamp: 1_800_000_000 };
+
     // A chain where the transaction from alice with nonce 7 is mined in block 101, as `mined`.
-    const fakeChain = (mined: object) => {
+    const fakeChain = (mined: object, receipt: object = { success: true, events: [reportEvent] }) => {
         const rpcClient = (async (method: string, params: unknown[]) => {
             if (method === 'bcn_lastBlock') return { result: { height: 101 } };
             if (method === 'bcn_blockAt') return { result: { transactions: params[0] === 101 ? ['0xmined'] : null } };
-            if (method === 'bcn_transaction') return { result: { hash: '0xmined', from: alice, to: contract, epoch: EPOCH, nonce: 7, payload: '0x0a06', ...mined } };
-            if (method === 'bcn_txReceipt') return { result: { success: true, events: [reportEvent] } };
+            if (method === 'bcn_transaction') return { result: { hash: '0xmined', from: alice, to: contract, epoch: EPOCH, nonce: 7, payload: '0x0a06', ...inBlock, ...mined } };
+            if (method === 'bcn_txReceipt') return { result: receipt };
             return { error: { message: `unexpected ${method}` } };
         }) as unknown as RpcClient;
         return rpcClient;
     };
 
     it('finds the transaction by its nonce, then decides from its receipt', async () => {
-        const result = waitForModerationCall(fakeChain({}), call, { built });
+        const result = waitForModerationCall(fakeChain({}), alice, call, { built });
         await vi.advanceTimersByTimeAsync(10_000);
 
         expect(await result).toEqual({ applied: true, txHash: '0xmined', events: [reportEvent] });
     });
 
     it('says when another transaction took its place', async () => {
-        const result = waitForModerationCall(fakeChain({ payload: '0x0a07' }), call, { built });
+        const result = waitForModerationCall(fakeChain({ payload: '0x0a07' }), alice, call, { built });
         await vi.advanceTimersByTimeAsync(10_000);
 
         expect(await result).toMatchObject({ applied: false, error: expect.stringContaining('took this one\'s place') });
@@ -190,7 +194,7 @@ describe('waitForModerationCall, signed in the Idena Web App', () => {
 
     it('stops waiting when asked', async () => {
         const controller = new AbortController();
-        const result = waitForModerationCall(fakeChain({ nonce: 8 }), call, { built }, controller.signal);
+        const result = waitForModerationCall(fakeChain({ nonce: 8 }), alice, call, { built }, controller.signal);
         await vi.advanceTimersByTimeAsync(30_000);
         controller.abort();
 
@@ -198,9 +202,40 @@ describe('waitForModerationCall, signed in the Idena Web App', () => {
     });
 
     it('gives up after 10 minutes', async () => {
-        const result = waitForModerationCall(fakeChain({ nonce: 8 }), call, { built });
+        const result = waitForModerationCall(fakeChain({ nonce: 8 }), alice, call, { built });
         await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 10_000);
 
         expect(await result).toMatchObject({ applied: false, error: expect.stringContaining('Not confirmed after 10 minutes. If you signed it') });
+    });
+
+    // Signed by a node or with a key: the hash is known from the start.
+    it('follows a transaction whose hash the node gave', async () => {
+        const result = waitForModerationCall(fakeChain({}), alice, call, { txHash: '0xmined' });
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(await result).toEqual({ applied: true, txHash: '0xmined', events: [reportEvent] });
+    });
+
+    it('gives the contract\'s reason for a rejected call', async () => {
+        const result = waitForModerationCall(fakeChain({}, { success: false, error: 'not allowed', events: null }), alice, call, { txHash: '0xmined' });
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(await result).toEqual({ applied: false, txHash: '0xmined', error: 'Rejected: not allowed. The fee was still charged.' });
+    });
+
+    it('counts a call whose callback refused it as rejected, though its transaction succeeded', async () => {
+        const receipt = { success: true, events: null, actionResult: { success: true, error: '', subActionResults: [{ success: false, error: 'not a staker' }] } };
+        const result = waitForModerationCall(fakeChain({}, receipt), alice, call, { txHash: '0xmined' });
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(await result).toMatchObject({ applied: false, error: 'Rejected: not a staker. The fee was still charged.' });
+    });
+
+    it('gives up after 5 minutes on one still pending', async () => {
+        const pending = { blockHash: '0x' + '00'.repeat(32), timestamp: 0 };
+        const result = waitForModerationCall(fakeChain(pending), alice, call, { txHash: '0xmined' });
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+
+        expect(await result).toEqual({ applied: false, error: 'Not confirmed after 5 minutes. Check it in the explorer: it may still go through.' });
     });
 });

@@ -3,7 +3,7 @@ import { useLocation } from "react-router";
 import { useAppContext } from "./AppContext";
 import { getPosterPromise } from "./logic/asyncUtils";
 import { isValidAddress } from "./logic/utils";
-import { messagesNeedKeyNotice, zeroAddress, type MouseEventLocal } from "./App.exports";
+import { initDomSettings, messagesNeedKeyNotice, zeroAddress, type MouseEventLocal } from "./App.exports";
 import ConversationComponent from "./components/ConversationComponent";
 import MediaComponent from "./components/MediaComponent";
 import PageHeaderComponent from "./components/PageHeaderComponent";
@@ -14,7 +14,7 @@ import { CloseIcon, UserPlusIcon } from "./components/icons";
 import { getMediaKind } from "./logic/media";
 import { getStoringText } from "./logic/storePacing";
 import { useInfiniteScroll } from "./logic/useInfiniteScroll";
-import { MAX_PRIVATE_MESSAGE_PARTICIPANTS, MAX_PUBLIC_MESSAGE_PARTICIPANTS, type MessageKind } from "./logic/messageFormat";
+import { getConversationKey, MAX_PRIVATE_MESSAGE_PARTICIPANTS, MAX_PUBLIC_MESSAGE_PARTICIPANTS, type MessageKind } from "./logic/messageFormat";
 
 const messageKinds: { kind: MessageKind, label: string, description: string }[] = [
     { kind: 'private', label: 'Private', description: 'Only you and your recipients can read it. Who it\'s between stays hidden. Choose it when who you talk to is nobody else\'s business. Costs the most: roughly 2½ times a public message.' },
@@ -26,6 +26,9 @@ function Messages() {
 
     const {
         submitMessageHandler,
+        postersAddress,
+        browserStateHistoryRef,
+        setBrowserStateHistorySettings,
         sessionVerified,
         canUseMessages,
         postersRef,
@@ -157,6 +160,12 @@ function Messages() {
         }
 
         const onSend = async (sent: Promise<boolean>) => {
+            // Opens the conversation, to show the message in it.
+            const conversationKey = getConversationKey(kind, [postersAddress, ...recipients]);
+            const postDomSettings = browserStateHistoryRef.current[locationKey]?.postDomSettings;
+            const conversationSettings = { ...initDomSettings, ...postDomSettings?.[conversationKey]?.[conversationKey], repliesHidden: false };
+            setBrowserStateHistorySettings({ postDomSettings: { ...postDomSettings, [conversationKey]: { [conversationKey]: conversationSettings } } }, true);
+
             if (!await sent) setRecipients(recipients);
         };
 

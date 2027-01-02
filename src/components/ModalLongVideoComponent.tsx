@@ -192,7 +192,7 @@ function ModalLongVideoComponent(props: ModalLongVideoComponentProps) {
                     <p className="mt-3 text-[13px] text-ink-muted">
                         {hostedByPoster
                             ? 'The video is converted in your browser, which can take a while. When you post, its pieces are saved on your node: keep it running for the video to keep playing.'
-                            : `The video is converted in your browser, which can take a while. When you post, its pieces are stored a few per block, so that fees don't rise${selectedBytes ? `: about ${formatStoreTime(estimateStoreSeconds(estimateLongVideoPieces(selectedBytes)))}` : ''}. Keep this tab open until every piece is stored.`}
+                            : `The video is converted in your browser, which can take a while. When you post, its pieces are stored a few per block, so that fees don't rise${selectedBytes ? `: about ${formatStoreTime(estimateStoreSeconds(estimateLongVideoPieces(selectedBytes)))}` : ''}. Keep this page open until your post is confirmed.`}
                     </p>
                 </>}
                 {preparing && <div className="mt-3" role="status">

@@ -11,9 +11,9 @@ import type { RpcClient } from './asyncUtils';
 // none get stuck.
 //
 // Your own node counts its pending transactions. Several nodes answer as the public one, and some of them miss
-// transactions sent seconds ago (seen on mainnet, 2026-12-27), so with a private key login, each piece's transaction is
-// looked up by its hash until it's in a block. That also finds one the node dropped, and the ones after it: say, once
-// the balance no longer held its max fee.
+// transactions sent seconds ago (seen on mainnet, 2026-12-27), so each piece's transaction is also looked up by its hash
+// until it's in a block. That finds one the node dropped as well, and the ones after it: say, once the balance no longer
+// held its max fee.
 
 export const BLOCK_SECONDS = 20;
 // On average, alternating between 2 and 1.
@@ -21,11 +21,11 @@ const PIECES_PER_BLOCK = 1.5;
 const FEE_RISE_LIMIT = 1.05;
 // How far above the start the fee gets while storing, at most (one block of 2 pieces over FEE_RISE_LIMIT).
 export const MAX_FEE_RISE = 1.1;
-const POLL_MS = 3000;
+export const POLL_MS = 3000;
 // About a minute of the node not answering before storing stops (posting again goes on from there).
 const MAX_FAILED_POLLS = 20;
-// About a minute, or 3 blocks, of the node not knowing a piece's transaction before it counts as dropped.
-const MAX_MISSING_POLLS = 20;
+// About a minute, or 3 blocks, of the node not knowing a transaction before it counts as dropped.
+export const MAX_MISSING_POLLS = 20;
 
 const defaultWait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -55,11 +55,14 @@ export const getFeePerGas = async (rpcClient: RpcClient) => {
     return new Decimal(result);
 };
 
-// A piece whose transaction, signed by this browser, hasn't been seen in a block yet. index: the pieces' order of storing.
+// A piece whose transaction hasn't been seen in a block yet. index: the pieces' order of storing.
 export type UnminedPiece = { index: number, txHash: string };
 
 export const NODE_STOPPED = 'The node stopped answering';
 export const DROPPED_TX = 'transaction was dropped before it was in a block';
+
+// Whether a transaction the node gave is in a block: a pending one's block hash is all zeros.
+export const isMined = (tx: { blockHash?: string } | null | undefined) => /[1-9a-f]/i.test(tx?.blockHash?.slice(2) ?? '');
 
 // Leaves the pieces found in a block out of unmined, and gives the first one the node doesn't know. undefined when it
 // doesn't answer.
@@ -69,8 +72,7 @@ const checkUnmined = async (rpcClient: RpcClient, unmined: UnminedPiece[]): Prom
 
     if (txs.includes(undefined)) return undefined;
 
-    // A pending transaction's block hash is all zeros.
-    unmined.splice(0, unmined.length, ...pieces.filter((_, index) => !/[1-9a-f]/i.test(txs[index]?.blockHash?.slice(2) ?? '')));
+    unmined.splice(0, unmined.length, ...pieces.filter((_, index) => !isMined(txs[index])));
 
     return { missing: pieces.find((_, index) => !txs[index]) };
 };
@@ -104,7 +106,7 @@ const pollUntil = async (rpcClient: RpcClient, unmined: UnminedPiece[], wait: (m
 };
 
 // Resolves once the next piece may be sent (see above), or with the index of a piece that has to be stored again, its
-// transaction dropped; throws when the node stops answering. unmined: the pieces sent so far, when this browser signs.
+// transaction dropped; throws when the node stops answering. unmined: the pieces sent so far.
 export const waitForStoreRoom = (rpcClient: RpcClient, address: string, startFeePerGas: Decimal, { unmined = [], wait = defaultWait }: { unmined?: UnminedPiece[], wait?: (ms: number) => Promise<void> } = {}) =>
     pollUntil(rpcClient, unmined, wait, async () => {
         const [{ result: balance }, { result: feePerGas }] = await Promise.all([

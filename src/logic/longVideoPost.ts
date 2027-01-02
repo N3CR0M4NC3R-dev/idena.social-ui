@@ -5,6 +5,14 @@ import { confirmSentTx, recheckSentNonces, type TxSigner } from './signedTx';
 import { storeFile, type StoredFile } from './storeFile';
 import { DROPPED_TX, getFeePerGas, NODE_STOPPED, waitForStoreRoom, waitUntilMined } from './storePacing';
 
+// Which pieces are paid for is only known to this page (longVideo.stored), so that a reload before the post is in a block
+// could mean paying for them again.
+export const KEEP_PAGE_OPEN = 'Don\'t reload or close this page until your video is posted and confirmed, or you could have to pay to store it again.';
+
+// Whether one of a composer's or a post's attachments is a long video with pieces paid for.
+export const holdsPaidPieces = (attachments: { longVideo?: PreparedLongVideo }[] = []) =>
+    attachments.some(({ longVideo }) => longVideo && !longVideo.hostedByPoster && (longVideo.stored.length > 0 || !!longVideo.firstCid));
+
 type StoreLongVideoInput = {
     rpcClient: RpcClient,
     address: string,
@@ -24,9 +32,10 @@ export type StoredLongVideo = { ipfsUrl: string, error?: undefined } | { ipfsUrl
 // is only added to its IPFS, for free. What's stored stays on longVideo: posting again after a failure goes on from
 // there, without paying for it again.
 //
-// Logged in with a private key, it waits until every piece is in a block. A piece whose transaction is dropped before
-// that would be in the post, but kept by nobody. And what pending pieces may still take is left out of the balance the
-// post is sent with (sendSignedCall), so it could be refused, with the video already paid for.
+// Paid for, it waits until every piece is in a block. A piece whose transaction is dropped before that would be in the
+// post, but kept by nobody, and a post that fails could then be sent again with it. And with a private key, what pending
+// pieces may still take is left out of the balance the post is sent with (sendSignedCall), so it could be refused, with
+// the video already paid for.
 export const storeLongVideo = async ({ rpcClient, address, signer, longVideo, onProgress, wait }: StoreLongVideoInput): Promise<StoredLongVideo> => {
     const { cut, details, stored, unmined, hostedByPoster } = longVideo;
     const total = cut.rest.length + 1;

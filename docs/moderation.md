@@ -284,7 +284,7 @@ A hidden public message is restored from the Banned tab, with "Restore message" 
 
 #### While it's on its way
 
-Once the transaction is sent, the sheet waits for its receipt, and it can't be closed in the meantime. "Done." means the contract applied the action; it shows across the app at once. If the contract refused it, the sheet shows the contract's reason: "Rejected: <reason>. The fee was still charged."
+Once the transaction is sent, the sheet waits for its receipt, and it can't be closed in the meantime. "Done." means the contract applied the action; it shows across the app at once. If the contract refused it, the sheet shows the contract's reason: "Rejected: <reason>. The fee was still charged." If the node drops the transaction before it's in a block, the sheet says so, and nothing was charged for it. After 5 minutes without either, the sheet stops waiting, and the transaction may still go through.
 
 Logged in with your address, the transaction opens in the Idena Web App in a new tab, and the sheet asks you to sign it there. It waits up to 10 minutes, as it has to be signed first, and **Stop waiting** unlocks it sooner. A transaction you signed still goes through, and shows once it's in a block.
 
@@ -434,7 +434,7 @@ The default node (restricted.idena.io) blocks `contract_estimateCall`, and its `
 
 ### Confirming actions
 
-- **By receipt.** The app waits for the transaction's receipt and checks for the action's own event (for example `ban`, or a `banTransaction` per newly hidden post). A refused action is charged either way, and shows in one of two ways:
+- **By receipt.** The app looks up the transaction every 3 seconds (`bcn_transaction`) until it's in a block, as the node fails a request for a pending transaction's receipt. One the node hasn't known for about a minute counts as dropped. Then the app reads the receipt (`bcn_txReceipt`) and checks for the action's own event (for example `ban`, or a `banTransaction` per newly hidden post). A refused action is charged either way, and shows in one of two ways:
   - **In a callback,** the transaction succeeds without the event, and the error comes from its `actionResult.subActionResults`. Checks that follow an identity lookup run there: a ban's, since it always looks up its target, and the stake check on a staker's first action in an epoch.
   - **Inside the call,** the transaction fails, with the error in the receipt's `error`. That's every other check, including every check on reports and withdrawals, and on a vouched moderator's or a confirmed staker's actions other than a ban.
 - **Finding the transaction.** The node returns its hash as soon as it accepts it: `contract_call` when you're logged in with your own node, which signs it, or `bcn_sendRawTx` when you're logged in with your private key and this browser signs it. Logged in with your address, the Idena Web App signs and sends it, and no hash comes back. So the app reads each new block (`bcn_blockAt`, then `bcn_transaction`) for the transaction from your address with the nonce and epoch it was built with, since a nonce is used once per address and epoch. The restricted node has no list of an address's transactions. If that transaction has another recipient or payload, it took the built one's place, which can then never be mined, and the sheet says so: "Another transaction from your account took this one's place, so it was never sent. Nothing was charged for it."

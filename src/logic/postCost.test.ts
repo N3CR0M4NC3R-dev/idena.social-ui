@@ -288,7 +288,7 @@ describe('estimateMessageCost', () => {
 
         const urls: (string | undefined)[] = [];
         const cost = await estimateMessageCost(rpcClient, { signer: rpc, from: '0x1111111111111111111111111111111111111111', contract: '0x2222222222222222222222222222222222222222', method: 'sendMessage' }, async (store) => {
-            urls.push(await store(new Uint8Array(1028)), await store(new Uint8Array(33)));
+            urls.push((await store(new Uint8Array(1028)))?.ipfsUrl, (await store(new Uint8Array(33)))?.ipfsUrl);
             return new Uint8Array([1, 2, 3]);
         });
 
@@ -366,7 +366,7 @@ describe('buildMessageBody', () => {
         const sizes: number[] = [];
         const store: StoreFile = async (bytes) => {
             sizes.push(bytes.length);
-            return urls.shift();
+            return { ipfsUrl: urls.shift() };
         };
         return { sizes, store };
     };

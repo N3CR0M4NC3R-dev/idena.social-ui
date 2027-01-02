@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mergeLatestActivity } from './latestActivity';
+import { getNewPostLatestActivity, type Post } from './asyncUtils';
+import { insertByTime, mergeSortedByTime, mergeLatestActivity } from './latestActivity';
 
 // The reference: sort the whole posts list by latest activity, a stable sort.
 const sortAll = (latestPosts: string[], latestActivity: Record<string, number>) =>
@@ -71,5 +72,47 @@ describe('mergeLatestActivity', () => {
 
             expect(sorted).toEqual(sortAll(latestPosts, activity));
         }
+    });
+});
+
+describe('getNewPostLatestActivity, scanning forward', () => {
+    const post = { postId: '1', replyToPostId: '', postLevel: 'Post', timestamp: 10 } as Post;
+    const reply = (timestamp: number) => ({ postId: `r${timestamp}`, replyToPostId: '1', postLevel: 'Reply', timestamp }) as Post;
+    const activityAfter = (activity: Record<string, number>, newPost: Post) => getNewPostLatestActivity(true, newPost, { current: { 1: post } }, { current: activity });
+
+    it('gives the post the time of a new reply', () => {
+        expect(activityAfter({ 1: 10 }, reply(50))).toEqual({ r50: 50, 1: 50 });
+    });
+
+    it('keeps the later time of your own reply, shown before an earlier block was scanned', () => {
+        expect(activityAfter({ 1: 50 }, reply(40))).toEqual({ r40: 40, 1: 50 });
+    });
+});
+
+describe('insertByTime', () => {
+    it('gives what merging gives, ties included', () => {
+        for (let run = 0; run < 300; run++) {
+            const isRecurseForward = run % 2 === 0;
+            const times: Record<string, number> = {};
+            let inserted: string[] = [];
+            let merged: string[] = [];
+
+            for (let index = 0; index < 12; index++) {
+                const id = String(index);
+                times[id] = Math.floor(Math.random() * 6) + 1;
+                inserted = insertByTime(inserted, id, (other) => times[other], isRecurseForward);
+                merged = mergeSortedByTime(merged, [id], (other) => times[other], isRecurseForward);
+            }
+
+            expect(inserted).toEqual(merged);
+        }
+    });
+
+    it('doesn\'t go past ids whose time isn\'t known, which stay where they are', () => {
+        const times: Record<string, number> = { a: 30, b: 10, c: 40 };
+        const timeOf = (id: string): number | undefined => times[id];
+
+        expect(insertByTime(['a', 'unknown'], 'b', timeOf, false)).toEqual(['a', 'unknown', 'b']);
+        expect(insertByTime(['unknown', 'a'], 'c', timeOf, true)).toEqual(['c', 'unknown', 'a']);
     });
 });
